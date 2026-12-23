@@ -19,6 +19,9 @@ const KDSETMODE: u64 = 0x4B3A;
 /// Longer than this, and whoever sits there should see what is wrong.
 const PATIENCE: Duration = Duration::from_secs(100);
 
+/// At least this many seconds of it are shown: until its name is there.
+const SHOWN: f32 = 4.2;
+
 const SIGN: [&str; 6] = ["##...##", "###.###", "#######", "##.#.##", "##...##", "##...##"];
 
 /// The picture `t` seconds after the start. The same time gives the same
@@ -226,6 +229,12 @@ pub fn run() -> i32 {
 pub fn end() {
     let dir = Path::new(DIR);
     if dir.join("on").exists() {
+        // (on a fast computer it would be gone before the sign is complete)
+        let began: f32 = std::fs::read_to_string(dir.join("began")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0.0);
+        let left = SHOWN - (uptime() - began);
+        if left > 0.0 {
+            std::thread::sleep(Duration::from_secs_f32(left.min(SHOWN)));
+        }
         let _ = std::fs::write(dir.join("done"), "");
         let until = Instant::now() + Duration::from_millis(1500);
         while dir.join("on").exists() && Instant::now() < until {

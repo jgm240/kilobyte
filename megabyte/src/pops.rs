@@ -284,6 +284,11 @@ impl Desk {
         }
     }
 
+    /// One's picture, below the categories of Programs.
+    fn me_box(&self) -> Rect {
+        let r = self.pop_rect().unwrap_or_default();
+        Rect::new(r.x + 45, r.y + 46 + CATEGORIES.len() as i32 * 30 + 6, 52, 52)
+    }
     fn first_page(&self) -> usize {
         if self.settings.get("first", "start") == "all" { 1 } else { 0 }
     }
@@ -450,6 +455,11 @@ impl Desk {
             let same = matches!((&self.pop, hit), (Some(Pop::Launcher(_)), Some(Hit::Programs)) | (Some(Pop::Quick), Some(Hit::Status)) | (Some(Pop::Calendar(_)), Some(Hit::Clock)));
             self.end_pop();
             return same;
+        }
+        if matches!(self.pop, Some(Pop::Launcher(_))) && r.bottom() - 64 - self.me_box().y > 92 && self.me_box().contains(x, y) {
+            self.end_pop();
+            self.start("Settings:Face");
+            return true;
         }
         let (grid, tile) = (self.launcher_grid(), self.tile());
         match &mut self.pop {
@@ -638,13 +648,16 @@ impl Desk {
     fn desktop_pressed(&mut self, b: u8, twice: bool) {
         let (x, y) = self.pointer;
         let a = self.work();
-        if let Some(k) = self.cat.as_mut().filter(|k| k.place(a).contains(x, y)) {
+        if let Some(i) = self.pets.iter().rposition(|k| k.place(a).contains(x, y)) {
             if b == 3 {
-                return self.open_menu(vec![("Send the cat home".into(), Do::Set("cat", "0"))], x, y);
+                let mut v: Vec<(String, Do)> = self.pets[i].menu().into_iter().map(|(t, w)| (t, Do::Pet(i, w))).collect();
+                v.push(("Change your pet…".into(), Do::Start("Settings:Pet".into())));
+                v.push(("Send home".into(), Do::Set("cat", "0")));
+                return self.open_menu(v, x, y);
             }
-            let old = k.room(a);
-            k.stroke();
-            let r = old.or(k.room(a));
+            let old = self.pets[i].room(a);
+            self.pets[i].act("stroke");
+            let r = old.or(self.pets[i].room(a));
             return self.hurt(r);
         }
         let i = (0..self.icons.len()).find(|i| self.icon_rect(*i).contains(x, y));
@@ -819,9 +832,7 @@ impl Desk {
                 c.text(x, y, t, if on { l.on_accent } else { 0xffffff });
             }
         }
-        if let Some(k) = &self.cat {
-            k.draw(c, self.work(), l);
-        }
+        self.pets.iter().for_each(|k| k.draw(c, self.work(), l));
         // the weather and the news
         let a = self.work();
         let mut y = a.y + 14;
@@ -1102,11 +1113,11 @@ impl Desk {
         }
         let ((g, cols, rows), tile) = (self.launcher_grid(), self.tile());
         let low = r.y + 46 + CATEGORIES.len() as i32 * 30;
-        if r.bottom() - 64 - low > 62 {
+        if r.bottom() - 64 - low > 98 {
             let name = easy::first_name();
-            c.text_center(Rect::new(r.x + 8, low + 4, 126, 16), easy::greeting(), l.dim);
-            c.text_center(Rect::new(r.x + 8, low + 21, 126, 16), &fit(&name, 124), l.accent);
-            Cat::picture(c, r.x + 48, low + 40, 2, if easy::evening() { 3 } else { 0 }, false);
+            c.text_center(Rect::new(r.x + 8, low + 62, 126, 16), easy::greeting(), l.dim);
+            c.text_center(Rect::new(r.x + 8, low + 79, 126, 16), &fit(&name, 124), l.accent);
+            crate::face::draw(c, self.me_box(), &name, l);
         }
         if let Some(t) = worked_out(&p.query) {
             let t = format!("= {}", t);
@@ -1496,13 +1507,16 @@ mod tests {
         assert!(d.notes.is_empty() && d.windows[0].app == "mb:calc");
         d.act(Do::Close(d.windows[0].id));
         d.change("cat", "1");
-        let q = d.cat.as_ref().unwrap().place(d.work());
+        let q = d.pets[0].place(d.work());
         click(&mut d, q.x + 10, q.y + 10, 1);
         d.compose();
         click(&mut d, q.x + 10, q.y + 10, 3);
-        key(&mut d, "down");
+        key(&mut d, "up");
         key(&mut d, "enter");
-        assert!(d.cat.is_none());
+        assert!(d.pets.is_empty());
+        d.change("pet_friends", "2");
+        d.change("cat", "1");
+        assert_eq!(d.pets.len(), 3);
         d.change("night", "1");
         assert!(d.warm == 2 && d.wants.contains(&Want::Warm(2)));
     }
@@ -1536,66 +1550,84 @@ mod tests {
     }
 
     /// Somebody who clicks and types without looking: nothing may break.
-    #[test]
-    fn anything_can_be_clicked_and_typed() {
-        for (round, (w, h)) in [(1280, 800), (800, 600), (640, 400), (1920, 1080)].into_iter().enumerate() {
-            let (mut d, _one) = desk(w, h);
-            let ids: Vec<&str> = natives::TABLE.lines().map(|l| l.split('|').next().unwrap()).filter(|i| !matches!(*i, "mb:browser" | "mb:recorder" | "mb:shop")).collect();
-            let pages: Vec<String> = tune::TABS.iter().map(|t| format!("Settings:{}", t.id)).chain(["Looks", "Wallpaper", "Screen", "Saver"].map(|p| format!("Settings:{}", p))).collect();
-            let keys = ["a", "n", "1", "5", "space", "enter", "esc", "tab", "up", "down", "left", "right", "backspace", "delete", "pageup", "pagedown", "home", "end", "f1", "f2", "ctrl+a", "ctrl+z", "ctrl+c", "ctrl+v", "super+left", "super+up", "super+down", "super+d", "alt+tab", "super+2", "super+1", "ctrl+s", "ü"];
-            let mut dice = crate::games::Dice::with(round as u64 * 977 + 5);
-            for i in 0..ids.len() + pages.len() {
-                if let Some(id) = ids.get(i) { d.start(id) } else { d.start(&pages[i - ids.len()]) }
-                d.tick();
-                d.compose();
-                for _ in 0..45 {
-                    // mostly in the window in front
-                    let r = d.focused().map_or(Rect::new(0, 0, w, h), |w| w.rect);
-                    let r = if dice.roll(8) == 0 { Rect::new(0, 0, w, h) } else { r };
-                    let (x, y) = ((r.x + dice.roll(r.w.max(1) as usize) as i32).clamp(0, w - 1), (r.y + dice.roll(r.h.max(1) as usize) as i32).clamp(0, h - 1));
-                    match dice.roll(9) {
-                        0..=3 => click(&mut d, x, y, 1),
-                        4 => click(&mut d, x, y, 3),
-                        5 => {
-                            click(&mut d, x, y, 1);
-                            click(&mut d, x, y, 1);
-                        }
-                        6 => {
-                            d.input(Input::Move(x, y));
-                            d.input(Input::Button(1, true));
-                            d.input(Input::Move((x + 90).min(w - 1), (y + 40).min(h - 1)));
-                            d.input(Input::Button(1, false));
-                        }
-                        7 => d.input(Input::Wheel(dice.roll(9) as i32 - 4)),
-                        _ => {
-                            let k = keys[dice.roll(keys.len())];
-                            key(&mut d, k);
-                            d.input(Input::Released(Sym::Alt));
-                        }
+    /// (One test for each size of screen, so that they can run side by side.)
+    fn anything(round: u64, w: i32, h: i32) {
+        let (mut d, _one) = desk(w, h);
+        let ids: Vec<&str> = natives::TABLE.lines().map(|l| l.split('|').next().unwrap()).filter(|i| !matches!(*i, "mb:browser" | "mb:recorder" | "mb:shop")).collect();
+        let pages: Vec<String> = tune::TABS.iter().map(|t| format!("Settings:{}", t.id)).chain(["Looks", "Wallpaper", "Screen", "Saver", "Pet", "Face"].map(|p| format!("Settings:{}", p))).collect();
+        let keys = ["a", "n", "1", "5", "space", "enter", "esc", "tab", "up", "down", "left", "right", "backspace", "delete", "pageup", "pagedown", "home", "end", "f1", "f2", "ctrl+a", "ctrl+z", "ctrl+c", "ctrl+v", "super+left", "super+up", "super+down", "super+d", "alt+tab", "super+2", "super+1", "ctrl+s", "ü"];
+        let mut dice = crate::games::Dice::with(round * 977 + 5);
+        for i in 0..ids.len() + pages.len() {
+            if let Some(id) = ids.get(i) { d.start(id) } else { d.start(&pages[i - ids.len()]) }
+            d.tick();
+            d.compose();
+            for _ in 0..45 {
+                // mostly in the window in front
+                let r = d.focused().map_or(Rect::new(0, 0, w, h), |w| w.rect);
+                let r = if dice.roll(8) == 0 { Rect::new(0, 0, w, h) } else { r };
+                let (x, y) = ((r.x + dice.roll(r.w.max(1) as usize) as i32).clamp(0, w - 1), (r.y + dice.roll(r.h.max(1) as usize) as i32).clamp(0, h - 1));
+                match dice.roll(9) {
+                    0..=3 => click(&mut d, x, y, 1),
+                    4 => click(&mut d, x, y, 3),
+                    5 => {
+                        click(&mut d, x, y, 1);
+                        click(&mut d, x, y, 1);
                     }
-                    // (a question to turn the computer off is answered with no)
-                    if matches!(d.pop, Some(Pop::Question(_))) {
-                        key(&mut d, "esc");
+                    6 => {
+                        d.input(Input::Move(x, y));
+                        d.input(Input::Button(1, true));
+                        d.input(Input::Move((x + 90).min(w - 1), (y + 40).min(h - 1)));
+                        d.input(Input::Button(1, false));
                     }
-                    if d.lock.is_some() {
-                        d.lock = None;
-                    }
-                    if d.saver.is_some() {
-                        key(&mut d, "esc");
-                    }
-                    if dice.roll(4) == 0 {
-                        d.tick();
-                        d.compose();
+                    7 => d.input(Input::Wheel(dice.roll(9) as i32 - 4)),
+                    _ => {
+                        let k = keys[dice.roll(keys.len())];
+                        key(&mut d, k);
+                        d.input(Input::Released(Sym::Alt));
                     }
                 }
-                d.wants.clear();
-                if d.windows.len() > 5 {
-                    for id in d.windows.iter().map(|w| w.id).collect::<Vec<_>>() {
-                        d.close(id);
-                    }
+                // (a question to turn the computer off is answered with no)
+                if matches!(d.pop, Some(Pop::Question(_))) {
+                    key(&mut d, "esc");
+                }
+                if d.lock.is_some() {
+                    d.lock = None;
+                }
+                if d.saver.is_some() {
+                    key(&mut d, "esc");
+                }
+                if dice.roll(4) == 0 {
+                    d.tick();
+                    d.compose();
+                }
+            }
+            d.wants.clear();
+            if d.windows.len() > 5 {
+                for id in d.windows.iter().map(|w| w.id).collect::<Vec<_>>() {
+                    d.close(id);
                 }
             }
         }
+    }
+
+    #[test]
+    fn anything_can_be_clicked_and_typed_medium() {
+        anything(0, 1280, 800);
+    }
+
+    #[test]
+    fn anything_can_be_clicked_and_typed_small() {
+        anything(1, 800, 600);
+    }
+
+    #[test]
+    fn anything_can_be_clicked_and_typed_tiny() {
+        anything(2, 640, 400);
+    }
+
+    #[test]
+    fn anything_can_be_clicked_and_typed_large() {
+        anything(3, 1920, 1080);
     }
 
     #[test]

@@ -424,6 +424,8 @@ const SHAPES: &[(&str, &str)] = &[
     ("bell", "y8 6 4;y4 6 8 5;o3 11 10 2;y7 1 2 2;o7 13 2 2"),
     ("dockside", "b1 2 14 12;l5 3 9 10;y2 4 2 2;r2 7 2 2;n2 10 2 2"),
     ("light", "y8 6.5 4.6;w8 6 2.4;g6 11 4 1;g6 13 4 1;d7 14 2 1"),
+    ("paw", "o8 11 4;o3 6.5 1.9;o6 3.5 2;o10 3.5 2;o13 6.5 1.9"),
+    ("me", "b1 1 14 14;s8 6 3.4;t5 2 6 2;k6 6 1 1;k9 6 1 1;r7 8 2 1;w3 11 10 4;w5 10 6 1"),
     ("looks", "r1 1 3 3;y5 1 3 3;n1 5 3 3;t12 4 2 3;t10 6 3 3;g8 8 3 2;c5 10 4 3;c3 12 5 2"),
 ];
 
@@ -556,6 +558,8 @@ fn art_for(id: &str) -> Option<&'static str> {
         "mb:puzzle" => "puzzle",
         "mb:merge" => "merge",
         "mb:bricks" => "bricks",
+        "Settings:Pet" => "paw",
+        "Settings:Face" => "me",
         "Settings:Mouse" => "mouse",
         "Settings:Notes" => "bell",
         "Settings:Clock" => "clock",

@@ -1,9 +1,9 @@
 //! The lock screen: the wallpaper gone dark, a large clock, and the password
 //! of whoever locked it. unix_chkpwd checks it, the helper PAM itself uses.
 use crate::edit::Field;
-use crate::gfx::{corner, mix, text_width, Canvas, Color, Rect};
+use crate::gfx::{corner, text_width, Canvas, Rect};
 use crate::keys::{Key, Sym, CTRL};
-use crate::look::{hash, Look};
+use crate::look::Look;
 use crate::natives::MONTHS;
 use crate::sys;
 use std::io::Write;
@@ -137,7 +137,7 @@ impl Lock {
         c.chip_line(k, l.line, l.panel);
         let r = corner(k).max(2);
         c.fill(Rect::new(k.x + r, k.y + 2, k.w - 2 * r, 1), l.edge);
-        face(c, k.x + 18, k.y + 18, 5, &self.user, l);
+        crate::face::draw(c, Rect::new(k.x + 14, k.y + 14, 50, 50), &self.user, l);
         c.text_big(k.x + 74, k.y + 18, &crate::gfx::fit(&self.user, 110), l.text, 2);
         c.text(k.x + 75, k.y + 48, "Locked", l.dim);
         let f = Rect::new(k.x + 18, k.y + 78, k.w - 36, 32);
@@ -156,26 +156,6 @@ impl Lock {
 
     pub fn dump(&self) -> String {
         format!("[Locked] {}\n{}", self.user, self.message)
-    }
-}
-
-/// A little picture for a name, always the same one: 8 x 8 blocks, both halves alike.
-pub fn face(c: &mut Canvas, x: i32, y: i32, n: i32, name: &str, l: &Look) {
-    let seed = name.bytes().fold(7i32, |a, b| a.wrapping_mul(31).wrapping_add(b as i32));
-    let r = Rect::new(x - 3, y - 3, 8 * n + 6, 8 * n + 6);
-    c.chip(r, l.line);
-    c.chip_in(r, 2, l.well);
-    let tint: [Color; 2] = [l.accent, mix(l.accent, l.glow, 150)];
-    for j in 0..8 {
-        for i in 0..4 {
-            let h = hash(seed.wrapping_add(i), j);
-            // fuller in the middle than at the edge
-            if h % 10 < [2, 5, 7, 8][i as usize] - (j == 0 || j == 7) as u32 * 2 {
-                let p = tint[(h >> 8 & 3 == 0) as usize];
-                c.fill(Rect::new(x + i * n, y + j * n, n, n), p);
-                c.fill(Rect::new(x + (7 - i) * n, y + j * n, n, n), p);
-            }
-        }
     }
 }
 

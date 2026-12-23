@@ -2,7 +2,8 @@
 //! programs, the Programs panel, menus, notes and what programs ask for.
 use crate::console::{Input, WALL};
 use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
-use crate::easy::{self, Cat};
+use crate::easy;
+use crate::pets::{self, Pet};
 use crate::form::Form;
 use crate::icons;
 use crate::json::Json;
@@ -13,7 +14,7 @@ use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, 
 use crate::png;
 use crate::sys;
 use crate::three::Saver;
-use crate::tune::{self, Tune};
+use crate::tune;
 use crate::window::{outer, Body, Over, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, PAD, SHADOW};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -114,6 +115,8 @@ enum Do {
     Shot,
     Set(&'static str, &'static str),
     With(&'static str, PathBuf),
+    /// Something with one of the animals.
+    Pet(usize, &'static str),
     Copy(u32),
     Paste(u32),
     Native(u32, String),
@@ -254,7 +257,7 @@ pub struct Desk {
     pub fine_wall: Option<Option<Canvas>>,
     /// Settings pages and recent files, found by the search in Programs.
     extra: Vec<App>,
-    cat: Option<Cat>,
+    pets: Vec<Pet>,
     warm: i32,
     trash_full: bool,
     /// When the wallpaper changed by itself.
@@ -324,7 +327,7 @@ impl Desk {
             scale: 1,
             fine_wall: None,
             extra: vec![],
-            cat: None,
+            pets: vec![],
             warm: 0,
             trash_full: false,
             shuffled: now,
@@ -339,7 +342,7 @@ impl Desk {
             dying: vec![],
             kilobyte: Path::new(LIB).is_dir(),
         };
-        d.cat = (d.settings.int("cat", 0) == 1).then(Cat::new);
+        d.pets = pets::of(&d.settings);
         d.make_wall();
         d.read_apps();
         d.hurt_all();
@@ -615,7 +618,12 @@ impl Desk {
         }
         // (one that was turned off, by a parent for example: Kilobyte says so)
         let id = natives::INSTEAD.iter().find(|(_, n)| *n == id).map_or(id, |(k, _)| *k);
-        let (name, size) = self.app(id).map_or((id.to_string(), "M".to_string()), |a| (a.name.clone(), a.size.clone()));
+        // (one that was installed a moment ago is not in the list yet)
+        let fresh = || {
+            let f = std::fs::read_to_string(format!("/usr/share/applications/{}.desktop", id.strip_prefix("Apt:")?)).ok()?;
+            f.lines().find_map(|l| l.strip_prefix("Name=")).map(String::from)
+        };
+        let (name, size) = self.app(id).map_or_else(|| (fresh().unwrap_or(id.to_string()), "L".to_string()), |a| (a.name.clone(), a.size.clone()));
         match id {
             "Shutdown" => return self.ask_power("poweroff"),
             "Restart" => return self.ask_power("reboot"),
@@ -641,8 +649,7 @@ impl Desk {
         }
         let old = self.windows.iter().rev().find(|w| w.app == "mb:settings" && self.visible(w)).map(|w| (w.id, w.rect, w.restore));
         let full = format!("Settings:{}", page);
-        if let Some(t) = Tune::new(page, &self.settings) {
-            let t: Box<dyn Native> = Box::new(t);
+        if let Some(t) = tune::page(page, &self.settings) {
             let (w, h) = t.size();
             let r = old.map_or_else(|| self.spot(w, h), |o| o.1);
             let id = self.add("mb:settings", t.title(), r, Body::Native(t));
@@ -758,6 +765,9 @@ impl Desk {
             self.start("mb:welcome");
         } else {
             self.tip_of_the_day();
+        }
+        if std::env::var_os("KB_MEGABYTE_AGAIN").is_some() {
+            self.note("Sorry", "The desktop had a problem and started again. Windows that were open are closed; what you saved is safe.", 20);
         }
     }
 
@@ -972,7 +982,7 @@ impl Desk {
             Do::Reset => {
                 self.settings.clear(&["welcomed", "hinted", "tip_day", "tip"]);
                 self.pins = USUAL_PINS.split(' ').map(String::from).collect();
-                self.cat = None;
+                self.pets.clear();
                 (self.icons_seen, self.wall_picture) = (None, None);
                 self.icons.clear();
                 self.wants.extend([Want::Rescale(0), Want::Speed(1), Want::Repeat(400, 33)]);
@@ -987,6 +997,12 @@ impl Desk {
                 self.light();
             }
             Do::Shot => self.screenshot(),
+            Do::Pet(i, what) => {
+                if let Some(p) = self.pets.get_mut(i) {
+                    p.act(what);
+                    self.hurt_all();
+                }
+            }
             Do::Set(k, v) => self.change(k, v),
             Do::With(n, p) => self.open_native(n, Some(&p)),
             Do::Copy(id) => self.copy_from(id),
@@ -1123,10 +1139,11 @@ impl Desk {
                 self.settings.unset(k);
                 self.ask("Start afresh", "All settings of the desktop as they were at first? Your files, your notes and your programs stay.", "As at first", Do::Reset);
             }
-            "cat" => {
-                self.cat = (v == "1").then(Cat::new);
+            "cat" | "pet_kind" | "pet_coat" | "pet_name" | "pet_size" | "pet_temper" | "pet_talk" | "pet_friends" | "pet_follow" | "pet_sound" => {
+                self.pets = pets::of(&self.settings);
                 self.hurt_all();
             }
+            "face" => self.hurt_all(),
             "desk_icons" => {
                 self.icons_seen = None;
                 self.icons.clear();
@@ -1511,7 +1528,7 @@ impl Desk {
             "clip" => self.set_clip(j.get("text").text()),
             "set" => {
                 let (k, v) = (j.get("key").text(), j.get("value").text());
-                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
+                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
                     return Some("1".into());
                 }
                 self.change(&k, &v);
@@ -1679,10 +1696,13 @@ impl Desk {
         }
         if self.saver.is_none() && self.lock.is_none() {
             let (a, away) = (self.work(), self.last_input.elapsed() > Duration::from_secs(90));
-            if let Some(k) = &mut self.cat {
-                let old = k.room(a);
-                if k.tick(a.w, away) {
-                    let r = old.or(k.room(a));
+            // (with a window over all of the desktop nobody sees them)
+            let hidden = self.windows.iter().any(|w| self.visible(w) && w.restore.is_some());
+            let (at, quiet) = (self.pointer, self.set_on("quiet") || hidden);
+            for i in 0..self.pets.len() {
+                let old = self.pets[i].room(a);
+                if self.pets[i].tick(a, away, at, quiet) && !hidden {
+                    let r = old.or(self.pets[i].room(a));
                     self.hurt(r);
                 }
             }

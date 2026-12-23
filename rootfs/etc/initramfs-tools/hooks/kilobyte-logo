@@ -9,6 +9,9 @@ mkdir -p "$DESTDIR/usr/lib/kilobyte"
 cp /usr/lib/kilobyte/bootlogo "$DESTDIR/usr/lib/kilobyte/"
 sed -n 's/^KB_VERSION="\(.*\)"/\1/p' /usr/lib/kilobyte/lib.sh > "$DESTDIR/usr/lib/kilobyte/version"
 [ -e "$DESTDIR/bin/printf" ] || [ -e "$DESTDIR/usr/bin/printf" ] || copy_exec /usr/bin/printf /bin/printf
+# (which name the logo has)
+mkdir -p "$DESTDIR/etc/kilobyte"
+[ ! -e /etc/kilobyte/variant ] || cp /etc/kilobyte/variant "$DESTDIR/etc/kilobyte/"
 if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && [ ! -e /etc/kilobyte/boot-text ] && [ -x /usr/bin/megabyte ]; then
     copy_exec /usr/bin/megabyte /usr/bin/megabyte
 fi

@@ -4,6 +4,8 @@
 # "kilobyte.undo", which kilobyte-undo.service acts on. There is no entry
 # while no earlier Kilobyte is kept (/var/lib/kilobyte/previous).
 [ -d /var/lib/kilobyte/previous/lib ] || exit 0
+NAME=Kilobyte
+[ "$(cat /etc/kilobyte/variant 2>/dev/null)" != megabyte ] || NAME=Megabyte
 [ -r /usr/share/grub/grub-mkconfig_lib ] || exit 0
 . /usr/share/grub/grub-mkconfig_lib
 
@@ -15,7 +17,7 @@ version=${kernel#/boot/vmlinuz-}
 dir=$(make_system_path_relative_to_its_root /boot) || exit 0
 sha=$(cut -c1-7 /var/lib/kilobyte/previous/share/commit 2>/dev/null)
 
-echo "menuentry 'Kilobyte: undo the last update${sha:+ (back to $sha)}' {"
+echo "menuentry '$NAME: undo the last update${sha:+ (back to $sha)}' {"
 prepare_grub_to_access_device "${GRUB_DEVICE_BOOT:-$GRUB_DEVICE}" | sed 's/^/\t/'
 printf '\tlinux\t%s/vmlinuz-%s root=UUID=%s ro %s %s kilobyte.undo\n' \
     "$dir" "$version" "$GRUB_DEVICE_UUID" "${GRUB_CMDLINE_LINUX:-}" "${GRUB_CMDLINE_LINUX_DEFAULT:-}"

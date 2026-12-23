@@ -704,7 +704,22 @@ if [ -z "${KILOBYTE_DESK:-}" ] && [ ! -e "$KB_CONF/windows-off" ] && [ ! -e "$KB
     case $(tty) in
         /dev/tty[0-9]*)
             kb_sound startup
-            if "$KB_LIB/apps/megabyte"; then
+            # If it stops with an error it is started again: whoever uses it
+            # knows no text mode. (Three times within a short while is enough;
+            # status 3: it cannot run here at all.)
+            kb_tries=0
+            while :; do
+                kb_since=$SECONDS
+                "$KB_LIB/apps/megabyte"
+                kb_rc=$?
+                [ $kb_rc -ne 0 ] && [ $kb_rc -ne 3 ] || break
+                [ $((SECONDS - kb_since)) -lt 60 ] || kb_tries=0
+                kb_tries=$((kb_tries + 1))
+                [ $kb_tries -lt 3 ] || break
+                cp -f "${XDG_CACHE_HOME:-$HOME/.cache}/megabyte.log" "${XDG_CACHE_HOME:-$HOME/.cache}/megabyte-stopped.log" 2>/dev/null
+                export KB_MEGABYTE_AGAIN=1
+            done
+            if [ $kb_rc -eq 0 ]; then
                 [ -e "$KB_CONF/windows-off" ] || [ -e "$KB_CONF/megabyte-off" ] || { clear; kb_palette ""; exit 0; }
             else
                 echo "Megabyte's desktop stopped (see ~/.cache/megabyte.log); going on in text mode." >&2

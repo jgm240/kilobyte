@@ -4,7 +4,12 @@
 PREREQ="udev"
 prereqs() { echo "$PREREQ"; }
 case $1 in prereqs) prereqs; exit 0 ;; esac
-if [ -x /usr/bin/megabyte ] && ! grep -qE 'kilobyte\.(boot=text|speech=1|braille=1)|break' /proc/cmdline; then
+# (without grep: a small start-up image may not have it)
+case $(cat /proc/cmdline) in
+    *kilobyte.boot=text* | *kilobyte.speech=1* | *kilobyte.braille=1* | *break*) how=text ;;
+    *) how=animation ;;
+esac
+if [ -x /usr/bin/megabyte ] && [ $how = animation ]; then
     /usr/bin/megabyte --splash > /dev/null 2>&1 < /dev/null &
     exit 0
 fi

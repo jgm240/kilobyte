@@ -9,8 +9,11 @@
 . /usr/lib/kilobyte/lib.sh
 
 T="Open Program in X"
+[ -z "${KB_MEGABYTE:-}" ] || T="Open a Program"
 
 ready() { # the X server in memory and its helpers, or offer to download them
+    # (Megabyte's desktop is the window manager itself and needs only the server)
+    [ -z "${KB_MEGABYTE:-}" ] || ! command -v Xvfb >/dev/null || return 0
     command -v Xvfb >/dev/null && command -v xdotool >/dev/null && command -v ffmpeg >/dev/null && return 0
     kb_yesno "$T" "Showing graphical programs needs a few helpers (an X server that draws into memory, about 10 MB).\n\nDownload them now? (Needs the Internet; kbutils dl xwindows does the same.)" 11 66 || return 1
     clear

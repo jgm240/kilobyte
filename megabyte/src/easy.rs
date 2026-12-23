@@ -2,7 +2,7 @@
 //! I…?", Settings with pictures, programs to get, notes that stick to the
 //! desktop, and a cat.
 use crate::edit::{Area, Field};
-use crate::gfx::{corner, fit, luma, mix, text_width, wrap, Canvas, Rect};
+use crate::gfx::{corner, fit, luma, mix, wrap, Canvas, Rect};
 use crate::icons;
 use crate::keys::{Key, Sym};
 use crate::look::{home, wallpaper, Look, Settings, LOOKS};
@@ -160,6 +160,8 @@ pub const TOPICS: &[Topic] = &[
     topic("Free some room on the disk", "full space storage clean delete", "Empty the trash, and look into Downloads for large things you do not need any more. Films are the largest, then photos.", &[("Open the Trash", "mb:trash"), ("Open Files", "mb:files")]),
     topic("Start afresh with the settings", "reset default broken mess", "\"Start afresh\" puts colours, dock, mouse and everything else about the desktop back to how it was at first. Your files are not touched.", &[("Start afresh", "Settings:Reset")]),
     topic("What do these words mean?", "glossary file folder browser desktop icon window app explain", "Browser: the program that shows web pages.\nDesktop: what you see when no window is open.\nDock: the strip with the programs.\nDownload: to fetch something from the Internet.\nFile: a letter, a photo, a song.\nFolder: a drawer for files.\nIcon: a small picture you click.\nMenu: a list of things to do.\nUpload: to send something to the Internet.\nWindow: the frame a program lives in.", &[]),
+    topic("Have an animal on the desktop", "pet cat dog penguin rabbit fox duck hedgehog turtle", "Choose a cat, a dog, a penguin, a rabbit, a fox, a duck, a hedgehog or a turtle in Desktop pet, give it a coat and a name, and it lives at the bottom of your screen.\n\nClick it to stroke it. A right click gives it a treat, plays ball, or asks it for a tip.", &[("Desktop pet", "Settings:Pet")]),
+    topic("Change my picture", "profile avatar photo face user account image", "In Your picture, choose one of the ready-made ones, draw one yourself on the grid, or use a photo from your computer.\n\nIt is shown when the screen is locked, and in Programs.", &[("Your picture", "Settings:Face")]),
 ];
 
 /// The chapters of Help.
@@ -170,7 +172,7 @@ pub const CHAPTERS: &[(&str, &[&str])] = &[
     ("Writing and paper", &["Write a letter", "Print something", "Scan a letter", "Fill in a PDF or read one", "Open a file from Word or Excel", "Type letters that are not on my keyboard"]),
     ("Every day", &["Make a list of things to do", "Put a note on the desktop", "Keep a diary", "Remember appointments and birthdays", "See what the weather will be", "Know what time it is far away", "Turn cups into litres, or miles into kilometres", "Learn words with cards"]),
     ("Pictures, music and fun", &["Look at my photos", "Listen to music", "Watch a video", "Draw a picture", "Record my voice", "Play the piano", "Play games", "Take a picture of the screen", "Calm down for a minute"]),
-    ("Make it yours", &["Change the colours and wallpaper", "Put my photo on the desktop", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Change how the page scrolls", "Get more programs"]),
+    ("Make it yours", &["Change the colours and wallpaper", "Put my photo on the desktop", "Change my picture", "Have an animal on the desktop", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Change how the page scrolls", "Get more programs"]),
     ("The computer itself", &["Keep Megabyte up to date", "Connect headphones, a mouse or a keyboard", "Share the computer with somebody", "Change my password", "Save the battery", "Stop a program that hangs", "Start afresh with the settings", "What is the Terminal?"]),
 ];
 
@@ -195,7 +197,8 @@ pub const TIPS_OF_THE_DAY: &[(&str, &str, &str)] = &[
     ("Ctrl+Space finds any file, even by a word that is in it.", "Open Find", "mb:find"),
     ("A minute of quiet breathing does wonders.", "Breathe", "mb:breathe"),
     ("Tux Paint, GCompris, LibreOffice: thirty programs are waiting, all free.", "Get Programs", "mb:shop"),
-    ("There is a cat, if you would like one. It has opinions.", "Meet the cat", "Settings:Desk"),
+    ("A penguin, a fox, a hedgehog? An animal could live on your desktop.", "Choose one", "Settings:Pet"),
+    ("You can draw your own picture for the lock screen.", "Draw it", "Settings:Face"),
     ("World Clock shows whether your friends abroad are awake.", "Open it", "mb:world"),
     ("Learn ten words a day with Flashcards.", "Open Flashcards", "mb:cards"),
 ];
@@ -459,10 +462,10 @@ pub const LOOKS_PAGES: [(&str, &str, &str); 4] = [
 ];
 /// Parts of Settings: the name, the pages in it, its picture.
 const GROUPS: [(&str, &str, &str); 5] = [
-    ("Looks and sound", " Looks Wallpaper Screen Saver Desk Dock Night Light Sound Notes Access ", "mb:looks"),
+    ("Looks and sound", " Looks Wallpaper Screen Saver Pet Desk Dock Night Light Sound Notes Access ", "mb:looks"),
     ("Connections", " Wi-Fi Bluetooth Network Printers Email Hotspot Remote ", "Settings:Wi-Fi"),
     ("Mouse, keys and time", " Mouse Keyboard Keys Date Clock Tiles ", "Settings:Mouse"),
-    ("People", " Users Password Login Parental ", "Users"),
+    ("People", " Face Users Password Login Parental ", "Users"),
     ("This computer", "", "OpenX"),
 ];
 
@@ -490,6 +493,8 @@ impl Prefs {
             v.retain(|p| !LOOKS_PAGES.iter().any(|o| o.0 == p.id));
             let own = LOOKS_PAGES.iter().map(|(i, t, h)| Page { id: i.to_string(), title: t.to_string(), help: h.to_string() });
             v.splice(0..0, own);
+            v.push(Page { id: "Pet".into(), title: "Desktop pet".into(), help: "A cat, a dog, a penguin and others".into() });
+            v.insert(0, Page { id: "Face".into(), title: "Your picture".into(), help: "Choose, draw, or use a photo".into() });
             v.extend(TABS.iter().filter(|t| t.id != "Light" || light().is_some()).map(|t| Page { id: t.id.into(), title: t.title.into(), help: t.help.into() }));
             let _ = tx.send(v);
         });
@@ -652,7 +657,7 @@ const WISHES: [Choice; 4] = [
     ("scale", "Text and pictures", &SIZES),
     ("pointer", "Mouse pointer", &[("1", "Normal"), ("2", "Large"), ("3", "Larger"), ("4", "Huge")]),
     ("dock", "The dock is", &[("left", "Left"), ("bottom", "Bottom"), ("right", "Right"), ("top", "Top")]),
-    ("cat", "A cat on the desktop", &[("0", "No, thank you"), ("1", "Yes, please!")]),
+    ("cat", "A pet on the desktop", &[("0", "No, thank you"), ("1", "Yes, please!")]),
 ];
 const HINTS: [(&str, &str, &str); 4] = [
     ("mb:about", "Everything starts at the M", "Click the M in the dock, or press the logo key. Then choose, or type what you want."),
@@ -664,7 +669,7 @@ const FIRST: [(&str, &str); 6] = [("Settings:Wi-Fi", "Connect to Wi-Fi"), ("mb:b
 
 impl Welcome {
     pub fn new(s: &Settings) -> Welcome {
-        let names = [("look", "dusk"), ("accent", ""), ("scale", "0"), ("pointer", "1"), ("dock", "left"), ("cat", "0")];
+        let names = [("look", "dusk"), ("accent", ""), ("scale", "0"), ("pointer", "1"), ("dock", "left"), ("cat", "0"), ("pet_kind", "cat"), ("face", "")];
         let name = first_name();
         Welcome { page: 0, s: names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect(), thumbs: vec![], name, asks: vec![] }
     }
@@ -681,6 +686,13 @@ impl Welcome {
     fn first(i: i32) -> Rect {
         Rect::new(26 + i % 2 * 292, 96 + i / 2 * 76, 278, 64)
     }
+    fn pet(i: i32) -> Rect {
+        Rect::new(26 + i * 71, 324, 56, 38)
+    }
+    fn me(i: i32) -> Rect {
+        Rect::new(26 + i % 9 * 63, 90 + i / 9 * 66, 58, 58)
+    }
+    const MORE: Rect = Rect::new(26, 296, 260, 32);
     const BACK: Rect = Rect::new(26, 388, 100, 32);
     const NEXT: Rect = Rect::new(470, 388, 126, 32);
 }
@@ -755,11 +767,25 @@ impl Native for Welcome {
                         button(c, Welcome::wish(row as i32, i as i32).shift(r.x, r.y), name, l, *id == self.s[k]);
                     }
                 }
-                if self.s["cat"] == "1" {
-                    Cat::picture(c, r.x + 520, r.y + 318, 3, 0, false);
+                for (i, k) in crate::pets::KINDS.iter().enumerate() {
+                    let on = self.s["cat"] == "1" && self.s["pet_kind"] == k.id;
+                    let q = Welcome::pet(i as i32).shift(r.x, r.y);
+                    c.chip(q, if on { l.accent } else { mix(l.panel, l.text, 40) });
+                    c.chip_in(q, 1, if on { mix(l.panel, l.accent, 60) } else { mix(l.panel, l.text, 14) });
+                    crate::pets::picture(c, q.x + 12, q.y + 6, 2, k, 0, 0, true);
                 }
             }
             3 => {
+                head(c, "This is you", "Choose a picture. It is on the lock screen and in Programs.");
+                for i in 0..crate::face::count() {
+                    let q = Welcome::me(i as i32).shift(r.x, r.y);
+                    let on = self.s["face"] == i.to_string();
+                    c.round(q, 28, if on { l.accent } else { mix(l.panel, l.text, 70) });
+                    crate::face::round_picture(c, q.inset(if on { 3 } else { 1 }), Some(&crate::face::preset(i, crate::look::ACCENTS[(i * 5 + 3) % 12])), "", l);
+                }
+                button(c, Welcome::MORE.shift(r.x, r.y), "Draw one, or use a photo…", l, false);
+            }
+            4 => {
                 head(c, "Good to know", "Four things, and you can find the rest yourself.");
                 for (i, (icon, t, more)) in HINTS.iter().enumerate() {
                     let q = Rect::new(r.x + 26, r.y + 88 + 72 * i as i32, r.w - 52, 64);
@@ -781,17 +807,17 @@ impl Native for Welcome {
                 }
             }
         }
-        for i in 0..5 {
-            c.chip(Rect::new(r.x + r.w / 2 - 45 + i * 18, r.y + 399, 10, 10), if i as usize == self.page { l.accent } else { l.idle });
+        for i in 0..6 {
+            c.chip(Rect::new(r.x + r.w / 2 - 54 + i * 18, r.y + 399, 10, 10), if i as usize == self.page { l.accent } else { l.idle });
         }
         if self.page > 0 {
             button(c, Welcome::BACK.shift(r.x, r.y), "Back", l, false);
         }
-        button(c, Welcome::NEXT.shift(r.x, r.y), ["Let's go", "Next", "Next", "Next", "Done"][self.page], l, true);
+        button(c, Welcome::NEXT.shift(r.x, r.y), ["Let's go", "Next", "Next", "Next", "Next", "Done"][self.page], l, true);
     }
     fn key(&mut self, k: &Key) -> bool {
         match k.sym {
-            Sym::Enter | Sym::Right | Sym::Char(' ') if self.page < 4 => self.page += 1,
+            Sym::Enter | Sym::Right | Sym::Char(' ') if self.page < 5 => self.page += 1,
             Sym::Left | Sym::Backspace if self.page > 0 => self.page -= 1,
             Sym::Enter | Sym::Esc => self.asks.push(Ask::Close),
             _ => return false,
@@ -803,7 +829,7 @@ impl Native for Welcome {
             return false;
         }
         if Welcome::NEXT.contains(x, y) {
-            if self.page < 4 { self.page += 1 } else { self.asks.push(Ask::Close) }
+            if self.page < 5 { self.page += 1 } else { self.asks.push(Ask::Close) }
             return true;
         }
         if Welcome::BACK.contains(x, y) && self.page > 0 {
@@ -823,8 +849,20 @@ impl Native for Welcome {
                         self.set(k, v[i].0);
                     }
                 }
+                if let Some(i) = (0..crate::pets::KINDS.len()).find(|i| Welcome::pet(*i as i32).contains(x, y)) {
+                    self.set("pet_kind", crate::pets::KINDS[i].id);
+                    self.set("cat", "1");
+                }
             }
-            4 => {
+            3 => {
+                if let Some(i) = (0..crate::face::count()).find(|i| Welcome::me(*i as i32).contains(x, y)) {
+                    crate::face::use_preset(i, crate::look::ACCENTS[(i * 5 + 3) % 12]);
+                    self.set("face", &i.to_string());
+                } else if Welcome::MORE.contains(x, y) {
+                    self.asks.push(Ask::Start("Settings:Face".into()));
+                }
+            }
+            5 => {
                 if let Some(i) = (0..FIRST.len()).find(|i| Welcome::first(*i as i32).contains(x, y)) {
                     self.asks.push(Ask::Start(FIRST[i].0.into()));
                 }
@@ -1164,210 +1202,6 @@ impl Native for Sticky {
     }
 }
 
-// --- the cat ------------------------------------------------------------------------------------------------
-const TIPS: [&str; 14] = [
-    "Meow! Press the logo key and just type what you want.",
-    "Did you know? Drag a window to the edge and it fills half the screen.",
-    "Purr… Right-click me and the desktop: there is more to find.",
-    "Lost something? Ctrl+Space finds it.",
-    "Threw it away by mistake? The trash remembers.",
-    "Save now and then. Ctrl+S! I would, if I had thumbs.",
-    "Looks has a night flight over a city as a screen saver. No mice there, though.",
-    "F1 opens the help. I open tins. If only.",
-    "You can have a sticky note: right-click the desktop.",
-    "Tired eyes? Try Night light, near the clock.",
-    "There are more programs in Get Programs. All free, like cats.",
-    "Alt+Tab goes from window to window. I go from lap to lap.",
-    "The four little squares near the clock are four desktops. I sleep on all of them.",
-    "Prrrrr.",
-];
-const SIT: [&str; 12] = [
-    "..#...#.........",
-    ".#o#.#o#........",
-    ".#ooooo#........",
-    "#oeoooeo#.......",
-    "#ooopooo#....##.",
-    ".#owwwo#....#oo#",
-    "..#ooo##.....#o#",
-    ".#ooooooo#..#oo#",
-    ".#owwoooos##oo#.",
-    ".#owwooosso#o#..",
-    ".#owwooooooo#...",
-    "..##########....",
-];
-const WALK: [[&str; 12]; 2] = [
-    [
-        "................",
-        "#.........#...#.",
-        "#o#......#o#.#o#",
-        ".#o#.....#ooooo#",
-        ".#o#....#oeoooeo",
-        "..#o####ooooopoo",
-        "..#ososososowww#",
-        "..#ooooooooo###.",
-        "..#owwwwwwoo#...",
-        "..#o#o##o#o#....",
-        ".#o#.#o##o#.....",
-        ".##..##.##......",
-    ],
-    [
-        "................",
-        "..........#...#.",
-        "##.......#o#.#o#",
-        "#o#......#ooooo#",
-        ".#o#....#oeoooeo",
-        "..#o####ooooopoo",
-        "..#ososososowww#",
-        "..#ooooooooo###.",
-        "..#owwwwwwoo#...",
-        "...#oo#.#oo#....",
-        "...#o#...#o#....",
-        "...##....##.....",
-    ],
-];
-const NAP: [&str; 12] = [
-    "................",
-    "................",
-    "................",
-    "................",
-    ".....######.....",
-    "...##osooso##...",
-    "..#ooosoosoo#...",
-    ".#o#o#ooooooo#..",
-    ".#ooooo#ooooo#..",
-    ".#-oo-o#wwwoo##.",
-    ".#opooo######oo#",
-    "..############..",
-];
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Mood {
-    Sit,
-    Walk,
-    Nap,
-}
-pub struct Cat {
-    x: f32,
-    right: bool,
-    mood: Mood,
-    until: Instant,
-    next: Instant,
-    step: usize,
-    says: Option<(Vec<String>, Instant)>,
-    tip: usize,
-    dice: crate::games::Dice,
-}
-const CAT: i32 = 3;
-
-impl Cat {
-    pub fn new() -> Cat {
-        let now = Instant::now();
-        let mut dice = crate::games::Dice::new();
-        let tip = dice.roll(TIPS.len());
-        Cat { x: 0.55, right: false, mood: Mood::Sit, until: now + Duration::from_secs(5), next: now, step: 0, says: None, tip, dice }
-    }
-    /// Frame 0 sits, 1 and 2 walk, 3 sleeps.
-    pub fn picture(c: &mut Canvas, x: i32, y: i32, n: i32, frame: usize, right: bool) {
-        let art = match frame { 0 => &SIT, 1 | 2 => &WALK[frame - 1], _ => &NAP };
-        for (j, row) in art.iter().enumerate() {
-            for (i, ch) in row.bytes().enumerate() {
-                let p = match ch {
-                    b'#' | b'-' => 0x2a1d2e,
-                    b'o' => 0xf0a04b,
-                    b's' => 0xc9702f,
-                    b'w' => 0xfff3dc,
-                    b'e' => 0x2f7d4a,
-                    b'p' => 0xe8798f,
-                    _ => continue,
-                };
-                // (the walking one is drawn going right, the others look left)
-                let i = if (frame == 1 || frame == 2) == right { i as i32 } else { 15 - i as i32 };
-                c.fill(Rect::new(x + i * n, y + j as i32 * n, n, n), p);
-            }
-        }
-    }
-    pub fn place(&self, a: Rect) -> Rect {
-        let (w, h) = (16 * CAT, 12 * CAT);
-        Rect::new(a.x + 10 + ((a.w - w - 20) as f32 * self.x) as i32, a.bottom() - h - 2, w, h)
-    }
-    fn bubble(&self, a: Rect) -> Option<Rect> {
-        let (lines, _) = self.says.as_ref()?;
-        let q = self.place(a);
-        let w = lines.iter().map(|t| text_width(t)).max().unwrap_or(0) + 24;
-        let h = 17 * lines.len() as i32 + 16;
-        Some(Rect::new((q.x + q.w / 2 - w / 2).clamp(a.x + 6, (a.right() - w - 8).max(a.x + 6)), q.y - h - 14, w, h))
-    }
-    /// All the room it takes now.
-    pub fn room(&self, a: Rect) -> Rect {
-        let q = self.place(a);
-        let z = Rect::new(q.x - 4, q.y - 26, q.w + 12, q.h + 28);
-        self.bubble(a).map_or(z, |b| z.or(Rect::new(b.x, b.y, b.w + 4, b.h + 18)))
-    }
-    pub fn stroke(&mut self) {
-        self.tip = (self.tip + 1) % TIPS.len();
-        self.says = Some((wrap(TIPS[self.tip], 230), Instant::now() + Duration::from_secs(8)));
-        self.mood = Mood::Sit;
-        self.until = Instant::now() + Duration::from_secs(10);
-    }
-    /// Whether it looks different now. `away`: nobody has touched anything for a while.
-    pub fn tick(&mut self, wide: i32, away: bool) -> bool {
-        let now = Instant::now();
-        if now < self.next {
-            return false;
-        }
-        self.next = now + Duration::from_millis(if self.mood == Mood::Walk { 140 } else { 500 });
-        let mut new = false;
-        if self.says.as_ref().is_some_and(|s| s.1 <= now) {
-            self.says = None;
-            new = true;
-        }
-        if now >= self.until {
-            let roll = self.dice.roll(10);
-            self.mood = if away || roll < 3 { Mood::Nap } else if roll < 7 { Mood::Walk } else { Mood::Sit };
-            self.right = if self.x < 0.15 { true } else if self.x > 0.85 { false } else { self.dice.roll(2) == 0 };
-            self.until = now + Duration::from_secs(match self.mood { Mood::Walk => 3, Mood::Sit => 6, Mood::Nap => 20 } + self.dice.roll(8) as u64);
-            new = true;
-        }
-        self.step += 1;
-        if self.mood == Mood::Walk {
-            self.x += if self.right { 6.0 } else { -6.0 } / wide.max(200) as f32;
-            if !(0.0..=1.0).contains(&self.x) {
-                self.x = self.x.clamp(0.0, 1.0);
-                self.right = !self.right;
-            }
-            return true;
-        }
-        new || (self.mood == Mood::Nap && self.step % 2 == 0)
-    }
-    pub fn draw(&self, c: &mut Canvas, a: Rect, l: &Look) {
-        let q = self.place(a);
-        if !self.room(a).hits(c.clip()) {
-            return;
-        }
-        c.shade(Rect::new(q.x + 6, q.bottom() - 3, q.w - 12, 4), 0, 90);
-        let frame = match self.mood { Mood::Sit => 0, Mood::Walk => 1 + self.step % 2, Mood::Nap => 3 };
-        Cat::picture(c, q.x, q.y, CAT, frame, self.right);
-        if self.mood == Mood::Nap {
-            for i in 0..1 + (self.step / 2 % 3) as i32 {
-                c.text(q.x + 6 + i * 9, q.y - 2 - i * 9, "z", l.glow);
-            }
-        }
-        if let (Some(b), Some((lines, _))) = (self.bubble(a), &self.says) {
-            c.chip_line(b, l.line, l.panel);
-            let x = (q.x + q.w / 2).clamp(b.x + 10, b.right() - 14);
-            for i in 0..7 {
-                c.fill(Rect::new(x - 6 + i, b.bottom() - 2 + i, 13 - 2 * i, 1), l.line);
-                if i < 5 {
-                    c.fill(Rect::new(x - 4 + i, b.bottom() - 2 + i, 9 - 2 * i, 1), l.panel);
-                }
-            }
-            for (i, t) in lines.iter().enumerate() {
-                c.text(b.x + 12, b.y + 8 + 17 * i as i32, t, l.text);
-            }
-        }
-    }
-}
-
 /// Files that were changed last, for Programs: the newest first.
 pub fn recent() -> Vec<PathBuf> {
     fn walk(d: &Path, deep: u32, out: &mut Vec<(std::time::SystemTime, PathBuf)>) {
@@ -1392,12 +1226,6 @@ pub fn recent() -> Vec<PathBuf> {
     }
     v.sort_by(|a, b| b.cmp(a));
     v.into_iter().take(24).map(|(_, p)| p).collect()
-}
-
-/// Is it evening (for the night light)?
-pub fn evening() -> bool {
-    let h = sys::now().hour;
-    !(7..20).contains(&h)
 }
 
 #[cfg(test)]
@@ -1441,28 +1269,6 @@ mod tests {
         s.key(&Key::parse("a").unwrap());
         assert!(s.area.changed);
         let _ = std::fs::remove_file(f);
-    }
-
-    #[test]
-    fn the_cat_stays_on_the_desktop() {
-        let mut k = Cat::new();
-        let a = Rect::new(56, 0, 584, 400);
-        for i in 0..400 {
-            k.next = Instant::now();
-            if i % 50 == 0 {
-                k.until = Instant::now();
-            }
-            if i % 90 == 0 {
-                k.stroke();
-            }
-            k.tick(584, false);
-            let q = k.place(a);
-            assert!(q.x >= a.x && q.right() <= a.right() && q.bottom() <= a.bottom());
-            k.draw(&mut Canvas::new(640, 400), a, &LOOKS[0]);
-        }
-        for art in [&SIT, &WALK[0], &WALK[1], &NAP] {
-            assert!(art.iter().all(|r| r.len() == 16));
-        }
     }
 
     #[test]

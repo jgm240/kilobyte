@@ -408,12 +408,35 @@ kb_run_pause() {
     return $rc
 }
 
+# Megabyte: the administrator's password in a form. A wrong one is said, and
+# asked for again; only Cancel gives up.
+kb_sudo_form() {
+    local pw said why="This changes the computer, so it needs your password." n=0
+    while :; do
+        pw=$(kb_dialog --title " Administrator " --ok-label "Continue" --insecure --passwordbox "$why" 0 0) || return 1
+        if [ -z "$pw" ]; then
+            why="\Z1Please type the password you log in with.\Zn"
+            continue
+        fi
+        kb_info "Checking the password..."
+        said=$(printf '%s\n' "$pw" | LC_ALL=C sudo -S -p '' -v 2>&1) && return 0
+        case $said in
+            *"not in the sudoers"* | *"may not run sudo"* | *"not allowed to"*)
+                kb_msg "Administrator" "\Z1$USER may not change this computer.\Zn\n\nAsk whoever set it up to do this, or to make you an administrator."
+                return 1 ;;
+        esac
+        n=$((n + 1))
+        why="\Z1That is not the right password.\Zn Please try again."
+        [ $n -lt 2 ] || why+="\n\nIs Caps Lock on? It is the password you log in with."
+    done
+}
+
 # Make sure sudo works before a dialog screen needs it, so a password prompt
 # never lands in the middle of a drawn box.
 kb_sudo() {
     sudo -n true 2>/dev/null && return 0
-    if [ -n "${KB_MEGABYTE:-}" ] && [ -x "$KB_LIB/apps/askpass" ]; then
-        SUDO_ASKPASS="$KB_LIB/apps/askpass" sudo -A -v 2>/dev/null
+    if [ -n "${KB_MEGABYTE:-}" ] && [ -x /usr/bin/megabyte ]; then
+        kb_sudo_form
         return
     fi
     clear

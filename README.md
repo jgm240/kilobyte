@@ -348,9 +348,14 @@ no X or Wayland.
   search in Programs that also finds settings, files, answers and works out
   sums, Get Programs (graphical programs from Debian, `usr/share/kilobyte/shop.tsv`),
   notes with buttons ("Put back" after throwing something away), sticky notes,
-  night light, tips, and a cat, if you like (`megabyte/src/easy.rs`). To Do, Journal,
+  night light, tips, and an animal on the desktop, if you like (`megabyte/src/easy.rs`). To Do, Journal,
   Weather, Converter, World Clock, Flashcards, Piano, Recorder, Breathe, the Trash
   (`more.rs`) and games (`play.rs`).
+- **A desktop pet** (`megabyte/src/pets.rs`): a cat, a dog, a penguin, a rabbit, a
+  fox, a duck, a hedgehog or a turtle, each with its own coats and sayings. It
+  has a name, a temperament and friends; it likes to be stroked, fed and played with.
+- **Your own picture** (`megabyte/src/face.rs`) for the lock screen and Programs:
+  ready-made, drawn on a grid, or cut from a photo (also saved as `~/.face`).
 - **Settings** has pages of its own (`megabyte/src/tune.rs`: mouse, messages, clock, night
   light, dock, typing, brightness, start afresh); what is only about the text-mode desktop
   (colour theme, console font, character pointer, block pictures) is not there.
@@ -365,7 +370,8 @@ no X or Wayland.
   (`/usr/lib/kilobyte/boot-style`).
 
 Build it with `./build.sh --megabyte`. Where it cannot run (no graphics driver),
-Kilobyte's text-mode windows start instead. `megabyte --script FILE` runs it
+Kilobyte's text-mode windows start instead. After a crash it starts again by
+itself, unless that happens three times within a minute. `megabyte --script FILE` runs it
 without a screen, for tests; `cargo test` in `megabyte/` has the others.
 
 ## Downloads and builds

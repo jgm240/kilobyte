@@ -875,7 +875,7 @@ pub fn decode(path: &Path, w: i32, h: i32) -> Option<Picture> {
     ppm(&out.stdout)
 }
 
-fn ppm(d: &[u8]) -> Option<Picture> {
+pub fn ppm(d: &[u8]) -> Option<Picture> {
     let mut parts = d.splitn(4, |b| b.is_ascii_whitespace());
     let mut n = || std::str::from_utf8(parts.next()?).ok().map(String::from);
     if n()? != "P6" {
@@ -1469,7 +1469,7 @@ const CHOICES: [Choice; 8] = [
     ("scale", "Size of the pixels", &[("0", "Auto"), ("1", "1 x"), ("2", "2 x"), ("3", "3 x")]),
     ("night", "Night light", &[("0", "Off"), ("evening", "Evenings"), ("1", "On")]),
     ("desk_icons", "Desktop icons", &[("1", "Show"), ("0", "Hide")]),
-    ("cat", "Desktop cat", &[("0", "No"), ("1", "Yes!")]),
+    ("cat", "Desktop pet", &[("0", "No"), ("1", "Yes!")]),
 ];
 const TABS: [&str; 4] = ["Colours", "Wallpaper", "Desktop", "Screen saver"];
 const DETAILS: [(&str, &str); 2] = [("pixels", "Large pixels"), ("fine", "Full resolution")];

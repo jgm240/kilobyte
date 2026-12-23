@@ -1,7 +1,7 @@
 //! Settings of the desktop itself, one page each: a list of rows with a
 //! switch, a few choices or a slider. (Colours, wallpaper and screen saver are
 //! in Looks.)
-use crate::gfx::{corner, mix, text_width, Canvas, Rect};
+use crate::gfx::{mix, text_width, Canvas, Rect};
 use crate::icons;
 use crate::keys::{Key, Sym};
 use crate::look::{Look, Settings};
@@ -74,7 +74,6 @@ pub const TABS: &[Tab] = &[
         row("shadows", "Shadows", "Under windows and menus", "1", Switch),
         row("first", "Programs opens with", "", "start", Choice(&[("start", "Start here"), ("all", "All programs")])),
         row("recent", "Recent files in Programs", "What you worked on lately", "1", Switch),
-        row("cat", "A cat", "It lives on the desktop and knows a thing or two", "0", Switch),
     ] },
     Tab { id: "Dock", title: "Dock", help: "Where it is and what it says", rows: &[
         row("dock", "The dock is", "", "left", Choice(&[("left", "Left"), ("bottom", "Bottom"), ("right", "Right"), ("top", "Top")])),
@@ -95,6 +94,15 @@ pub const TABS: &[Tab] = &[
         row("hints_again", "Hints for new programs", "Show all of them again", "", Button("Again")),
     ] },
 ];
+
+/// Pages that are not only rows: the desktop pet and one's picture.
+pub fn page(id: &str, s: &Settings) -> Option<Box<dyn Native>> {
+    Some(match id {
+        "Pet" => Box::new(crate::pets::PetPage::new(s)),
+        "Face" => Box::new(crate::face::FacePage::new()),
+        _ => Box::new(Tune::new(id, s)?),
+    })
+}
 
 /// What a setting is when nobody changed it.
 pub fn usual(key: &str) -> &'static str {
@@ -163,6 +171,24 @@ impl Tune {
     }
 }
 
+/// The head of a page of Settings, with the way back.
+pub fn head(c: &mut Canvas, r: Rect, l: &Look, icon: &str, title: &str, help: &str) {
+    let band = mix(l.panel, l.accent, 26);
+    c.fill(Rect::new(r.x, r.y, r.w, HEAD), band);
+    c.fill(Rect::new(r.x, r.y + HEAD, r.w, 1), mix(band, l.accent, 90));
+    let q = Rect::new(r.x + 16, r.y + 17, 32, 32);
+    button(c, q, "", l, false);
+    for i in 0..6 {
+        c.fill(Rect::new(q.x + 12 + i, q.y + 15 - i, 2, 2), l.text);
+        c.fill(Rect::new(q.x + 12 + i, q.y + 15 + i, 2, 2), l.text);
+    }
+    let t = Rect::new(r.x + 60, r.y + 11, 44, 44);
+    c.chip(t, mix(l.panel, l.accent, 80));
+    icons::draw(c, t.x + 6, t.y + 6, 2, icon, "", "system");
+    c.text_big(r.x + 118, r.y + 7, title, l.text, if text_width(title) * 2 < r.w - 130 { 2 } else { 1 });
+    c.text_fit(r.x + 119, r.y + 43, r.w - 130, help, mix(l.text, band, 90));
+}
+
 impl Native for Tune {
     fn title(&self) -> String {
         self.tab.title.into()
@@ -172,7 +198,6 @@ impl Native for Tune {
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
-        let band = mix(l.panel, l.accent, 26);
         let b = Rect::new(r.x, r.y + HEAD, r.w, (r.h - HEAD).max(0));
         self.spots.clear();
         let old = c.push_clip(b);
@@ -239,21 +264,8 @@ impl Native for Tune {
         self.high = y + self.top - b.y + 6;
         c.set_clip(old);
         scroll_mark(c, Rect::new(r.right() - 11, b.y + 6, 7, b.h - 12), self.top, b.h, self.high, l);
-        // the head, over what is scrolled
-        c.fill(Rect::new(r.x, r.y, r.w, HEAD), band);
-        c.fill(Rect::new(r.x, r.y + HEAD, r.w, 1), mix(band, l.accent, 90));
-        let q = Rect::new(r.x + 16, r.y + 17, 32, 32);
-        button(c, q, "", l, false);
-        for i in 0..6 {
-            c.fill(Rect::new(q.x + 12 + i, q.y + 15 - i, 2, 2), l.text);
-            c.fill(Rect::new(q.x + 12 + i, q.y + 15 + i, 2, 2), l.text);
-        }
-        let t = Rect::new(r.x + 60, r.y + 11, 44, 44);
-        c.chip(t, mix(l.panel, l.accent, 80));
-        icons::draw(c, t.x + 6, t.y + 6, 2, &format!("Settings:{}", self.tab.id), "", "system");
-        c.text_big(r.x + 118, r.y + 7, self.tab.title, l.text, if text_width(self.tab.title) * 2 < r.w - 130 { 2 } else { 1 });
-        c.text_fit(r.x + 119, r.y + 43, r.w - 130, self.tab.help, mix(l.text, band, 90));
-        let _ = corner(t);
+        // (over what is scrolled)
+        head(c, r, l, &format!("Settings:{}", self.tab.id), self.tab.title, self.tab.help);
     }
     fn key(&mut self, k: &Key) -> bool {
         let n = self.tab.rows.len();
