@@ -335,8 +335,107 @@ krrk........krrk
 ......kkkk......"),
 ];
 
+/// The others are made of boxes ("colour x y w h") and discs ("colour x y
+/// radius"), one on the other; a dot takes away. The outline comes by itself.
+const SHAPES: &[(&str, &str)] = &[
+    ("feeds", "o2 2 12 12;w4 10 2 2;w4 7 2 1;w6 8 1 1;w7 9 1 1;w8 10 1 2;w4 4 3 1;w7 5 1 1;w8 6 1 1;w9 7 1 1;w10 8 1 1;w11 9 1 3"),
+    ("bbs", "g2 2 12 9;k3 3 10 7;n4 4 4 1;n4 6 6 1;n4 8 3 1;y8 8 1 1;d6 11 4 2;g4 13 8 1"),
+    ("server", "d3 1 10 14;g4 2 8 3;k5 3 4 1;g4 6 8 3;k5 7 4 1;n10 3 1 1;n10 7 1 1;g4 10 8 3;k5 11 4 1;y10 11 1 1"),
+    ("bubbles", "c1 2 9 6;c3 8 2 2;w3 4 5 1;m6 7 9 5;m11 12 2 2;w8 9 5 1"),
+    ("play", "r1 3 14 10;w6 5 2 6;w8 6 2 4;w10 7 1 2"),
+    ("hourglass", "t3 1 10 2;t3 13 10 2;l4 3 8 3;l5 6 6 1;l7 7 2 2;l5 9 6 1;l4 10 8 3;y5 4 6 2;y7 6 2 4;y5 11 6 2"),
+    ("netfolder", "y2 1 6 2;y2 3 12 6;o2 8 12 1;d7 10 2 2;d2 12 12 2;n7 11 2 3"),
+    ("remote", "b2 2 12 9;l3 3 10 7;b4 6 4 1;b8 4 1 5;b9 5 1 3;b10 6 1 1;d6 11 4 2;g4 13 8 1"),
+    ("office", "g4 1 8 14;b5 3 2 2;b9 3 2 2;b5 6 2 2;b9 6 2 2;b5 9 2 2;b9 9 2 2;t7 12 2 3"),
+    ("camera", "d1 4 14 9;d5 2 6 2;g8 8.5 4;b8 8.5 3;l6 7 2 1;r12 5 1 1"),
+    ("mic", "p6 1 4 8;m6 2 1 6;g4 6 1 4;g11 6 1 4;g5 10 6 1;g7 11 2 2;g5 13 6 1"),
+    ("disc", "g8 8 7;w8 8 6;l3 5 4 2;m9 9 4 2;g8 8 2.4;k7 7 2 2"),
+    ("speaker", "g2 6 3 4;w5 5 1 6;w6 4 1 8;w7 3 1 10;w8 2 1 12;y10 6 1 4;y12 4 1 8;y14 2 1 12"),
+    ("ascii", "d1 1 14 14;k2 2 12 12;n6 4 4 2;n4 6 3 6;n9 6 3 6;n7 8 2 2"),
+    ("today", "w2 3 12 11;r2 2 12 3;k4 1 1 3;k11 1 1 3;o8 9.5 3.6;y8 9.5 2.6"),
+    ("note", "y2 2 12 12;o2 2 12 2;t4 6 8 1;t4 8 7 1;t4 10 8 1;s11 11 3 3"),
+    ("book", "r2 2 12 11;w4 12 10 2;r2 2 2 12;y7 4 3 1;y6 5 1 4;y10 5 1 4;y7 7 3 1"),
+    ("globebook", "e2 1 12 12;w4 12 10 2;e2 1 2 13;c9 6.5 3.6;n7 4 2 2;n9 7 2 2"),
+    ("calculator", "d2 1 12 14;l4 3 8 3;w4 8 2 2;w7 8 2 2;o10 8 2 2;w4 11 2 2;w7 11 2 2;o10 11 2 2"),
+    ("calendar", "w2 3 12 11;r2 2 12 3;k4 1 1 3;k11 1 1 3;k4 7 3 1;k6 8 1 1;k5 9 2 1;k6 10 1 1;k4 11 3 1;k10 7 1 5;k9 8 1 1"),
+    ("clock", "b8 8 7;w8 8 5.5;k7 4 2 5;k9 8 2 1;r8 8 1.1"),
+    ("cards", "w4 1 8 5;s3 4 10 4;o1 7 14 7;t1 12 14 2;w5 8 6 3;d6 9 4 1"),
+    ("battery", "g1 4 12 8;k2 5 10 6;n3 6 2 4;n6 6 2 4;n9 6 2 4;g13 6 2 4"),
+    ("omega", "w1 1 14 14;p5 3 6 2;p3 5 2 5;p11 5 2 5;p5 10 2 1;p9 10 2 1;p3 11 4 2;p9 11 4 2"),
+    ("printer", "w4 1 8 5;g1 5 14 7;d1 8 14 2;w4 9 8 5;d5 11 6 1;n11 6 2 1"),
+    ("stick", "g5 1 6 4;k6 2 1 1;k9 2 1 1;b4 5 8 10;l5 6 1 7;w7 8 2 4;w6 9 4 1"),
+    ("safe", "d1 2 14 12;g2 3 12 10;d8 8 3.6;w8 8 2.4;k7 7 2 2;k2 14 2 1;k12 14 2 1"),
+    ("fan", "g8 8 7;k8 8 6;c7 2 3 4;c10 7 4 3;c6 10 3 4;c2 6 4 3;w7 7 2 2"),
+    ("keyboard", "g1 4 14 9;w2 5 2 2;w5 5 2 2;w8 5 2 2;w11 5 3 2;w2 8 3 1;w6 8 2 1;w9 8 2 1;w12 8 2 1;w4 10 8 2"),
+    ("sync", "n3 2 8 2;n11 2 2 5;n9 6 6 1;n10 7 4 1;n11 8 2 1;b5 12 8 2;b3 9 2 5;b1 9 6 1;b2 8 4 1;b3 7 2 1"),
+    ("dos", "g1 2 14 12;k2 4 12 9;b2 3 12 1;w3 6 3 1;w3 7 1 3;w3 10 3 1;w7 7 1 1;w7 9 1 1;w9 6 1 1;w10 7 1 2;w11 9 1 2"),
+    ("glass", "l4 1 8 2;r4 3 8 4;r5 7 6 1;l7 8 2 4;l5 12 6 2"),
+    ("bag", "g5 1 6 1;g5 2 1 4;g10 2 1 4;m2 5 12 9;p2 12 12 2;w7 7 2 4;w6 8 4 2"),
+    ("moon", "g1 1 14 11;k2 2 12 9;y8 6.5 3.4;k9.5 5.5 2.8;w4 4 1 1;w11 8 1 1;w4 8 1 1;d6 12 4 1;g4 13 8 1"),
+    ("bomb", "d7 9 5.6;w4 6 2 2;d9 2 3 3;t11 2 2 1;t12 1 2 2;y13 1 2 1;o14 2 1 1"),
+    ("spade", "g1 1 8 11;r3 3 3 3;w5 3 9 12;k9 5 2 1;k8 6 4 2;k7 8 6 2;k9 10 2 2;k8 12 4 1"),
+    ("stones", "e1 1 14 14;n2 2 12 12;w5 5 2.6;k11 5 2.6;k5 11 2.6;w11 11 2.6"),
+    ("pawn", "s8 4.5 2.9;s6 6 4 5;s5 10 6 2;s3 12 10 2;t3 13 10 1"),
+    ("nine", "w1 1 14 14;k5 1 1 14;k10 1 1 14;k1 5 14 1;k1 10 14 1;b2 2 2 2;r7 7 2 2;n12 12 2 2;b12 2 2 2;p2 12 2 2"),
+    ("openbook", "t1 3 14 11;w2 2 5 11;w9 2 5 11;g7 3 2 11;d3 4 3 1;d3 6 3 1;d3 8 3 1;d10 4 3 1;d10 6 3 1;d10 8 3 1"),
+    ("buggy", "r1 7 14 3;r4 5 4 2;w8 3 4 4;l9 4 3 3;k4 11.5 2.6;k12 11.5 2.6;g3 11 2 1;g11 11 2 1"),
+    ("snake", "n2 12 9 2;n9 8 2 6;n4 8 7 2;n4 3 2 7;n4 2 8 3;k10 3 1 1;r12 3 2 1"),
+    ("robot", "r7 1 2 2;g3 3 10 6;k5 5 2 2;k9 5 2 2;d4 9 8 5;c6 10 4 2;g2 10 2 3;g12 10 2 3;d5 14 2 1;d9 14 2 1"),
+    ("gallows", "t2 13 9 2;t4 1 2 13;t4 1 8 2;g11 3 1 2;s11.5 6.5 1.8;b11 8 1 4;b10 12 1 2;b12 12 1 2"),
+    ("compass", "t8 8 7;s8 8 5.7;r7 3 2 5;b7 8 2 5;k7 7 2 2"),
+    ("cloud", "w5 5.5 3.1;w9 4.5 3.6;w12 6.5 2.5;w3 6 10 3;b4 11 1 3;b8 10 1 3;b12 11 1 3;b6 13 1 2;b10 13 1 2"),
+    ("worm", "m1 3 8 3;m7 3 3 8;m7 9 8 3;p1 5 6 1;p7 11 8 1;k2 4 1 1"),
+    ("xwindow", "g1 2 14 12;b1 2 14 3;w2 6 12 7;k5 6 1 1;k6 7 1 1;k7 8 2 2;k6 10 1 1;k5 11 1 1;k9 10 1 1;k10 11 1 1;k9 7 1 1;k10 6 1 1"),
+    ("users", "s5 4.5 2.7;b1 8 7 6;s11 5.5 2.6;n8 9 7 5"),
+    ("again", "n8 8.5 6.4;.8 8.5 3.8;.9 1 7 7;n9 1 1 7;n10 2 1 5;n11 3 1 3;n12 4 1 1"),
+    ("install", "d1 9 14 5;g2 10 12 3;n11 11 2 1;c7 1 2 5;c5 5 6 1;c6 6 4 1;c7 7 2 1"),
+    ("info", "b8 8 7;w7 3 2 2;w7 6 2 6;w6 6 1 1;w6 12 4 1"),
+    ("looks", "r1 1 3 3;y5 1 3 3;n1 5 3 3;t12 4 2 3;t10 6 3 3;g8 8 3 2;c5 10 4 3;c3 12 5 2"),
+];
+
+type Pixels16 = [char; 256];
+
+fn raster(ops: &str) -> Pixels16 {
+    let mut p = ['.'; 256];
+    for op in ops.split(';') {
+        let ch = op.chars().next().unwrap_or('.');
+        let n: Vec<f32> = op[1..].split(' ').filter_map(|v| v.parse().ok()).collect();
+        for (i, q) in p.iter_mut().enumerate() {
+            let (x, y) = ((i % 16) as f32, (i / 16) as f32);
+            let on = match n[..] {
+                [a, b, w, h] => x >= a && y >= b && x < a + w && y < b + h,
+                [a, b, r] => (x + 0.5 - a).powi(2) + (y + 0.5 - b).powi(2) <= r * r,
+                _ => false,
+            };
+            if on {
+                *q = ch;
+            }
+        }
+    }
+    let solid = |i: i32, j: i32| (0..16).contains(&i) && (0..16).contains(&j) && p[(j * 16 + i) as usize] != '.';
+    std::array::from_fn(|k| {
+        let (i, j) = (k as i32 % 16, k as i32 / 16);
+        if p[k] == '.' && (solid(i - 1, j) || solid(i + 1, j) || solid(i, j - 1) || solid(i, j + 1)) { 'k' } else { p[k] }
+    })
+}
+
+fn pixels(name: &str) -> Option<&'static Pixels16> {
+    static ALL: std::sync::OnceLock<Vec<(&str, Pixels16)>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let drawn = ART.iter().map(|(n, a)| {
+            let mut p = ['.'; 256];
+            a.trim_start_matches('\n').lines().enumerate().for_each(|(j, l)| l.chars().take(16).enumerate().for_each(|(i, ch)| p[j * 16 + i] = ch));
+            (*n, p)
+        });
+        drawn.chain(SHAPES.iter().map(|(n, o)| (*n, raster(o)))).collect()
+    });
+    all.iter().find(|(n, _)| *n == name).map(|(_, p)| p)
+}
+
 /// Which picture a program has.
 fn art_for(id: &str) -> Option<&'static str> {
+    // (its own programs have the picture of those they stand for)
+    let id = crate::natives::INSTEAD.iter().find(|(_, n)| *n == id).map_or(id, |(k, _)| *k);
     Some(match id {
         "Files" | "mb:files" | "dir" => "folder",
         "Editor" | "file" => "page",
@@ -344,12 +443,12 @@ fn art_for(id: &str) -> Option<&'static str> {
         "Web" => "globe",
         "Mail" => "mail",
         "Terminal" => "terminal",
-        "Settings" | "mb:looks" => "settings",
+        "Settings" => "settings",
         "Trash" => "trash",
         "Music" | "audio" => "music",
         "Video" | "video" => "video",
         "Pictures" | "mb:view" | "image" => "picture",
-        "mb:paint" => "palette",
+        "Paint" => "palette",
         "mb:monitor" => "gauge",
         "Help" => "help",
         "games" => "game",
@@ -357,18 +456,69 @@ fn art_for(id: &str) -> Option<&'static str> {
         "Find" => "find",
         "Lock" => "lock",
         "Shutdown" => "power",
+        "Feeds" => "feeds",
+        "BBS" => "bbs",
+        "BBSHost" => "server",
+        "Messenger" => "bubbles",
+        "YouTube" => "play",
+        "TimeMachine" => "hourglass",
+        "Network" => "netfolder",
+        "Remote" => "remote",
+        "Citrix" => "office",
+        "Camera" => "camera",
+        "Podcasts" => "mic",
+        "Disc" => "disc",
+        "Sound" => "speaker",
+        "ASCIIArt" => "ascii",
+        "Today" => "today",
+        "Notes" => "note",
+        "Dictionary" => "book",
+        "Encyclopedia" => "globebook",
+        "Calculator" => "calculator",
+        "Agenda" | "Month" => "calendar",
+        "Clock" => "clock",
+        "Cardfile" => "cards",
+        "Battery" => "battery",
+        "Charmap" => "omega",
+        "Print" => "printer",
+        "USB" => "stick",
+        "Backup" => "safe",
+        "Fans" => "fan",
+        "Typing" => "keyboard",
+        "Sync" => "sync",
+        "DOS" => "dos",
+        "Wine" => "glass",
+        "Store" => "bag",
+        "Saver" => "moon",
+        "Mines" => "bomb",
+        "Solitaire" => "spade",
+        "Reversi" => "stones",
+        "Chess" => "pawn",
+        "Sudoku" => "nine",
+        "Stories" => "openbook",
+        "MoonBuggy" => "buggy",
+        "Snake" => "snake",
+        "Robots" => "robot",
+        "Hangman" => "gallows",
+        "Adventure" => "compass",
+        "Rain" => "cloud",
+        "Worms" => "worm",
+        "OpenX" => "xwindow",
+        "Users" => "users",
+        "Restart" => "again",
+        "Install" => "install",
+        "mb:about" => "info",
+        "mb:looks" => "looks",
         _ => return None,
     })
 }
 
 /// Draw the program's icon with pixels `n` times as large (16n x 16n).
 pub fn draw(c: &mut Canvas, x: i32, y: i32, n: i32, id: &str, sign: &str, cat: &str) {
-    if let Some((_, art)) = art_for(id).and_then(|a| ART.iter().find(|(k, _)| *k == a)) {
-        for (row, l) in art.trim_start_matches('\n').lines().enumerate() {
-            for (col, ch) in l.chars().take(16).enumerate() {
-                if let Some((_, p)) = PALETTE.iter().find(|p| p.0 == ch) {
-                    c.fill(Rect::new(x + col as i32 * n, y + row as i32 * n, n, n), *p);
-                }
+    if let Some(art) = art_for(id).and_then(pixels) {
+        for (i, ch) in art.iter().enumerate() {
+            if let Some((_, p)) = PALETTE.iter().find(|p| p.0 == *ch) {
+                c.fill(Rect::new(x + i as i32 % 16 * n, y + i as i32 / 16 * n, n, n), *p);
             }
         }
         return;
@@ -443,6 +593,19 @@ mod tests {
                 assert!(r.len() == 16, "{} row {}: {} wide", name, i, r.len());
                 assert!(r.chars().all(|c| c == '.' || PALETTE.iter().any(|p| p.0 == c)), "{} row {}", name, i);
             }
+        }
+    }
+
+    #[test]
+    fn every_program_has_a_picture() {
+        for (n, ops) in SHAPES {
+            assert!(ops.split(';').all(|o| (o.starts_with('.') || PALETTE.iter().any(|p| o.starts_with(p.0))) && matches!(o[1..].split(' ').filter(|v| v.parse::<f32>().is_ok()).count(), 3 | 4)), "{}", n);
+            let p = pixels(n).unwrap();
+            assert!(p.iter().filter(|c| **c != '.').count() > 60, "{}", n);
+        }
+        for l in crate::natives::TABLE.lines() {
+            let id = l.split('|').next().unwrap();
+            assert!(art_for(id).and_then(pixels).is_some(), "{}", id);
         }
     }
 

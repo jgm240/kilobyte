@@ -524,7 +524,7 @@ pub struct Calc {
 }
 
 const PAD: [&str; 35] = [
-    "sin", "cos", "tan", "(", ")", "C", "⌫", //
+    "sin", "cos", "tan", "(", ")", "C", "←", //
     "ln", "log", "√", "7", "8", "9", "÷", //
     "x²", "^", "π", "4", "5", "6", "×", //
     "x!", "%", "e", "1", "2", "3", "-", //
@@ -574,7 +574,7 @@ impl Calc {
                 }
                 (self.field, self.fresh) = (Field::default(), false);
             }
-            "⌫" => {
+            "←" => {
                 self.fresh = false;
                 self.field.key(&Key::plain(Sym::Backspace));
             }
@@ -1076,7 +1076,7 @@ impl Native for Calendar {
                 let done = p.starts_with("[-");
                 let b = Rect::new(q.x + 6, q.y + 5, 14, 14);
                 c.chip(b, if on { l.on_accent } else { l.dim });
-                c.fill(b.inset(2), l.well);
+                c.chip_in(b, 2, l.well);
                 if done {
                     c.fill(b.inset(4), l.accent);
                 }
@@ -1214,7 +1214,10 @@ impl Chars {
     }
     fn place(i: i32, r: Rect) -> Rect {
         let n = ((r.w - 20) / 40).max(1);
-        Rect::new(10 + i % n * 40, 46 + i / n * 40, 37, 37)
+        Rect::new((r.w - n * 40) / 2 + i % n * 40, 46 + i / n * 40, 37, 37)
+    }
+    fn all(group: usize) -> impl Iterator<Item = char> {
+        GROUPS[group].1.chars().filter(|c| crate::font::ui().has(*c))
     }
     fn names() -> Vec<&'static str> {
         GROUPS.iter().map(|g| g.0).collect()
@@ -1226,12 +1229,12 @@ impl Native for Chars {
         "Character Map".into()
     }
     fn size(&self) -> (i32, i32) {
-        (460, 380)
+        (500, 460)
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
         draw_tools(c, r, &Chars::names(), 8, l, |i| i == self.group);
-        for (i, ch) in GROUPS[self.group].1.chars().enumerate() {
+        for (i, ch) in Chars::all(self.group).enumerate() {
             let q = Chars::place(i as i32, r).shift(r.x, r.y);
             let on = self.sel == Some(ch);
             c.chip(q, l.line);
@@ -1259,7 +1262,7 @@ impl Native for Chars {
         }
         if let Some(i) = tool_at(&Chars::names(), 8, x, y) {
             self.group = i;
-        } else if let Some((_, ch)) = GROUPS[self.group].1.chars().enumerate().find(|(i, _)| Chars::place(*i as i32, r).contains(x, y)) {
+        } else if let Some((_, ch)) = Chars::all(self.group).enumerate().find(|(i, _)| Chars::place(*i as i32, r).contains(x, y)) {
             self.sel = Some(ch);
             self.asks.push(Ask::Clip(ch.to_string()));
         }

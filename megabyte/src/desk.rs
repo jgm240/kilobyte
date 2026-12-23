@@ -28,7 +28,7 @@ const NOTE_W: i32 = 290;
 const CATEGORIES: [(&str, &str, &str); 9] = [
     ("", "All", "Find"),
     ("main", "Everyday", "Editor"),
-    ("native", "Megabyte", "mb:paint"),
+    ("native", "Megabyte", "mb:about"),
     ("internet", "Internet", "Web"),
     ("media", "Media", "Music"),
     ("accessories", "Accessories", "Calculator"),
@@ -1290,8 +1290,22 @@ impl Desk {
                     for a in &mut v {
                         if let Some(n) = natives::instead(&a.id) {
                             a.id = n.into();
+                            if let Some(own) = read_table(natives::TABLE).into_iter().find(|o| o.id == n) {
+                                a.help = own.help;
+                                if n == "mb:calendar" {
+                                    a.name = own.name;
+                                }
+                            }
                         }
                     }
+                    // (the agenda and the calendar are one here)
+                    let mut had: Vec<(String, String)> = vec![];
+                    v.retain(|a| {
+                        let k = (a.id.clone(), a.cat.clone());
+                        let new = !a.id.starts_with("mb:") || !had.contains(&k);
+                        had.push(k);
+                        new
+                    });
                     v.extend(read_table(natives::TABLE).into_iter().filter(|a| !natives::INSTEAD.iter().any(|(_, n)| *n == a.id)));
                     if v != self.apps {
                         self.apps = v;

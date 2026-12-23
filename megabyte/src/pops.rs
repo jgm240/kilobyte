@@ -952,7 +952,7 @@ impl Desk {
             if on {
                 c.chip(q, l.accent);
             }
-            icons::draw(c, q.x + 6, q.y + 6, 1, icon, if *icon == "Store" { "+" } else { "+-" }, CATEGORIES[i].0);
+            icons::draw(c, q.x + 6, q.y + 6, 1, icon, "", CATEGORIES[i].0);
             c.text(q.x + 29, q.y + 6, name, if on { l.on_accent } else { l.text });
         }
         let (g, cols, rows) = self.launcher_grid();

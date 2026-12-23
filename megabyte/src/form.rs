@@ -2,7 +2,7 @@
 //! fields, buttons, a file picker. `megabyte --dialog ...` takes dialog's
 //! arguments, the desktop shows the form in the program's window.
 use crate::edit::{Area, Field};
-use crate::gfx::{fit, luma, mix, text_width, Canvas, Color, Rect};
+use crate::gfx::{corner, fit, luma, mix, text_width, Canvas, Color, Rect};
 use crate::icons;
 use crate::json::Json;
 use crate::keys::{Key, Sym, ALT, CTRL, SHIFT};
@@ -673,10 +673,10 @@ impl Form {
         let gap = if th > 0 && bh > 0 { 12 } else { 0 };
         let h = (head + th + gap + bh + foot).min(r.h - 16);
         let k = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) * 2 / 5, w, h);
-        c.checker(k.shift(6, 6), l.line);
+        c.shadow(k, corner(k), 6, l.line);
         c.chip(k, l.line);
-        c.fill(k.inset(2), l.panel);
-        c.fill(Rect::new(k.x + 2, k.y + 2, k.w - 4, 1), l.edge);
+        c.chip_in(k, 2, l.panel);
+        c.fill(Rect::new(k.x + corner(k).max(2), k.y + 2, k.w - 2 * corner(k).max(2), 1), l.edge);
         if !self.title.is_empty() {
             c.fill(Rect::new(k.x + 14, k.y + 14, 4, 15), l.accent);
             c.text_fit(k.x + 26, k.y + 13, k.w - 40, &self.title, l.text);
@@ -796,7 +796,7 @@ impl Form {
                     if *marks != Marks::None {
                         let b = Rect::new(x, q.y + 6, 14, 14);
                         c.chip(b, if on && active { l.on_accent } else { l.dim });
-                        c.fill(b.inset(2), l.well);
+                        c.chip_in(b, 2, l.well);
                         if it.on {
                             if *marks == Marks::One { c.chip(b.inset(4), l.accent) } else { c.fill(b.inset(4), l.accent) }
                         }
@@ -847,7 +847,7 @@ impl Form {
             Kind::Input(f) => f.draw(c, Rect::new(r.x, r.y, r.w, 30), l, active),
             Kind::Text { area, .. } => {
                 c.chip(r, l.line);
-                c.fill(r.inset(2), l.well);
+                c.chip_in(r, 2, l.well);
                 area.draw(c, r.inset(5), l, active);
             }
             Kind::Range { min, max, val } => {
@@ -857,7 +857,7 @@ impl Form {
                 c.fill(Rect::new(t.x + 2, t.y + 2, x, 4), l.accent);
                 let k = Rect::new(t.x + x, t.y - 6, 14, 20);
                 c.chip(k, l.line);
-                c.fill(k.inset(2), l.text);
+                c.chip_in(k, 2, l.text);
                 c.text(r.x + 4, r.y + 2, &min.to_string(), l.dim);
                 let m = max.to_string();
                 c.text(r.right() - 4 - text_width(&m), r.y + 2, &m, l.dim);
@@ -893,7 +893,7 @@ impl Form {
                     button(c, Rect::new(q.x, q.y + 66, q.w, 22), "-", l, false);
                     let f = Rect::new(q.x, q.y + 24, q.w, 40);
                     c.chip(f, if active && *at == i { l.accent } else { l.line });
-                    c.fill(f.inset(2), l.well);
+                    c.chip_in(f, 2, l.well);
                     c.text_big(f.x + (f.w - text_width("00") * 2) / 2, f.y + 5, &format!("{:02}", n), l.text, 2);
                 }
             }
