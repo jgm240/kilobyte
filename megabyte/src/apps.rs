@@ -111,6 +111,10 @@ impl Editor {
     fn save(&mut self) {
         let Some(p) = &self.path else { return self.ask_name() };
         let mut t = self.area.text();
+        // (a text file's last line ends, too; scripts skip one that does not)
+        if !t.is_empty() && !t.ends_with('\n') {
+            t.push('\n');
+        }
         if self.dos {
             t = t.replace('\n', "\r\n");
         }

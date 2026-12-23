@@ -83,6 +83,21 @@ impl Ui {
         }
         glyphs.insert(' ', Glyph { w: 3, rows: [0; 16] });
         glyphs.insert('\u{a0}', Glyph { w: 3, rows: [0; 16] });
+        // Signs it does not have come from the console's font.
+        let vga = Vga::get();
+        for (c, i) in vga.map.iter().filter(|(c, _)| !c.is_control() && !c.is_whitespace()) {
+            let art = vga.glyphs[*i as usize];
+            let used = art.iter().fold(0u8, |a, b| a | b);
+            if used == 0 || glyphs.contains_key(c) {
+                continue;
+            }
+            let (left, right) = (used.leading_zeros() as usize, 8 - used.trailing_zeros() as usize);
+            let mut g = Glyph { w: (right - left) as i32, rows: [0; 16] };
+            for (row, bits) in art.iter().enumerate() {
+                (left..right).filter(|k| bits >> (7 - k) & 1 == 1).for_each(|k| g.rows[row] |= 1 << (k - left));
+            }
+            glyphs.insert(*c, g);
+        }
         let mut missing = Glyph { w: 6, rows: [0; 16] };
         for r in TOP..TOP + 9 {
             missing.rows[r] = if r == TOP || r == TOP + 8 { 0b111111 } else { 0b100001 };

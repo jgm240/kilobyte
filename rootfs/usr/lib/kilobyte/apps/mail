@@ -127,4 +127,5 @@ if [ "${1:-}" = --setup ] || ! configured; then
     setup || exit 0
     [ "${1:-}" = --setup ] && exit 0
 fi
+kb_own Mail && exit 0
 kb_guarded q alpine -i

@@ -1057,7 +1057,7 @@ sound_panel() {
             Sounds "Start-up and shut-down sounds: $on" \
             Test   "Play the start-up sound") || return
         case $sel in
-            Volume) kb_guarded '\e' alsamixer ;;
+            Volume) kb_own mb:sound || kb_guarded '\e' alsamixer ;;
             Sounds) sudo -n "$KB_LIB/kb-root" sounds "$([ "$on" = ON ] && echo off || echo on)" ;;
             Test)   kb_info "Playing..."; aplay -q "$KB_SHARE/sounds/startup.wav" 2>/dev/null ;;
         esac
@@ -1537,7 +1537,7 @@ settings_items() {
         Users      "Users"                         "Switch user, add and remove users" \
         Remote     "Remote login"                  "Let other computers use this one (SSH)" \
         Password   "Change your password"          "Change the password of $USER" \
-        Tasks      "Task manager"                  "htop: F9 ends a task, F10 closes" \
+        Tasks      "Task manager"                  "What runs, and how busy the computer is" \
         About      "About this computer"           "Processor, memory, disk and version"
     )
     # Megabyte: its own page for colours, wallpaper, dock, corners and pointer
@@ -1631,7 +1631,7 @@ while true; do
         Desktop)    desktop_panel ;;
         Defaults)   defaults_panel ;;
         Password)   kb_run_pause passwd ;;
-        Tasks)      kb_run htop ;;
+        Tasks)      kb_own mb:monitor || kb_run htop ;;
         About)      about_panel ;;
         Parental)   [ -x /usr/lib/kilobyte-parentalctl/parentalctl-ui ] && /usr/lib/kilobyte-parentalctl/parentalctl-ui ;;
     esac

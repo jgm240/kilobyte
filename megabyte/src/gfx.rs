@@ -122,17 +122,6 @@ impl Canvas {
             }
         }
     }
-    /// Every other pixel, like a shadow on an old computer.
-    pub fn checker(&mut self, r: Rect, c: Color) {
-        let r = r.and(self.clip);
-        for y in r.y..r.bottom() {
-            for x in r.x..r.right() {
-                if (x + y) & 1 == 0 {
-                    self.px[(y * self.w + x) as usize] = c;
-                }
-            }
-        }
-    }
     /// `t` of 16 pixels in the colour `c` (ordered dither).
     pub fn dither(&mut self, r: Rect, c: Color, t: u32) {
         let r = r.and(self.clip);
@@ -423,7 +412,8 @@ mod tests {
         c.fill(Rect::new(-100, -100, 500, 500), 7);
         c.text(-3, 0, "Hello", 7);
         c.cell(3, 3, 'A', 7, Some(7), true);
-        c.checker(Rect::new(-5, -5, 100, 100), 7);
+        c.shadow(Rect::new(-5, -5, 100, 100), 4, 3, 7);
+        c.round(Rect::new(-5, -5, 100, 100), 4, 7);
         assert_eq!(c.px.iter().filter(|p| **p == 7).count(), 25);
         c.set_clip(Rect::new(-50, -50, 1000, 1000));
         c.blit(&[1, 2, 3, 4], 2, 2, -1, 19);

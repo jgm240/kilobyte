@@ -6,8 +6,11 @@ use crate::form::Form;
 use crate::games;
 use crate::icons;
 use crate::keys::{Key, Sym, CTRL};
+use crate::office;
 use crate::look::{home, wallpaper, Look, Settings, ACCENTS, LOOKS, WALLPAPERS};
 use crate::png;
+use crate::talk;
+use crate::web;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -23,7 +26,11 @@ pub enum Ask {
     Open(PathBuf, bool),
     /// Start a program of the Programs menu.
     Start(String),
+    /// A command in a terminal window: which program it is, the title.
+    Run(String, String, Vec<String>),
     Note(String, String),
+    /// A note, but only when its window is not in front.
+    Tell(String, String),
     /// Change a setting of the desktop.
     Set(&'static str, String),
     /// A menu at the pointer: what it says and what `menu` is then told.
@@ -116,6 +123,14 @@ mb:hangman|games|Hangman|Guess the word|_a|M
 mb:buggy|games|Moon Buggy|Drive across the moon|o=|M
 mb:rain|games|Rain|Rain to look at|' |M
 mb:worms|games|Worms|Worms to look at|~ |M
+mb:sheet|main|Spreadsheet|Tables that calculate; also XLSX and ODS|##|M
+mb:find|system|Find|Programs, settings, files and what is in them|?f|M
+mb:fans|accessories|Fan Control|Temperatures and how fast the fans turn|F |M
+mb:typing|accessories|Typing Tutor|Learn to type with ten fingers|Ty|M
+mb:web|main|Web|Web pages with pictures and links|@ |M
+mb:mail|main|Email|Read and write email|M@|M
+mb:rooms|internet|Chat|Talk in chat rooms (IRC)|☺☺|M
+mb:messenger|internet|Messenger|Talk to Kilobyte computers on this network, and send files|☺»|M
 mb:monitor|native|System Monitor|Processor, memory, network and the busiest programs|Mo|M
 mb:looks|native|Looks|Colours, wallpaper and the size of the pixels|Lk|M
 mb:about|native|About Megabyte|What this is|Mb|S
@@ -145,6 +160,14 @@ pub const INSTEAD: &[(&str, &str)] = &[
     ("MoonBuggy", "mb:buggy"),
     ("Rain", "mb:rain"),
     ("Worms", "mb:worms"),
+    ("Spreadsheet", "mb:sheet"),
+    ("Find", "mb:find"),
+    ("Fans", "mb:fans"),
+    ("Typing", "mb:typing"),
+    ("Web", "mb:web"),
+    ("Mail", "mb:mail"),
+    ("Chat", "mb:rooms"),
+    ("Messenger", "mb:messenger"),
 ];
 
 pub fn instead(id: &str) -> Option<&'static str> {
@@ -154,9 +177,11 @@ pub fn instead(id: &str) -> Option<&'static str> {
 /// Whether it can open this file.
 pub fn takes(id: &str, path: Option<&Path>) -> bool {
     match (id, path) {
+        // (without an account the setup comes first)
+        ("mb:mail", _) => talk::has_account(),
         (_, None) => true,
         ("mb:edit", Some(p)) => !matches!(p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref(), Some("docx" | "odt" | "doc" | "rtf")),
-        ("mb:files" | "mb:view" | "mb:music" | "mb:paint", _) => true,
+        ("mb:files" | "mb:view" | "mb:music" | "mb:paint" | "mb:sheet" | "mb:web", _) => true,
         _ => false,
     }
 }
@@ -186,6 +211,14 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:buggy" => Box::new(games::Buggy::new()),
         "mb:rain" => Box::new(games::Toy::new(false)),
         "mb:worms" => Box::new(games::Toy::new(true)),
+        "mb:sheet" => Box::new(office::Sheet::new(path)),
+        "mb:find" => Box::new(office::Find::new()),
+        "mb:fans" => Box::new(office::Fans::new()),
+        "mb:typing" => Box::new(office::Typing::new()),
+        "mb:web" => Box::new(web::Web::new(path)),
+        "mb:mail" => Box::new(talk::Mail::new()),
+        "mb:rooms" => Box::new(talk::Rooms::new()),
+        "mb:messenger" => Box::new(talk::Messenger::new()),
         "mb:music" => Box::new(apps::Music::new(path)),
         _ => return None,
     })

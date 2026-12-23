@@ -20,9 +20,12 @@ mod keys;
 mod lock;
 mod look;
 mod natives;
+mod office;
 mod png;
 mod sys;
+mod talk;
 mod term;
+mod web;
 mod window;
 
 use console::{Console, Input, Inputs, Screen};
@@ -261,6 +264,8 @@ fn script(text: &str) -> i32 {
                         return bad(&format!("not seen; the window shows:\n{}", desk.dump()));
                     }
                     pass(&mut desk, 50);
+                    // (as on a screen: some lay things out when they are drawn)
+                    desk.render(|_, _| {});
                 }
             }
             ("dump", _) => println!("{}", desk.dump()),

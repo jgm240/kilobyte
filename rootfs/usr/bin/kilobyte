@@ -65,7 +65,7 @@ office_document() {
         printf '# %s\n\n' "$(basename "${f%.*}")" > "$txt"
     fi
     before=$(cksum < "$txt")
-    kb_guarded '\e[21~' mcedit "$txt"
+    kb_own Editor "$txt" || kb_guarded '\e[21~' mcedit "$txt"
     if [ "$(cksum < "$txt")" != "$before" ] || [ ! -e "$f" ]; then
         if kb_yesno "Save Document" "Save your changes into \Zb$(basename "$f")\Zn?\n\nIts styles, headers and page layout are kept. A copy of the old version is kept as $(basename "$f")~." 11 66; then
             [ -e "$f" ] && cp "$f" "$f~"
@@ -324,10 +324,7 @@ run_app() {
         return
     fi
     # Megabyte has its own program for some of them: in this window, please.
-    if [ -n "${KB_MEGABYTE:-}" ] && [ -n "${KB_WIN:-}" ] && [ -x /usr/bin/megabyte ]; then
-        /usr/bin/megabyte --native "$id" "$@"
-        [ $? -ne 125 ] && return
-    fi
+    kb_own "$id" "$@" && return
     case $id in
         Editor)      run_editor "$@" ;;
         Spreadsheet) run_spreadsheet "$@" ;;

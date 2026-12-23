@@ -519,7 +519,7 @@ impl Desk {
         let again = self.windows.iter().find(|w| {
             w.app == id
                 && match &w.body {
-                    Body::Native(n) => !matches!(id, "mb:files" | "mb:view" | "mb:paint" | "mb:edit") || (path.is_some() && n.shows().as_deref() == path),
+                    Body::Native(n) => !matches!(id, "mb:files" | "mb:view" | "mb:paint" | "mb:edit" | "mb:sheet" | "mb:web") || (path.is_some() && n.shows().as_deref() == path),
                     _ => false,
                 }
         });
@@ -542,10 +542,10 @@ impl Desk {
         let n = natives::instead(id).unwrap_or(id);
         let theirs = natives::INSTEAD.iter().find(|(_, m)| *m == n).map(|(k, _)| *k);
         // another editor and so on, chosen in Settings
-        let kind = match n { "mb:files" => "files", "mb:edit" => "editor", "mb:music" => "music", _ => "" };
+        let kind = match n { "mb:files" => "files", "mb:edit" => "editor", "mb:music" => "music", "mb:sheet" => "spreadsheet", "mb:web" => "web", "mb:mail" => "mail", _ => "" };
         let other = !kind.is_empty() && kilobyte_setting("defaults").is_some_and(|d| d.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k == kind && !v.is_empty() && v != "kilobyte"));
         let off = theirs.is_some() && self.app(n).is_none();
-        (n.starts_with("mb:") && !other && !off).then(|| n.to_string())
+        (n.starts_with("mb:") && !other && !off && natives::takes(n, None)).then(|| n.to_string())
     }
 
     /// Start a program of the Programs menu.
@@ -574,6 +574,18 @@ impl Desk {
         if !choose && icons::file_kind(&name, false) == "image" {
             return self.open_native("mb:view", Some(p));
         }
+        // plain text and tables in its own editor and spreadsheet
+        let ext = p.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase());
+        let own = match ext.as_str() {
+            "txt" | "md" | "log" | "ini" | "conf" | "cfg" | "sh" | "py" | "c" | "h" | "rs" | "js" | "css" | "json" | "xml" | "yaml" | "yml" | "note" => "Editor",
+            "csv" | "tsv" | "sc" | "xlsx" | "ods" => "Spreadsheet",
+            "mp3" | "ogg" | "flac" | "wav" | "m4a" | "opus" | "m3u" | "aac" => "Music",
+            "html" | "htm" => "Web",
+            _ => "",
+        };
+        if let Some(n) = self.native_for(own).filter(|_| !choose) {
+            return self.open_native(&n, Some(p));
+        }
         let mut argv = vec![format!("{}/kb-open", LIB), "--here".to_string()];
         if choose {
             argv.push("--choose".into());
@@ -593,6 +605,16 @@ impl Desk {
         if self.win(id).and_then(|w| w.native()).is_some_and(|n| !n.closing()) {
             self.set_focus(Some(id));
             return self.hurt_window(id);
+        }
+        // An editor that a program opened in its window: the program goes on
+        // with what was written (Notes gives the file its name).
+        if let Some(t) = self.win(id).and_then(|w| w.term()) {
+            if t.over.as_ref().is_some_and(|o| o.reply.is_some()) && t.over.as_mut().is_some_and(|o| o.native.as_form().is_none()) {
+                if let Some(mut o) = t.over.take() {
+                    o.answer(0, "");
+                }
+                return self.hurt_window(id);
+            }
         }
         self.close(id);
     }
@@ -760,7 +782,15 @@ impl Desk {
             match a {
                 Ask::Open(p, choose) => self.open(&p, choose),
                 Ask::Start(a) => self.start(&a),
+                Ask::Run(app, title, argv) => {
+                    self.open_term(&app, &title, "M", &argv, None);
+                }
                 Ask::Note(t, x) => self.note(&t, &x, 6),
+                Ask::Tell(t, x) => {
+                    if self.focus != Some(id) {
+                        self.note(&t, &x, 8);
+                    }
+                }
                 Ask::Clip(t) => self.set_clip(t),
                 Ask::Paste => {
                     let t = self.clip.clone();

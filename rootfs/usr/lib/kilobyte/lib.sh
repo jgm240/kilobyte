@@ -344,6 +344,14 @@ kb_textfile() { # kb_textfile TITLE FILE
     kb_dialog --title " $1 " --exit-label "Close" --textbox "$2" 0 0
 }
 
+# kb_own ID [FILE]: in Megabyte, one of its own programs in this window; it
+# fails where there is none (then the text-mode program is used).
+kb_own() {
+    [ -n "${KB_MEGABYTE:-}" ] && [ -n "${KB_WIN:-}" ] && [ -x /usr/bin/megabyte ] || return 1
+    /usr/bin/megabyte --native "$@"
+    [ $? -ne 125 ]
+}
+
 # kb_title TEXT: name the window this runs in (Kilobyte Desktop' title bar
 # and taskbar). Does nothing outside a window.
 kb_title() {
