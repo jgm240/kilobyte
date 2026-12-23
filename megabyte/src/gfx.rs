@@ -160,7 +160,7 @@ impl Canvas {
     }
     pub fn chip_line(&mut self, r: Rect, line: Color, c: Color) {
         self.chip(r, line);
-        self.chip_in(r, 2, c);
+        self.chip_in(r, 1, c);
     }
     /// The shadow of a box with such corners: what can be seen of it.
     pub fn shadow(&mut self, r: Rect, rad: i32, by: i32, c: Color) {
@@ -174,8 +174,9 @@ impl Canvas {
         for y in v.y..v.bottom() {
             let (Some((a, b)), over) = (side(s, y), side(r, y)) else { continue };
             for x in a.max(v.x)..b.min(v.right()) {
-                if (x + y) & 1 == 0 && over.is_none_or(|(a, b)| x < a || x >= b) {
-                    self.px[(y * self.w + x) as usize] = c;
+                if over.is_none_or(|(a, b)| x < a || x >= b) {
+                    let i = (y * self.w + x) as usize;
+                    self.px[i] = mix(self.px[i], c, 105);
                 }
             }
         }
@@ -196,7 +197,7 @@ impl Canvas {
             let (dx, dy) = ((x - r.x).min(r.right() - 1 - x), (y - r.y).min(r.bottom() - 1 - y));
             if dx < step(rad, dy) {
                 self.put(x, y, *p);
-            } else if dx < 2 || dy < 2 || (dy - 2 < rad - 2 && dx - 2 < step(rad - 2, dy - 2)) {
+            } else if dx < 1 || dy < 1 || dx - 1 < step(rad - 1, dy - 1) {
                 self.put(x, y, line);
             }
         }
@@ -320,7 +321,7 @@ pub struct Corners {
     at: [Rect; 4],
 }
 
-static RADIUS: AtomicI32 = AtomicI32::new(2);
+static RADIUS: AtomicI32 = AtomicI32::new(6);
 
 /// How round everything is, in pixels (Looks).
 pub fn radius() -> i32 {
@@ -443,8 +444,8 @@ mod tests {
             c.round(r, rad, 7);
             assert_eq!((c.get(4, 4) == 7, c.get(24, 4), c.get(4, 19), c.get(24, 19)), (rad == 0, 7, 7, 7), "{}", rad);
             // the shadow never falls on the box itself
-            c.shadow(r, rad.min(15), 6, 9);
-            assert!(c.get(24, 19) == 7 && c.px.contains(&9));
+            c.shadow(r, rad.min(15), 6, 0xffffff);
+            assert!(c.get(24, 19) == 7 && c.px.iter().any(|p| ![0, 7].contains(p)));
         }
         // square things drawn over the corners are cut off again
         let mut c = Canvas::new(60, 50);

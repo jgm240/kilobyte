@@ -712,6 +712,7 @@ if [ -z "${KILOBYTE_DESK:-}" ] && [ ! -e "$KB_CONF/windows-off" ] && [ ! -e "$KB
             fi ;;
     esac
 fi
+[ ! -e /run/megabyte-splash/on ] || /usr/lib/kilobyte/boot-style over     # (text from here on)
 if [ -z "${KILOBYTE_DESK:-}" ] && [ ! -e "$KB_CONF/windows-off" ] && [ -z "$kb_speech_boot" ] && [ -t 0 ] &&
    python3 -c 'import pyte' 2>/dev/null; then
     kb_sound startup

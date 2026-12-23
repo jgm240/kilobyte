@@ -114,7 +114,7 @@ cmd_apply_from() {
 OWN_FILES="usr/bin/kilobyte usr/bin/kbutils usr/bin/megabyte usr/sbin/kilobyte-install usr/sbin/kilobyte-firstboot etc/profile.d/kilobyte.sh
     etc/sudoers.d/kilobyte etc/gpm.conf etc/elinks/elinks.conf etc/default/grub etc/grub.d/11_kilobyte_undo
     etc/systemd/system/kilobyte-wifi.service etc/systemd/system/kilobyte-post.service
-    etc/systemd/system/kilobyte-resize.service etc/systemd/system/kilobyte-bootlogo.service
+    etc/systemd/system/kilobyte-resize.service etc/systemd/system/kilobyte-bootlogo.service etc/systemd/system/megabyte-splash.service
     etc/systemd/system/kilobyte-swap.service etc/systemd/system/kilobyte-undo.service
     etc/systemd/system/kilobyte-backup.service etc/systemd/system/kilobyte-backup.timer
     etc/systemd/system/kilobyte-access.service etc/systemd/system/kilobyte-bbs.service etc/systemd/system/kilobyte-fan.service
@@ -233,6 +233,7 @@ install_tree() {
     chmod 755 /usr/lib/kilobyte/kb-* /usr/lib/kilobyte/wifi-up /usr/lib/kilobyte/post \
         /usr/lib/kilobyte/resize-root /usr/lib/kilobyte/apps/*
     [ -f /usr/lib/kilobyte/bootlogo ] && chmod 755 /usr/lib/kilobyte/bootlogo
+    [ -f /usr/lib/kilobyte/boot-style ] && chmod 755 /usr/lib/kilobyte/boot-style
     install -m 755 "$src/usr/bin/kilobyte" /usr/bin/kilobyte
     [ ! -f /usr/bin/megabyte.new ] || mv /usr/bin/megabyte.new /usr/bin/megabyte
     [ -f "$src/usr/bin/kbutils" ] && install -m 755 "$src/usr/bin/kbutils" /usr/bin/kbutils
@@ -252,7 +253,7 @@ install_tree() {
              etc/systemd/system/kilobyte-backup.service etc/systemd/system/kilobyte-backup.timer \
              etc/systemd/system/kilobyte-access.service etc/systemd/system/kilobyte-bbs.service \
              etc/systemd/system/kilobyte-bbs-update.service etc/systemd/system/kilobyte-bbs-update.path \
-             etc/systemd/system/kilobyte-fan.service \
+             etc/systemd/system/kilobyte-fan.service etc/systemd/system/megabyte-splash.service \
              etc/X11/Xwrapper.config etc/X11/xorg.conf.d/10-kilobyte.conf; do
         [ -f "$src/$f" ] && install -D -m 644 "$src/$f" "/$f"
     done
@@ -346,6 +347,10 @@ install_tree() {
     systemctl enable kilobyte-post.service kilobyte-bootlogo.service kilobyte-swap.service \
         kilobyte-undo.service kilobyte-access.service 2>/dev/null || true
     [ "$variant" = kindle ] || systemctl enable --now kilobyte-backup.timer 2>/dev/null || true
+    if [ "$variant" = megabyte ]; then
+        systemctl enable megabyte-splash.service 2>/dev/null || true
+        /usr/lib/kilobyte/boot-style config
+    fi
     # The boot menu gets its "undo the last update" entry.
     if [ ! -d /run/live/medium ] && command -v update-grub >/dev/null; then
         update-grub >/dev/null 2>&1 || true

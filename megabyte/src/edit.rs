@@ -81,8 +81,8 @@ impl Field {
         from
     }
     pub fn draw(&self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
-        c.chip(r, if active { l.accent } else { l.line });
-        c.chip_in(r, 2, l.well);
+        c.chip(r, if active { l.accent } else { mix(l.well, l.text, 60) });
+        c.chip_in(r, if active { 2 } else { 1 }, l.well);
         let i = Rect::new(r.x + 8, r.y + 2, r.w - 16, r.h - 4);
         let old = c.push_clip(i);
         let t = self.shown();

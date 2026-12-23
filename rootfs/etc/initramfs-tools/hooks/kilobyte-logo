@@ -1,5 +1,6 @@
 #!/bin/sh
-# The Kilobyte logo in the initramfs (see /usr/lib/kilobyte/bootlogo).
+# The Kilobyte logo in the initramfs (see /usr/lib/kilobyte/bootlogo), or
+# Megabyte's boot animation (see /usr/lib/kilobyte/boot-style).
 PREREQ=""
 prereqs() { echo "$PREREQ"; }
 case $1 in prereqs) prereqs; exit 0 ;; esac
@@ -8,3 +9,7 @@ mkdir -p "$DESTDIR/usr/lib/kilobyte"
 cp /usr/lib/kilobyte/bootlogo "$DESTDIR/usr/lib/kilobyte/"
 sed -n 's/^KB_VERSION="\(.*\)"/\1/p' /usr/lib/kilobyte/lib.sh > "$DESTDIR/usr/lib/kilobyte/version"
 [ -e "$DESTDIR/bin/printf" ] || [ -e "$DESTDIR/usr/bin/printf" ] || copy_exec /usr/bin/printf /bin/printf
+if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && [ ! -e /etc/kilobyte/boot-text ] && [ -x /usr/bin/megabyte ]; then
+    copy_exec /usr/bin/megabyte /usr/bin/megabyte
+fi
+exit 0

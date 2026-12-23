@@ -2,14 +2,17 @@
 //! Pixel Paint, the system monitor, Looks and About.
 use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
 use crate::apps;
+use crate::easy;
 use crate::form::Form;
 use crate::games;
 use crate::icons;
 use crate::keys::{Key, Sym, CTRL};
 use crate::office;
-use crate::look::{home, wallpaper, Look, Settings, ACCENTS, LOOKS, WALLPAPERS};
+use crate::look::{home, kilobyte_setting, wallpaper, Look, Settings, ACCENTS, LOOKS, WALLPAPERS};
+use crate::play;
 use crate::png;
 use crate::talk;
+use crate::three::{Saver, SAVERS};
 use crate::web;
 use crate::xapp::XApp;
 use std::os::fd::RawFd;
@@ -35,6 +38,12 @@ pub enum Ask {
     Note(String, String),
     /// A note, but only when its window is not in front.
     Tell(String, String),
+    /// Into the trash with these.
+    Discard(Vec<PathBuf>),
+    /// Programs were installed or removed: look again.
+    Programs,
+    /// Show this screen saver.
+    Saver(String),
     /// Change a setting of the desktop.
     Set(&'static str, String),
     /// A menu at the pointer: what it says and what `menu` is then told.
@@ -114,16 +123,16 @@ pub trait Native {
 
 /// The programs here, as lines of Kilobyte's table: ID|category|name|help|sign|size.
 pub const TABLE: &str = "\
-mb:files|native|Files|Your folders and files, with icons|Fi|M
-mb:paint|native|Pixel Paint|Draw pixel pictures and save them as PNG|Px|M
-mb:view|native|Picture Viewer|Look at the pictures in your Pictures folder|Pi|M
-mb:edit|native|Editor|Write and change text|Ed|L
-mb:calc|native|Calculator|Sums with buttons, or type them|+-|S
-mb:clock|native|Clock|The time, a stopwatch and a timer|Cl|S
-mb:calendar|native|Calendar|Months, appointments and what is to do|31|M
-mb:chars|native|Character Map|Letters and signs to copy|Ch|M
-mb:sound|native|Sound|How loud everything is|So|M
-mb:music|native|Music|Your songs, with dancing bars|Mu|M
+mb:files|main|Files|Your folders and files, with icons|Fi|M
+mb:paint|accessories|Pixel Paint|Draw pixel pictures and save them as PNG|Px|M
+mb:view|media|Picture Viewer|Look at the pictures in your Pictures folder|Pi|M
+mb:edit|main|Editor|Write and change text|Ed|L
+mb:calc|accessories|Calculator|Sums with buttons, or type them|+-|S
+mb:clock|accessories|Clock|The time, a stopwatch and a timer|Cl|S
+mb:calendar|accessories|Calendar|Months, appointments and what is to do|31|M
+mb:chars|accessories|Character Map|Letters and signs to copy|Ch|M
+mb:sound|media|Sound|How loud everything is|So|M
+mb:music|media|Music|Your songs, with dancing bars|Mu|M
 mb:mines|games|Mines|Games of old: find the mines|* |M
 mb:solitaire|games|Solitaire|Klondike patience with real cards|♠♥|M
 mb:reversi|games|Reversi|Turn the stones over|○◙|M
@@ -144,9 +153,16 @@ mb:web|main|Web|Web pages with pictures and links, light and quick|@ |M
 mb:mail|main|Email|Read and write email|M@|M
 mb:rooms|internet|Chat|Talk in chat rooms (IRC)|☺☺|M
 mb:messenger|internet|Messenger|Talk to Kilobyte computers on this network, and send files|☺»|M
-mb:monitor|native|System Monitor|Processor, memory, network and the busiest programs|Mo|M
-mb:looks|native|Looks|Colours, wallpaper and the size of the pixels|Lk|M
-mb:about|native|About Megabyte|What this is|Mb|S
+mb:monitor|system|System Monitor|Processor, memory, network and the busiest programs|Mo|M
+mb:looks|system|Looks|Colours, wallpaper and the size of the pixels|Lk|M
+mb:about|system|About Megabyte|What this is|Mb|S
+mb:welcome|system|Welcome|A first look around, and how things should look|We|M
+mb:help|system|Help|How do I…? Answers, with a button that opens the right thing|? |M
+mb:settings|system|Settings|Wi-Fi, colours, sound, printers, users and more|Se|M
+mb:shop|main|Get Programs|Office, photos, learning, games: free programs to get|GP|M
+mb:sticky|accessories|Sticky Notes|Notes that stay on your desktop|St|S
+mb:pairs|games|Pairs|Turn two cards over: are they the same?|PP|M
+mb:four|games|Four in a Row|Four of your colour in a row win|4 |M
 ";
 
 /// Kilobyte's text-mode programs that have one of these instead.
@@ -181,6 +197,50 @@ pub const INSTEAD: &[(&str, &str)] = &[
     ("Mail", "mb:mail"),
     ("Chat", "mb:rooms"),
     ("Messenger", "mb:messenger"),
+    ("Help", "mb:help"),
+    ("Settings", "mb:settings"),
+    ("Store", "mb:shop"),
+];
+
+/// Kilobyte's programs that make no sense on a desktop of pixels.
+pub const NOT_HERE: &[&str] = &["ASCIIArt", "Rain", "Worms", "mb:rain", "mb:worms", "Adventure", "Month"];
+
+/// Names and words for those that stay: what they are for, not how they look in text mode.
+pub const NAMES: &[(&str, &str, &str)] = &[
+    ("Terminal", "Terminal", "Tell the computer what to do in words"),
+    ("Feeds", "News", "News sites, blogs and video channels in one list"),
+    ("BBS", "Bulletin Boards", "Call bulletin board systems that still run today"),
+    ("BBSHost", "Host a Board", "Let friends dial into this computer"),
+    ("YouTube", "Online Videos", "Search video sites; watch or save"),
+    ("TimeMachine", "Internet Time Machine", "Web pages as they were, years ago"),
+    ("Network", "Network Folders", "Shared folders of other computers"),
+    ("Remote", "Remote Computer", "Use another computer in a window"),
+    ("Citrix", "Company Desktop", "The desktop of a company or school"),
+    ("Video", "Video Player", "Films and videos"),
+    ("Camera", "Camera", "Look, take photos, scan QR codes"),
+    ("Podcasts", "Podcasts", "Find podcasts and listen to them"),
+    ("Disc", "Disc Player", "DVD films, audio CDs and data discs"),
+    ("Today", "Today", "Date, weather, appointments and news"),
+    ("Notes", "Notes", "Quick notes with search and #tags"),
+    ("Dictionary", "Dictionary", "Look up words, translate sentences"),
+    ("Encyclopedia", "Encyclopedia", "An encyclopedia to read offline"),
+    ("Cardfile", "Cardfile", "Names, addresses and notes on cards"),
+    ("Battery", "Battery", "Charge, time left and health"),
+    ("Print", "Print", "Send a file to the printer"),
+    ("USB", "USB Sticks", "Open, remove safely or format a stick"),
+    ("Backup", "Backup", "Keep a copy of your files, bring them back"),
+    ("Sync", "Sync", "The same documents on all your computers"),
+    ("Trash", "Trash", "What you threw away, to put back"),
+    ("DOS", "DOS Programs", "Programs and games for DOS"),
+    ("Wine", "Windows Programs", "Run programs made for Windows"),
+    ("Saver", "Screen Saver", "Start it now"),
+    ("Lock", "Lock the Screen", "Hide everything until your password is typed"),
+    ("Stories", "Text Adventures", "Stories you play by typing"),
+    ("OpenX", "Open a Program", "Start any installed program by its command"),
+    ("Users", "Switch User", "Let somebody else log in; yours keeps running"),
+    ("Shutdown", "Shut Down", "Turn the computer off"),
+    ("Restart", "Restart", "Start the computer again"),
+    ("Install", "Install Megabyte", "Copy this system to the computer's disk"),
 ];
 
 pub fn instead(id: &str) -> Option<&'static str> {
@@ -205,7 +265,20 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:view" => Box::new(View::new(path)),
         "mb:paint" => Box::new(Paint::new()),
         "mb:monitor" => Box::new(Monitor::new()),
-        "mb:looks" => Box::new(Looks::new(settings)),
+        "mb:looks" => {
+            let mut l = Looks::new(settings);
+            if let Some(p) = path {
+                l.open(p);
+            }
+            Box::new(l)
+        }
+        "mb:welcome" => Box::new(easy::Welcome::new(settings)),
+        "mb:help" => Box::new(easy::Help::new(path)),
+        "mb:settings" => Box::new(easy::Prefs::new()),
+        "mb:shop" => Box::new(easy::Shop::new()),
+        "mb:sticky" => Box::new(easy::Sticky::new(path)),
+        "mb:pairs" => Box::new(play::Pairs::new(1)),
+        "mb:four" => Box::new(play::Four::new(1)),
         "mb:about" => Box::new(About),
         "mb:edit" => Box::new(apps::Editor::new(path)),
         "mb:calc" => Box::new(apps::Calc::new()),
@@ -241,20 +314,15 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
 
 // --- pieces they share --------------------------------------------------------------
 pub fn button(c: &mut Canvas, r: Rect, label: &str, l: &Look, on: bool) {
-    c.chip(r, l.line);
-    let (face, ink) = if on { (l.accent, l.on_accent) } else { (l.panel, l.text) };
-    c.chip_in(r, 2, face);
-    let k = corner(r).max(2);
-    c.fill(Rect::new(r.x + k, r.y + 2, r.w - 2 * k, 1), mix(face, 0xffffff, 90));
-    c.fill(Rect::new(r.x + k, r.bottom() - 4, r.w - 2 * k, 2), mix(face, l.line, 80));
-    c.text_center(r.shift(0, -1), label, ink);
+    let (face, ink) = if on { (l.accent, l.on_accent) } else { (mix(l.panel, l.text, 30), l.text) };
+    c.chip(r, if on { mix(face, l.line, 40) } else { mix(l.panel, l.text, 62) });
+    c.chip_in(r, 1, face);
+    c.text_center(r, label, ink);
 }
-
 pub fn well(c: &mut Canvas, r: Rect, l: &Look) {
-    c.chip(r, l.line);
-    c.chip_in(r, 2, l.well);
+    c.chip(r, mix(l.well, l.text, 50));
+    c.chip_in(r, 1, l.well);
 }
-
 pub fn meter(c: &mut Canvas, r: Rect, part: i32, of: i32, l: &Look) {
     well(c, r, l);
     let i = r.inset(4);
@@ -471,7 +539,7 @@ impl Files {
                     }
                 }
             }
-            "trash" if !files.is_empty() => self.run(&["/usr/lib/kilobyte/kb-trash", "put"], &files, None),
+            "trash" if !files.is_empty() => self.asks.push(Ask::Discard(files)),
             "rename" => {
                 if let Some(e) = self.sel.first().and_then(|i| self.list.get(*i)) {
                     self.prompt = Some(("Rename to", e.name.clone()));
@@ -1359,24 +1427,41 @@ struct Looks {
     thumbs: Vec<(String, Canvas)>,
     asks: Vec<Ask>,
     drag: bool,
+    /// The small one in the window.
+    saver: Option<Saver>,
 }
 
 /// A row of choices: the setting, what it says, and each value with its name.
 type Choice = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 8] = [
     ("dock", "Dock", &[("left", "Left"), ("top", "Top"), ("right", "Right"), ("bottom", "Bottom")]),
     ("corners", "Corners", &[("0", "Square"), ("2", "Small"), ("6", "Soft"), ("10", "Round"), ("14", "Rounder")]),
     ("pointer", "Pointer size", &[("1", "Small"), ("2", "Medium"), ("3", "Large"), ("4", "Larger"), ("5", "Huge")]),
     ("speed", "Pointer speed", &[("0", "Slow"), ("1", "Normal"), ("2", "Fast"), ("3", "Faster")]),
     ("scale", "Size of the pixels", &[("0", "Auto"), ("1", "1 x"), ("2", "2 x"), ("3", "3 x")]),
+    ("night", "Night light", &[("0", "Off"), ("evening", "Evenings"), ("1", "On")]),
+    ("desk_icons", "Desktop icons", &[("1", "Show"), ("0", "Hide")]),
+    ("cat", "Desktop cat", &[("0", "No"), ("1", "Yes!")]),
 ];
-const TABS: [&str; 3] = ["Colours", "Wallpaper", "Desktop"];
+const TABS: [&str; 4] = ["Colours", "Wallpaper", "Desktop", "Screen saver"];
+const DETAILS: [(&str, &str); 2] = [("pixels", "Large pixels"), ("fine", "Full resolution")];
+const MINUTES: [&str; 6] = ["1", "2", "5", "10", "15", "30"];
 const FIELD: Rect = Rect { x: 16, y: 262, w: 512, h: 96 };
 
 impl Looks {
     fn new(s: &Settings) -> Looks {
-        let names = [("look", "dusk"), ("accent", ""), ("wallpaper", "hills"), ("picture", ""), ("dock", "left"), ("corners", "2"), ("pointer", "1"), ("speed", "1"), ("scale", "0")];
-        Looks { tab: 0, s: names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect(), thumbs: vec![], asks: vec![], drag: false }
+        let names = [("look", "dusk"), ("accent", ""), ("wallpaper", "hills"), ("picture", ""), ("dock", "left"), ("corners", "6"), ("pointer", "1"), ("speed", "1"), ("scale", "0"), ("detail", "pixels"), ("night", "0"), ("desk_icons", "1"), ("cat", "0"), ("saver", ""), ("saver_minutes", ""), ("saver_lock", "")];
+        let mut v: HashMap<&'static str, String> = names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect();
+        // (until something is chosen here, what Kilobyte's settings say counts)
+        for (k, old, usual) in [("saver", "saver-mode", "random"), ("saver_minutes", "saver-minutes", "5")] {
+            if v[k].is_empty() {
+                v.insert(k, kilobyte_setting(old).filter(|v| !v.is_empty()).unwrap_or(usual.into()));
+            }
+        }
+        if v["saver_lock"].is_empty() {
+            v.insert("saver_lock", if kilobyte_setting("saver-lock").is_some() { "1" } else { "0" }.into());
+        }
+        Looks { tab: 0, s: v, thumbs: vec![], asks: vec![], drag: false, saver: None }
     }
     fn set(&mut self, k: &'static str, v: String) {
         if self.s[k] != v {
@@ -1385,19 +1470,33 @@ impl Looks {
         }
     }
     fn tab(i: i32) -> Rect {
-        Rect::new(16 + i * 112, 12, 106, 28)
+        Rect::new(16 + i * 129, 12, 125, 28)
     }
     fn swatch(i: i32) -> Rect {
-        Rect::new(16 + i * 104, 82, 96, 66)
+        Rect::new(16 + i * 87, 82, 80, 66)
     }
     fn accent(i: i32) -> Rect {
         if i == 0 { Rect::new(16, 192, 116, 28) } else { Rect::new(140 + (i - 1) * 32, 192, 28, 28) }
     }
     fn thumb(i: i32) -> Rect {
-        Rect::new(16 + i % 3 * 174, 56 + i / 3 * 104, 164, 96)
+        Rect::new(16 + i % 5 * 104, 56 + i / 5 * 90, 98, 64)
+    }
+    fn detail(i: i32) -> Rect {
+        Rect::new(150 + i * 142, 330, 136, 28)
+    }
+    fn saver(i: i32) -> Rect {
+        Rect::new(16, 56 + i * 29, 170, 26)
+    }
+    fn minute(i: i32) -> Rect {
+        Rect::new(200 + i * 54, 304, 50, 26)
+    }
+    const LOCK: Rect = Rect::new(200, 340, 194, 28);
+    const START: Rect = Rect::new(400, 340, 120, 28);
+    fn screen() -> Rect {
+        Rect::new(200, 60, 320, 200)
     }
     fn choice(row: i32, i: i32) -> Rect {
-        Rect::new(150 + i * 77, 60 + row * 48, 73, 28)
+        Rect::new(150 + i * 77, 56 + row * 42, 73, 28)
     }
     fn pick(&mut self, x: i32, y: i32) {
         let (x, y) = ((x - FIELD.x).clamp(0, FIELD.w - 1) / 16, (y - FIELD.y).clamp(0, FIELD.h - 1) / 16);
@@ -1410,7 +1509,7 @@ impl Native for Looks {
         "Looks".into()
     }
     fn size(&self) -> (i32, i32) {
-        (545, 372)
+        (540, 414)
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
@@ -1428,12 +1527,12 @@ impl Native for Looks {
                     let q = q.inset(3);
                     c.fill(q, k.sky[2]);
                     c.fill(Rect::new(q.x, q.y + 20, q.w, 14), k.sky[3]);
-                    let w = Rect::new(q.x + 10, q.y + 8, 58, 30);
+                    let w = Rect::new(q.x + 8, q.y + 8, 50, 30);
                     c.fill(w, k.line);
                     c.fill(w.inset(1), k.panel);
                     c.fill(Rect::new(w.x + 1, w.y + 1, w.w - 2, 8), k.accent);
                     c.fill(Rect::new(w.x + 6, w.y + 14, 30, 2), k.text);
-                    c.fill(Rect::new(w.x + 6, w.y + 19, 40, 2), k.dim);
+                    c.fill(Rect::new(w.x + 6, w.y + 19, 38, 2), k.dim);
                     c.fill(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.panel);
                     c.text_center(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.name, k.text);
                     c.cut(&k2, if k.id == self.s["look"] { l.accent } else { l.line });
@@ -1468,38 +1567,62 @@ impl Native for Looks {
                 }
             }
             1 => {
-                if self.thumbs.first().map(|t| t.0.as_str()) != Some(l.id) {
-                    self.thumbs = WALLPAPERS.iter().map(|(id, _)| (l.id.to_string(), wallpaper(id, l, 324, 188))).collect();
+                let kind = format!("{}{}", l.id, self.s["detail"]);
+                if self.thumbs.first().map(|t| &t.0) != Some(&kind) {
+                    let fine = self.s["detail"] == "fine";
+                    self.thumbs = WALLPAPERS.iter().map(|(id, _)| (kind.clone(), if fine { crate::fine::paint(id, l, 184, 116) } else { None }.unwrap_or_else(|| wallpaper(id, l, 184, 116)))).collect();
                 }
                 for (i, (id, name)) in WALLPAPERS.iter().enumerate() {
                     let q = Looks::thumb(i as i32).shift(r.x, r.y);
-                    let ring = if *id == self.s["wallpaper"] { l.accent } else { l.line };
+                    let on = *id == self.s["wallpaper"];
+                    let ring = if on { l.accent } else { l.line };
                     c.chip(q, ring);
                     let k = c.corners(q, corner(q));
-                    c.stretch(&self.thumbs[i].1.px, 324, 188, q.inset(3));
-                    let w = text_width(name) + 12;
-                    c.fill(Rect::new(q.x + 3, q.bottom() - 21, w + corner(q) / 2, 18), l.line);
-                    c.text(q.x + 9 + corner(q) / 3, q.bottom() - 20, name, 0xffffff);
+                    c.stretch(&self.thumbs[i].1.px, 184, 116, q.inset(3));
                     c.cut(&k, ring);
+                    c.text_center(Rect::new(q.x - 3, q.bottom() + 3, q.w + 6, 16), &fit(name, q.w + 4), if on { l.accent } else { l.text });
+                }
+                c.text(r.x + 16, r.y + 336, "Drawn with", l.text);
+                for (i, (id, name)) in DETAILS.iter().enumerate() {
+                    button(c, Looks::detail(i as i32).shift(r.x, r.y), name, l, *id == self.s["detail"]);
                 }
                 let t = if self.s["wallpaper"] == "picture" { format!("Your picture: {}", self.s["picture"]) } else { "Your own: open a picture and press \"As wallpaper\".".into() };
-                c.text_fit(r.x + 16, r.y + 274, r.w - 32, &t, l.dim);
+                c.text_fit(r.x + 16, r.y + 376, r.w - 32, &t, l.dim);
+            }
+            3 => {
+                for (i, (id, name)) in SAVERS.iter().chain(&[("off", "None")]).enumerate() {
+                    button(c, Looks::saver(i as i32).shift(r.x, r.y), name, l, *id == self.s["saver"]);
+                }
+                let q = Looks::screen().shift(r.x, r.y);
+                c.chip(q.inset(-6), l.line);
+                c.fill(Rect::new(q.x + 130, q.bottom() + 6, 60, 8), l.line);
+                c.fill(Rect::new(q.x + 96, q.bottom() + 13, 128, 5), l.line);
+                match &mut self.saver {
+                    _ if self.s["saver"] == "off" => c.fill(q, 0x0a0a10),
+                    Some(s) => s.draw(c, q),
+                    none => none.insert(Saver::new(&self.s["saver"], l)).draw(c, q),
+                }
+                c.text(r.x + 200, r.y + 283, "Minutes until it starts", l.text);
+                for (i, m) in MINUTES.iter().enumerate() {
+                    button(c, Looks::minute(i as i32).shift(r.x, r.y), m, l, *m == self.s["saver_minutes"]);
+                }
+                button(c, Looks::LOCK.shift(r.x, r.y), "Then ask for the password", l, self.s["saver_lock"] == "1");
+                button(c, Looks::START.shift(r.x, r.y), "Show it now", l, false);
             }
             _ => {
                 for (row, (k, label, v)) in CHOICES.iter().enumerate() {
-                    c.text(r.x + 16, r.y + 66 + 48 * row as i32, label, l.text);
+                    c.text(r.x + 16, r.y + 62 + 42 * row as i32, label, l.text);
                     for (i, (id, name)) in v.iter().enumerate() {
                         button(c, Looks::choice(row as i32, i as i32).shift(r.x, r.y), name, l, *id == self.s[k]);
                     }
                 }
-                c.text_fit(r.x + 16, r.y + 312, r.w - 32, "The terminal and other text windows take their colours from Settings > Theme.", l.dim);
             }
         }
     }
     fn key(&mut self, k: &Key) -> bool {
         match k.sym {
-            Sym::Tab | Sym::Right => self.tab = (self.tab + 1) % 3,
-            Sym::Left => self.tab = (self.tab + 2) % 3,
+            Sym::Tab | Sym::Right => self.tab = (self.tab + 1) % TABS.len(),
+            Sym::Left => self.tab = (self.tab + TABS.len() - 1) % TABS.len(),
             _ => return false,
         }
         true
@@ -1509,7 +1632,7 @@ impl Native for Looks {
             Mouse::Up(_) => self.drag = false,
             Mouse::Move if self.drag => self.pick(x, y),
             Mouse::Down(1) | Mouse::Double => {
-                if let Some(i) = (0..3).find(|i| Looks::tab(*i).contains(x, y)) {
+                if let Some(i) = (0..TABS.len() as i32).find(|i| Looks::tab(*i).contains(x, y)) {
                     self.tab = i as usize;
                     return true;
                 }
@@ -1532,6 +1655,24 @@ impl Native for Looks {
                         if let Some(i) = (0..WALLPAPERS.len()).find(|i| Looks::thumb(*i as i32).contains(x, y)) {
                             self.set("wallpaper", WALLPAPERS[i].0.into());
                         }
+                        if let Some(i) = (0..DETAILS.len()).find(|i| Looks::detail(*i as i32).contains(x, y)) {
+                            self.set("detail", DETAILS[i].0.into());
+                        }
+                    }
+                    3 => {
+                        if let Some(i) = (0..=SAVERS.len()).find(|i| Looks::saver(*i as i32).contains(x, y)) {
+                            self.set("saver", SAVERS.get(i).map_or("off", |s| s.0).into());
+                            self.saver = None;
+                        }
+                        if let Some(i) = (0..MINUTES.len()).find(|i| Looks::minute(*i as i32).contains(x, y)) {
+                            self.set("saver_minutes", MINUTES[i].into());
+                        }
+                        if Looks::LOCK.contains(x, y) {
+                            self.set("saver_lock", if self.s["saver_lock"] == "1" { "0" } else { "1" }.into());
+                        }
+                        if Looks::START.contains(x, y) && self.s["saver"] != "off" {
+                            self.asks.push(Ask::Saver(self.s["saver"].clone()));
+                        }
                     }
                     _ => {
                         for (row, (k, _, v)) in CHOICES.iter().enumerate() {
@@ -1543,6 +1684,18 @@ impl Native for Looks {
                 }
             }
             _ => return false,
+        }
+        true
+    }
+    fn tick(&mut self) -> bool {
+        self.tab == 3 && self.s["saver"] != "off" && self.saver.as_mut().is_some_and(|s| s.tick())
+    }
+    fn lively(&self) -> bool {
+        self.tab == 3
+    }
+    fn open(&mut self, p: &Path) -> bool {
+        if let Some(i) = TABS.iter().position(|t| Path::new(t) == p) {
+            self.tab = i;
         }
         true
     }

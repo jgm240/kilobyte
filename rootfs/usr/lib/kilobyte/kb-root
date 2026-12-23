@@ -46,6 +46,7 @@ case "${1:-} ${2:-}" in
         ;;
     "sounds on")  rm -f /etc/kilobyte/sounds-off ;;
     "sounds off") mkdir -p /etc/kilobyte; : > /etc/kilobyte/sounds-off ;;
+    "boot animation" | "boot text") /usr/lib/kilobyte/boot-style set "$2" ;;
     "post on")    rm -f /etc/kilobyte/post-off ;;
     "post off")   mkdir -p /etc/kilobyte; : > /etc/kilobyte/post-off ;;
     "usb mount")
@@ -263,7 +264,7 @@ case "${1:-} ${2:-}" in
     "power reboot")   systemctl reboot ;;
     "power poweroff") systemctl poweroff ;;
     *) echo "usage: kb-root wifi on|off | power reboot|poweroff | ytdlp update | kilobyte update COMMIT" >&2
-       echo "       autologin on|off | sounds on|off | post on|off | usb mount|eject DEV | usb format DISK fat32|exfat LABEL" >&2
+       echo "       autologin on|off | sounds on|off | post on|off | boot animation|text | usb mount|eject DEV | usb format DISK fat32|exfat LABEL" >&2
        echo "       speech on|off | speech voice LANG | speech rate 0-9 | braille on|off | access boot" >&2
        echo "       bbs setup|on|off|restart|who|log|update | bbs passwd [USER] | bbs op COMMAND..." >&2
        echo "       fan auto|quiet|normal|cool|full|10-100 | fan detect | fan lax | fan thinkpad | fan gpio PIN TEMP | fan gpio off" >&2

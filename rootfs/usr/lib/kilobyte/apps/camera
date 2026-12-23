@@ -38,7 +38,7 @@ look() {
     printf '%s\n' "s screenshot video" "ENTER screenshot video" "m vf toggle hflip" "M vf toggle hflip" > "$keys"
     kb_info "S or Enter takes a photo   M mirrors   q or Ctrl+C stops"
     sleep 2
-    "$KB_LIB/kb-play" "$(cat "$KB_CONF/player-mode" 2>/dev/null || echo medium)" "av://v4l2:$dev" \
+    "$KB_LIB/kb-play" "$([ -n "${KB_MEGABYTE:-}" ] && echo real || cat "$KB_CONF/player-mode" 2>/dev/null || echo medium)" "av://v4l2:$dev" \
         --profile=low-latency --untimed --cache=no --input-conf="$keys" \
         --screenshot-directory="$PHOTOS" --screenshot-template="photo-%tY-%tm-%td-%tH%tM%tS" \
         --screenshot-format=jpg --screenshot-jpeg-quality=92
@@ -167,7 +167,10 @@ choose_camera() {
 [ "${1:-}" = --scan ] && { scan_camera; exit 0; }
 
 sel=Look
+mode=(Mode "Picture: $(mode_name)")
+[ -z "${KB_MEGABYTE:-}" ] || mode=()         # (real pixels: always the real picture)
 while true; do
+    [ ${#mode[@]} -eq 0 ] || mode=(Mode "Picture: $(mode_name)")
     cam=$(camera 2>/dev/null) && cam_name=$(python3 "$PY" cameras | awk -F'\t' -v d="$cam" '$1 == d { print $2 }')
     sel=$(kb_dialog --title " $T " --default-item "$sel" --ok-label "Select" --cancel-label "Close" --menu \
         "${cam_name:-No camera is plugged in.}" 0 72 0 \
@@ -176,7 +179,7 @@ while true; do
         Picture "Scan a QR code in a picture or screenshot" \
         Photos  "The photos taken (Pictures/Camera)" \
         History "Codes scanned before" \
-        Mode    "Picture: $(mode_name)" \
+        "${mode[@]}" \
         Camera  "Which camera: ${cam:-none}") || exit 0
     case $sel in
         Look)    look ;;

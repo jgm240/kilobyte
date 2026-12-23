@@ -146,6 +146,24 @@ jobs:
             !out/*.deb
           retention-days: 7
           compression-level: 0
+      - name: Does it start? (pictures of its screen)
+        if: matrix.name == 'megabyte'
+        continue-on-error: true
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf socat ffmpeg > /dev/null
+          sudo chmod 666 /dev/kvm || true
+          iso=$(ls out/megabyte-*.iso)
+          tools/boot-pictures.sh "$iso" pictures bios &
+          tools/boot-pictures.sh "$iso" pictures uefi &
+          wait
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'megabyte'
+        with:
+          name: megabyte-start-pictures
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Put them on the release
         if: needs.plan.outputs.tag != ''
         env:

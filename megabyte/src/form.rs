@@ -11,7 +11,7 @@ use crate::natives::{button, meter, scroll_mark, size_text, well, Mouse, Native}
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const ROW: i32 = 26;
+const ROW: i32 = 30;
 const BTN: i32 = 30;
 
 // --- text with dialog's colours --------------------------------------------------------
@@ -207,6 +207,14 @@ pub struct Form {
     spin: u32,
     typed: (String, Instant),
     drag: bool,
+    /// Whose form it is: the program, its two letters, its category.
+    pub icon: (String, String, String),
+    /// Cards beside each other, and where they were drawn.
+    cols: usize,
+    spots: Vec<(usize, Rect)>,
+    /// Bring the chosen one into sight when it is drawn.
+    follow: bool,
+    prose: Option<(i32, Vec<(char, String)>)>,
 }
 
 fn unquote_title(t: &str) -> String {
@@ -243,7 +251,7 @@ impl Form {
         let num = |i: usize| arg(i).trim().parse::<i32>().ok();
         let first = arg(0);
         let file = |p: &str| cwd.join(p);
-        let mut text = Rich::new(first);
+        let mut text = Rich::new(&ours(first));
         let now = crate::sys::now();
         let mut cur = 0;
         let kind = match kind {
@@ -261,7 +269,7 @@ impl Form {
                 let mut items = vec![];
                 for i in rest.get(4..)?.chunks_exact(n) {
                     let on = marks != Marks::None && matches!(i[2].to_lowercase().as_str(), "on" | "yes" | "true" | "1");
-                    items.push(Item { tag: i[0].into(), text: Rich::new(i[1]), help: if has("item-help") { unquote_title(i[n - 1]) } else { String::new() }, on });
+                    items.push(Item { tag: i[0].into(), text: Rich::new(&if i[0].chars().all(|c| c.is_ascii_alphabetic() || c == '-') { ours(i[1]) } else { i[1].to_string() }), help: if has("item-help") { ours(&unquote_title(i[n - 1])) } else { String::new() }, on });
                 }
                 let d = o.get("default-item").copied();
                 cur = items.iter().position(|i| Some(i.tag.as_str()) == d).or_else(|| items.iter().position(|i| i.on && marks == Marks::One)).unwrap_or(0);
@@ -296,7 +304,7 @@ impl Form {
                 Kind::Pick { dir, name: Field::new(&name), list: vec![], folders, typing: false }
             }
         };
-        let label = |k: &str, d: &str| o.get(k).map_or(d.to_string(), |s| s.trim().to_string());
+        let label = |k: &str, d: &str| o.get(k).map_or(d.to_string(), |s| ours(s.trim()));
         let mut buttons = vec![];
         let mut add = |label: String, code: i32| buttons.push(Button { label, code, rect: Rect::default() });
         let yesno = args.iter().any(|a| a == "--yesno");
@@ -316,7 +324,7 @@ impl Form {
         let btn = if has("defaultno") { buttons.iter().position(|b| b.code == 1).unwrap_or(0) } else { 0 };
         let card = !matches!(kind, Kind::List { .. } | Kind::Text { .. } | Kind::Pick { .. });
         let mut f = Form {
-            title: unquote_title(o.get("title").copied().unwrap_or("")),
+            title: ours(&unquote_title(o.get("title").copied().unwrap_or(""))),
             text,
             kind,
             buttons,
@@ -337,6 +345,11 @@ impl Form {
             spin: 0,
             typed: (String::new(), Instant::now()),
             drag: false,
+            icon: Default::default(),
+            cols: 1,
+            spots: vec![],
+            follow: true,
+            prose: None,
         };
         if matches!(f.kind, Kind::Info | Kind::Gauge(_)) {
             f.answer = Some((0, String::new()));
@@ -348,6 +361,9 @@ impl Form {
     /// What the window showed before this one.
     pub fn over(mut self, old: Form) -> Form {
         let same = |a: &Form, b: &Form| !a.title.is_empty() && a.title == b.title && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind);
+        if self.icon.0.is_empty() {
+            self.icon = old.icon.clone();
+        }
         if same(&self, &old) && !self.card {
             // the same list once more: where it was
             self.top = old.top;
@@ -358,9 +374,6 @@ impl Form {
         if page.as_ref().is_some_and(|p| same(&self, p)) {
             self.top = page.map_or(0, |p| p.top);
             return self;
-        }
-        if matches!(&self.kind, Kind::List { items, .. } if items.len() <= 8) && page.is_some() {
-            self.card = true;
         }
         if self.card {
             self.under = page.map(|mut p| {
@@ -388,7 +401,7 @@ impl Form {
         if let Kind::Gauge(p) = &mut self.kind {
             *p = j.get("percent").int().clamp(0, 100) as i32;
             if let Json::Str(t) = j.get("text") {
-                self.text = Rich::new(t);
+                self.text = Rich::new(&ours(t));
             }
         }
     }
@@ -449,6 +462,10 @@ impl Form {
     }
 
     fn see(&mut self) {
+        self.follow = true;
+        if matches!(self.kind, Kind::List { .. }) {
+            return;
+        }
         self.top = self.top.min(self.cur).max((self.cur + 1).saturating_sub(self.rows)).min(self.count().saturating_sub(self.rows.min(self.count())));
     }
 
@@ -645,7 +662,7 @@ impl Form {
             Kind::Range { .. } => 44,
             Kind::Date { .. } => 28 + 7 * 24 + 4,
             Kind::Time { .. } => 88,
-            Kind::List { items, .. } => items.len() as i32 * ROW + 8 + if self.item_help { 22 } else { 0 },
+            Kind::List { items, marks } => items.len() as i32 * if *marks == Marks::None { 59 } else { 34 } + 8,
             _ => w,
         }
     }
@@ -657,10 +674,7 @@ impl Form {
                 c.shade(r, l.line, 120);
             }
             None if self.glass => c.shade(r, l.line, 120),
-            None => {
-                c.fill(r, l.panel);
-                c.dither(Rect::new(r.x, r.bottom() - 48, r.w, 48), mix(l.panel, l.line, 50), 4);
-            }
+            None => return self.draw_empty(c, r, l, active),
         }
         let list = matches!(self.kind, Kind::List { .. });
         let least = match self.kind { Kind::Date { .. } => 7 * 38 + 8, Kind::List { .. } => 480, Kind::Info => 260, _ => 380 };
@@ -668,19 +682,22 @@ impl Form {
         let w = w.min(r.w - 24);
         let th = self.text.height(w - 40);
         let bh = self.body_height(w - 40);
-        let head = if self.title.is_empty() { 16 } else { 44 };
+        let head = if self.title.is_empty() { 20 } else { 56 };
         let foot = if self.buttons.is_empty() { 16 } else { BTN + 30 };
         let gap = if th > 0 && bh > 0 { 12 } else { 0 };
         let h = (head + th + gap + bh + foot).min(r.h - 16);
         let k = Rect::new(r.x + (r.w - w) / 2, r.y + (r.h - h) * 2 / 5, w, h);
         c.shadow(k, corner(k), 6, l.line);
-        c.chip(k, l.line);
-        c.chip_in(k, 2, l.panel);
-        c.fill(Rect::new(k.x + corner(k).max(2), k.y + 2, k.w - 2 * corner(k).max(2), 1), l.edge);
+        c.chip(k, mix(l.panel, l.text, 70));
+        c.chip_in(k, 1, l.panel);
         if !self.title.is_empty() {
-            c.fill(Rect::new(k.x + 14, k.y + 14, 4, 15), l.accent);
-            c.text_fit(k.x + 26, k.y + 13, k.w - 40, &self.title, l.text);
-            c.fill(Rect::new(k.x + 14, k.y + 35, k.w - 28, 1), mix(l.panel, l.dim, 70));
+            let red = self.text.lines.iter().flatten().any(|c| c.1 & 15 == 1);
+            let q = Rect::new(k.x + 20, k.y + 14, 30, 30);
+            c.chip(q, if red { 0xe0455a } else { l.accent });
+            let ask = self.buttons.len() > 1 || !matches!(self.kind, Kind::Message);
+            let sign = if red { "!" } else if ask { "?" } else { "i" };
+            c.text_big(q.x + (30 - 2 * text_width(sign)) / 2, q.y - 1, sign, if red { 0xffffff } else { l.on_accent }, 2);
+            c.text_fit(k.x + 62, k.y + 21, k.w - 80, &self.title, l.text);
         }
         let t = Rect::new(k.x + 20, k.y + head, k.w - 40, th.min(k.h - head - foot - bh - gap));
         let old = c.push_clip(k.inset(3));
@@ -688,7 +705,7 @@ impl Form {
         let y = t.bottom() + gap;
         let b = Rect::new(k.x + 20, y, k.w - 40, k.bottom() - foot - y);
         if list {
-            self.draw_list(c, b, l, active);
+            self.draw_menu(c, b, l, active);
         } else {
             self.draw_body(c, b, l, active);
         }
@@ -711,35 +728,6 @@ impl Form {
         for (i, b) in self.buttons.iter().enumerate() {
             button(c, b.rect, &b.label, l, active && i == self.btn && self.waiting.is_none());
         }
-    }
-
-    fn draw_page(&mut self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
-        c.fill(r, l.panel);
-        let m = 18;
-        let mut y = r.y + 14;
-        if !self.title.is_empty() {
-            let n = if text_width(&self.title) * 2 < r.w - 90 { 2 } else { 1 };
-            c.text_big(r.x + m, y, &fit(&self.title, (r.w - 70) / n), l.text, n);
-            y += 16 * n + 4;
-            c.fill(Rect::new(r.x + m, y, 40, 3), l.accent);
-            y += 12;
-        }
-        if self.waiting.is_some_and(|w| w.elapsed() > Duration::from_millis(500)) {
-            self.draw_spin(c, r.right() - 36, r.y + 18, l);
-        }
-        let foot = if self.buttons.is_empty() { 14 } else { BTN + 26 };
-        let th = self.text.height(r.w - 2 * m).min((r.h - foot) / 2);
-        if th > 0 {
-            self.text.draw(c, Rect::new(r.x + m, y, r.w - 2 * m, th), l);
-            y += th + 10;
-        }
-        let b = Rect::new(r.x + m, y, r.w - 2 * m, r.bottom() - foot - y);
-        match &self.kind {
-            Kind::List { .. } | Kind::Pick { .. } => self.draw_list(c, b, l, active),
-            _ => self.draw_body(c, b, l, active),
-        }
-        self.place_buttons(Rect::new(r.x + m, r.bottom() - BTN - 13, r.w - 2 * m, BTN));
-        self.draw_buttons(c, l, active);
     }
 
     fn draw_list(&mut self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
@@ -846,8 +834,7 @@ impl Form {
             Kind::Gauge(p) => meter(c, Rect::new(r.x, r.y, r.w - 52, 22), *p, 100, l),
             Kind::Input(f) => f.draw(c, Rect::new(r.x, r.y, r.w, 30), l, active),
             Kind::Text { area, .. } => {
-                c.chip(r, l.line);
-                c.chip_in(r, 2, l.well);
+                well(c, r, l);
                 area.draw(c, r.inset(5), l, active);
             }
             Kind::Range { min, max, val } => {
@@ -932,7 +919,7 @@ impl Form {
                 f.click(dx, r.w);
                 true
             }
-            Kind::Text { area, .. } => match m {
+            Kind::Text { area, edit: true } => match m {
                 Mouse::Down(1) => {
                     area.click(dx - 9, dy - 5, false);
                     self.drag = true;
@@ -1007,7 +994,7 @@ impl Native for Form {
         self.title.clone()
     }
     fn size(&self) -> (i32, i32) {
-        (640, 420)
+        (660, 440)
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         // (places are kept as from the corner of the window)
@@ -1016,6 +1003,9 @@ impl Native for Form {
         if self.card { self.draw_card(c, r, l, active) } else { self.draw_page(c, r, l, active) }
         c.set_clip(old);
         self.body = self.body.shift(-r.x, -r.y);
+        for s in &mut self.spots {
+            s.1 = s.1.shift(-r.x, -r.y);
+        }
         for b in &mut self.buttons {
             b.rect = b.rect.shift(-r.x, -r.y);
         }
@@ -1062,13 +1052,14 @@ impl Native for Form {
                     return true;
                 }
                 if !*edit {
+                    let page = self.rows.max(2) - 1;
                     match k.sym {
-                        Sym::Up => area.scroll(-1),
-                        Sym::Down => area.scroll(1),
-                        Sym::PageUp => area.scroll(-15),
-                        Sym::PageDown | Sym::Char(' ') => area.scroll(15),
-                        Sym::Home => area.scroll(-1 << 20),
-                        Sym::End => area.scroll(1 << 20),
+                        Sym::Up => self.top = self.top.saturating_sub(1),
+                        Sym::Down => self.top += 1,
+                        Sym::PageUp => self.top = self.top.saturating_sub(page),
+                        Sym::PageDown | Sym::Char(' ') => self.top += page,
+                        Sym::Home => self.top = 0,
+                        Sym::End => self.top = usize::MAX / 2,
                         Sym::Left | Sym::Right => self.move_button(if k.sym == Sym::Left { -1 } else { 1 }),
                         Sym::Enter => self.press(),
                         _ => return false,
@@ -1145,8 +1136,10 @@ impl Native for Form {
             _ => {}
         }
         match k.sym {
-            Sym::Up => self.step(-1),
-            Sym::Down => self.step(1),
+            Sym::Left if self.cols > 1 => self.step(-1),
+            Sym::Right if self.cols > 1 => self.step(1),
+            Sym::Up => self.step(-(self.cols as i32)),
+            Sym::Down => self.step(self.cols as i32),
             Sym::PageUp => self.step(-page),
             Sym::PageDown => self.step(page),
             Sym::Home => self.step(-1 << 20),
@@ -1188,16 +1181,38 @@ impl Native for Form {
         }
         if let Mouse::Wheel(n) = m {
             match &mut self.kind {
-                Kind::Text { area, .. } => area.scroll(n),
+                Kind::Text { area, edit: true } => area.scroll(n),
+                Kind::Text { .. } => self.top = (self.top as i32 + n).max(0) as usize,
                 Kind::Range { min, max, val } => *val = (*val - n.signum()).clamp(*min, *max),
                 Kind::Date { y, m, d, .. } => month(y, m, d, n.signum()),
                 Kind::Time { v, at, .. } => turn(v, *at, -n.signum()),
                 _ => {
-                    let most = self.count().saturating_sub(self.rows) as i32;
-                    self.top = (self.top as i32 + n).clamp(0, most) as usize;
+                    let most = (self.count().saturating_sub(self.rows) + self.cols - 1) as i32;
+                    let n = if self.cols > 1 { n.signum() * self.cols as i32 } else { n.signum() };
+                    self.top = (self.top as i32 + n).clamp(0, most as i32) as usize;
                 }
             }
             return true;
+        }
+        if let Kind::List { marks, .. } = &self.kind {
+            let cards = *marks == Marks::None;
+            let menu = self.is_menu();
+            let Some(i) = self.at_spot(x, y) else { return false };
+            return match m {
+                Mouse::Move if menu && i != self.cur => {
+                    self.cur = i;
+                    true
+                }
+                Mouse::Down(1) | Mouse::Double => {
+                    self.cur = i;
+                    self.btn = 0;
+                    if !self.mark() && (menu || (cards && m == Mouse::Double)) {
+                        self.go();
+                    }
+                    true
+                }
+                _ => false,
+            };
         }
         if self.count() > 0 && self.body.contains(x, y) {
             let i = self.top + ((y - self.body.y) / ROW) as usize;
@@ -1281,6 +1296,8 @@ impl Native for Form {
     }
 }
 
+include!("page.rs");
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1312,11 +1329,25 @@ mod tests {
         // with the mouse
         let mut f = form(&m).unwrap();
         keys(&mut f, "");
-        let (x, y) = (f.body.x + 5, f.body.y + 2 * ROW + 5);
-        f.mouse(Mouse::Down(1), x, y, Rect::default());
-        assert_eq!(f.answer(), None);
-        f.mouse(Mouse::Double, x, y, Rect::default());
+        let q = f.spots[2].1;
+        f.mouse(Mouse::Move, q.x + 5, q.y + 5, Rect::default());
+        assert_eq!((f.cur, f.answer()), (2, None));
+        f.mouse(Mouse::Down(1), q.x + 5, q.y + 5, Rect::default());
         assert_eq!(f.answer(), Some((0, "c".into())));
+    }
+
+    #[test]
+    fn lines_say_what_people_need() {
+        let f = form(&["--item-help", "--menu", "x", "0", "0", "0", "Show", "Show the tiles: ON", "h", "City", "Weather for: Vienna", "h", "3", "» Kilobyte Update", "Get it", "5", "minutes", "", "HomeNet", "▂▄▆_  secured", ""]).unwrap();
+        let t = |i: usize| { let l = f.line_of(i); (l.name, l.more, l.switch) };
+        assert_eq!(t(0), ("Show them".into(), "h".into(), Some(true)));
+        assert_eq!(t(1), ("Weather for".into(), "Vienna".into(), None));
+        assert_eq!(t(3).0, "5");
+        assert_eq!(t(3).1, "minutes");
+        assert_eq!(t(4).0, "HomeNet");
+        assert_eq!(f.line_of(1).icon, "Today");
+        let p = prose("BIG NEWS\n════════\n\nSome text.\n  a   b\n", 300);
+        assert_eq!(p.iter().map(|l| l.0).collect::<String>(), "httm");
     }
 
     #[test]

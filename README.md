@@ -343,6 +343,24 @@ no X or Wayland.
 - **Keys:** Super or F12 the programs, Alt+Tab windows, Super+arrows a side of
   the screen, Super+1 to 4 workspaces, Super+L the lock screen, Super+Q close.
 
+- **For people who are new**: a first look around at the first login, Help that
+  answers "How do I…?" and opens the right program (F1), a start page and a
+  search in Programs that also finds settings, files, answers and works out
+  sums, Get Programs (graphical programs from Debian, `usr/share/kilobyte/shop.tsv`),
+  notes with buttons ("Put back" after throwing something away), sticky notes,
+  night light, and a cat, if you like (`megabyte/src/easy.rs`).
+- **Settings** has pages of its own; what is only about the text-mode desktop
+  (colour theme, console font, character pointer, block pictures) is not there.
+  The programs' questions become pages with cards (`megabyte/src/page.rs`).
+- **Wallpapers** in large pixels or in the screen's full resolution
+  (`megabyte/src/fine.rs`), and **screen savers** in 3D: floppies, flash drives,
+  hard drives, SSDs and discs fly by, a flight through a city, and more. They
+  are drawn by the processor alone (`megabyte/src/three.rs`).
+- **Boot animation** (`megabyte --splash`, from the initramfs until the desktop is
+  there); Settings > Start-up and login, or `kilobyte.boot=text` on the kernel's
+  command line, brings the start-up messages back
+  (`/usr/lib/kilobyte/boot-style`).
+
 Build it with `./build.sh --megabyte`. Where it cannot run (no graphics driver),
 Kilobyte's text-mode windows start instead. `megabyte --script FILE` runs it
 without a screen, for tests; `cargo test` in `megabyte/` has the others.

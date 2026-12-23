@@ -65,3 +65,8 @@ pub fn native(id: &str, file: Option<&str>) -> i32 {
 pub fn start(id: &str) -> i32 {
     ask("start", &format!(r#", "id": {}"#, quote(id))).map_or(125, |a| a.0)
 }
+
+/// Change a setting of the desktop.
+pub fn set(key: &str, value: &str) -> i32 {
+    ask("set", &format!(r#", "key": {}, "value": {}"#, quote(key), quote(value))).map_or(125, |a| a.0)
+}

@@ -3,13 +3,18 @@
 //!   megabyte --restore-console    text again, after a crash
 //!   megabyte --dialog ...         dialog(1)'s boxes as forms, for the program in a window
 //!   megabyte --native ID [FILE]   one of its own programs in this window
+//!   megabyte --start ID           start a program or open a page ("Settings:Wi-Fi")
+//!   megabyte --set KEY VALUE      change a setting of the desktop (Looks)
+//!   megabyte --splash             the picture while the computer starts (root)
 //!   megabyte --script FILE        without a screen: do what FILE says (tests)
 mod apps;
 mod ask;
 mod console;
 mod desk;
 mod drm;
+mod easy;
 mod edit;
+mod fine;
 mod font;
 mod form;
 mod games;
@@ -21,10 +26,13 @@ mod lock;
 mod look;
 mod natives;
 mod office;
+mod play;
 mod png;
+mod splash;
 mod sys;
 mod talk;
 mod term;
+mod three;
 mod web;
 mod window;
 mod x11;
@@ -63,8 +71,10 @@ fn main() {
                 2
             }
         },
+        Some("--splash") => splash::run(),
         Some("--dialog") => ask::dialog(&args[1..]),
         Some("--native") if args.len() > 1 => ask::native(&args[1], args.get(2).map(String::as_str)),
+        Some("--set") if args.len() == 3 => ask::set(&args[1], &args[2]),
         Some("--start") if args.len() == 2 => ask::start(&args[1]),
         _ => {
             eprintln!("usage: megabyte [--restore-console | --script FILE | --version]");
@@ -84,6 +94,7 @@ fn speed(n: i32) -> f32 {
 }
 
 fn session() -> i32 {
+    splash::end();
     let opened = Console::open().and_then(|c| Screen::open().map(|s| (c, s)));
     let (mut con, mut screen) = match opened {
         Ok(v) => v,
@@ -122,6 +133,8 @@ fn session() -> i32 {
 fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32) -> i32 {
     let (w, h) = screen.size();
     let mut desk = Desk::new(w, h, socket_path());
+    desk.set_scale(screen.scale);
+    desk.greet();
     loop {
         desk.tick();
         for want in std::mem::take(&mut desk.wants) {
@@ -129,10 +142,12 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
                 Want::Logout => return 0,
                 Want::SwitchConsole(n) => con.switch(n),
                 Want::Speed(n) => inputs.speed = speed(n),
+                Want::Warm(on) => screen.warm = on,
                 Want::Rescale(n) => {
                     screen.set_scale(n);
                     let (w, h) = screen.size();
                     inputs.resize(w, h);
+                    desk.set_scale(screen.scale);
                     desk.resize(w, h);
                 }
                 Want::Console(argv, cwd) => {
@@ -151,6 +166,9 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
                     desk.console_done(rc);
                 }
             }
+        }
+        if let Some(w) = desk.fine_wall.take() {
+            screen.wall = w;
         }
         if con.active {
             desk.render(|c, r| screen.show(c, r));
@@ -255,6 +273,7 @@ fn script(text: &str) -> i32 {
                 }
             }
             ("start", _) => desk.start(rest),
+            ("greet", _) => desk.greet(),
             ("sh", _) => {
                 desk.open_term("Terminal", rest, "M", &["bash".into(), "-c".into(), rest.into()], None);
             }
@@ -271,6 +290,34 @@ fn script(text: &str) -> i32 {
                 }
             }
             ("dump", _) => println!("{}", desk.dump()),
+            // pictures by themselves: wall|pixels|saver|splash NAME WIDTH HEIGHT TENTHS FILE
+            ("picture", _) => {
+                let f: Vec<&str> = rest.split_whitespace().collect();
+                let [kind, name, w, h, t, file] = f[..] else { return bad("six words, please") };
+                let (w, h, t) = (w.parse().unwrap_or(1280), h.parse().unwrap_or(800), t.parse::<f32>().unwrap_or(0.0) / 10.0);
+                let l = look::chosen(&look::Settings::load());
+                let began = Instant::now();
+                let c = match kind {
+                    "wall" => fine::paint(name, &l, w, h),
+                    "pixels" => Some(look::wallpaper(name, &l, w, h)),
+                    "saver" => {
+                        let mut s = three::Scene::new(w, h);
+                        three::paint(&mut s, name, t, &l);
+                        let mut c = gfx::Canvas::new(w, h);
+                        s.onto(&mut c, gfx::Rect::new(0, 0, w, h));
+                        Some(c)
+                    }
+                    _ => {
+                        let mut c = gfx::Canvas::new(w, h);
+                        splash::frame(&mut c, t);
+                        Some(c)
+                    }
+                };
+                println!("{} {} {}x{}: {} ms", kind, name, w, h, began.elapsed().as_millis());
+                if let Some(Err(e)) = c.map(|c| png::save(Path::new(file), &c.px, c.w, c.h)) {
+                    return bad(&e.to_string());
+                }
+            }
             ("shot", _) => {
                 pass(&mut desk, 1);
                 desk.hurt_all();

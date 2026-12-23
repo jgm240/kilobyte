@@ -1,0 +1,33 @@
+# Get Programs (Megabyte): graphical programs from Debian, chosen for people
+# who want to do something with their computer rather than to it.
+# id|packages|its .desktop file|category|name|what it is|download in MB (about)
+writer|libreoffice-writer libreoffice-gtk3|libreoffice-writer|Office|LibreOffice Writer|Letters and documents, also DOCX|130
+calc|libreoffice-calc libreoffice-gtk3|libreoffice-calc|Office|LibreOffice Calc|Large tables and charts, also XLSX|130
+impress|libreoffice-impress libreoffice-gtk3|libreoffice-impress|Office|LibreOffice Impress|Slides for a talk, also PPTX|130
+abiword|abiword|abiword|Office|AbiWord|A small, quick word processor|25
+gnumeric|gnumeric|org.gnumeric.gnumeric|Office|Gnumeric|A small, quick spreadsheet|20
+evince|evince|org.gnome.Evince|Office|Document Viewer|Read PDF files|10
+xournal|xournalpp|com.github.xournalpp.xournalpp|Office|Xournal++|Write on PDF files, handwritten notes|15
+homebank|homebank|homebank|Office|HomeBank|Look after your money|5
+simplescan|simple-scan|org.gnome.SimpleScan|Office|Document Scanner|Scan paper with your scanner|10
+gimp|gimp|gimp|Pictures|GIMP|Retouch and change photos|60
+inkscape|inkscape|org.inkscape.Inkscape|Pictures|Inkscape|Draw logos, signs and pictures|80
+kolourpaint|kolourpaint|org.kde.kolourpaint|Pictures|KolourPaint|Simple painting|60
+drawing|drawing|com.github.maoschanz.drawing|Pictures|Drawing|Cut, turn and scribble on pictures|10
+shotwell|shotwell|org.gnome.Shotwell|Pictures|Shotwell|Keep your photos in order|20
+audacity|audacity|audacity|Music and film|Audacity|Record and cut sound|30
+vlc|vlc|vlc|Music and film|VLC|Plays nearly every film and song|60
+lmms|lmms|lmms|Music and film|LMMS|Make your own music|35
+tuxpaint|tuxpaint|tuxpaint|Learning|Tux Paint|Painting for children, with stamps|40
+gcompris|gcompris-qt|org.kde.gcompris|Learning|GCompris|A hundred learning games for children|180
+klavaro|klavaro|klavaro|Learning|Klavaro|Learn to type|3
+kturtle|kturtle|org.kde.kturtle|Learning|KTurtle|First steps in programming|60
+blinken|blinken|org.kde.blinken|Learning|Blinken|Remember colours and sounds|50
+khangman|khangman|org.kde.khangman|Learning|KHangMan|Guess the word|55
+mahjongg|gnome-mahjongg|org.gnome.Mahjongg|Games|Mahjongg|Take away pairs of tiles|10
+aisleriot|aisleriot|sol|Games|AisleRiot|Eighty kinds of patience|15
+quadrapassel|quadrapassel|org.gnome.Quadrapassel|Games|Quadrapassel|Falling blocks|10
+gnomechess|gnome-chess|org.gnome.Chess|Games|GNOME Chess|Chess with a nice board|10
+frozenbubble|frozen-bubble|frozen-bubble|Games|Frozen Bubble|Shoot bubbles of the same colour|20
+lbreakout|lbreakout2|lbreakout2|Games|LBreakout2|Break the bricks with a ball|5
+thunderbird|thunderbird|thunderbird|Internet|Thunderbird|A large email program with a calendar|65

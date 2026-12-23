@@ -3,5 +3,13 @@
 PREREQ=""
 prereqs() { echo "$PREREQ"; }
 case $1 in prereqs) prereqs; exit 0 ;; esac
+# Megabyte's animation: its picture stays, megabyte-splash.service goes on.
+if [ -e /run/megabyte-splash/on ]; then
+    : > /run/megabyte-splash/again
+    kill "$(cat /run/megabyte-splash/on)" 2>/dev/null
+    i=0
+    while [ -e /run/megabyte-splash/on ] && [ $i -lt 10 ]; do sleep 0.1; i=$((i + 1)); done
+    exit 0
+fi
 [ -x /usr/lib/kilobyte/bootlogo ] && /usr/lib/kilobyte/bootlogo again > /dev/console 2>&1
 exit 0

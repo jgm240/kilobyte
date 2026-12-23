@@ -1,6 +1,6 @@
 //! A window: its frame, and in it either a terminal with a text-mode program
 //! or one of the desktop's own programs.
-use crate::gfx::{corner, luma, mix, Canvas, Color, Rect};
+use crate::gfx::{corner, mix, Canvas, Color, Rect};
 use crate::icons;
 use crate::keys::Key;
 use crate::look::Look;
@@ -13,10 +13,12 @@ use std::os::unix::net::UnixStream;
 
 pub const CELL_W: i32 = 8;
 pub const CELL_H: i32 = 16;
-pub const TITLE_H: i32 = 24;
+pub const TITLE_H: i32 = 30;
 /// Frame around the inside: left, top, right, bottom.
-pub const FRAME: (i32, i32, i32, i32) = (3, TITLE_H + 3, 3, 3);
+pub const FRAME: (i32, i32, i32, i32) = (1, TITLE_H + 1, 1, 1);
 pub const SHADOW: i32 = 6;
+/// The room around the text of a terminal.
+pub const PAD: (i32, i32) = (6, 4);
 
 /// Real pixels drawn into a terminal window by its program (py/fbwin.py): a
 /// file both have in memory. 16 numbers, then the pixels (blue, green, red, 0).
@@ -301,6 +303,8 @@ pub enum Body {
 }
 
 pub struct Window {
+    /// The page of Settings that is shown.
+    pub page: Option<String>,
     /// (programs know their window by it: KB_WIN)
     pub id: u32,
     /// Which program it is, for its icon and its place in the rail.
@@ -332,7 +336,15 @@ pub fn outer(w: i32, h: i32) -> (i32, i32) {
 }
 
 impl Window {
+    /// Where its program draws. Text keeps a little away from the frame.
     pub fn inside(&self) -> Rect {
+        let r = self.whole();
+        match &self.body {
+            Body::Term(t) if t.over.is_none() => Rect::new(r.x + PAD.0, r.y + PAD.1, r.w - 2 * PAD.0, r.h - 2 * PAD.1),
+            _ => r,
+        }
+    }
+    fn whole(&self) -> Rect {
         let r = self.rect;
         Rect::new(r.x + FRAME.0, r.y + FRAME.1, r.w - FRAME.0 - FRAME.2, r.h - FRAME.1 - FRAME.3)
     }
@@ -340,7 +352,7 @@ impl Window {
         Rect::new(self.rect.x, self.rect.y, self.rect.w + SHADOW, self.rect.h + SHADOW)
     }
     fn button(&self, i: i32) -> Rect {
-        Rect::new(self.rect.right() - 5 - 21 * (i + 1), self.rect.y + 5, 18, 17)
+        Rect::new(self.rect.right() - 6 - 28 * (i + 1), self.rect.y + 5, 26, 22)
     }
 
     pub fn part(&self, x: i32, y: i32) -> Option<Part> {
@@ -384,9 +396,9 @@ impl Window {
     /// fills a side of the screen.
     pub fn place(&mut self, r: Rect) {
         self.rect = r;
-        let i = self.inside();
+        let i = self.whole();
         if let Body::Term(t) = &mut self.body {
-            t.resize(i.w / CELL_W, i.h / CELL_H);
+            t.resize((i.w - 2 * PAD.0) / CELL_W, (i.h - 2 * PAD.1) / CELL_H);
         }
     }
 
@@ -414,34 +426,25 @@ impl Window {
         let rad = if self.restore.is_some() { 0 } else { corner(r) };
         c.shadow(r, rad, SHADOW, l.line);
         let under = c.corners(r, rad);
-        c.round(r, rad, l.line);
-        let bar = Rect::new(r.x + 2, r.y + 2, r.w - 4, TITLE_H);
+        let rim = crate::desk::rim(l);
+        let tint = if active { mix(l.panel, l.line, 70) } else { mix(l.panel, l.line, 110) };
+        c.round(r, rad, rim);
+        c.round(r.inset(1), (rad - 1).max(0), tint);
+        let bar = Rect::new(r.x + 1, r.y + 1, r.w - 2, TITLE_H);
         if bar.hits(c.clip()) {
-            let tint = if active { l.accent } else { l.idle };
-            let ink = if active { l.on_accent } else if luma(l.idle).abs_diff(luma(l.text)) > 90 { l.text } else { l.dim };
-            c.fill(bar, tint);
-            c.fill(Rect::new(bar.x, bar.y, bar.w, 1), mix(tint, 0xffffff, 110));
-            c.fill(Rect::new(bar.x, bar.bottom() - 1, bar.w, 1), mix(tint, l.line, 130));
-            // The bar fades to the right in a dither of ever more pixels.
-            let from = (bar.x + bar.w / 3).max(bar.x + 40);
-            let dark = mix(tint, l.line, if active { 90 } else { 50 });
-            let step = (bar.right() - from) / 8 + 1;
-            for i in 0..8 {
-                c.dither(Rect::new(from + i * step, bar.y + 1, step.min(bar.right() - from - i * step), bar.h - 2), dark, 2 * i as u32 + 1);
-            }
-            icons::draw(c, bar.x + 5, bar.y + 4, 1, &self.app, &self.sign, &self.cat);
-            let to = self.button(2).x - 8;
-            let t = crate::gfx::fit(&self.title, to - bar.x - 28);
-            let w = crate::gfx::text_width(&t);
-            c.fill(Rect::new(bar.x + 24, bar.y + 1, w + 8, bar.h - 2), tint);
-            c.text(bar.x + 27, bar.y + 4, &t, ink);
+            let ink = if active { l.text } else { l.dim };
+            icons::draw(c, bar.x + 10, bar.y + 7, 1, self.page.as_deref().unwrap_or(&self.app), &self.sign, &self.cat);
+            c.text_fit(bar.x + 34, bar.y + 7, self.button(2).x - bar.x - 44, &self.title, ink);
+            // the window in use has a line in the accent colour
+            c.fill(Rect::new(bar.x, bar.bottom() - if active { 2 } else { 1 }, bar.w, if active { 2 } else { 1 }), if active { l.accent } else { rim });
             for (i, p) in [Part::Close, Part::Max, Part::Min].iter().enumerate() {
                 let b = self.button(i as i32);
                 let on = hover == Some(*p);
-                let (face, sign) = if on && *p == Part::Close { (0xe0455a, 0xffffff) } else if on { (l.text, l.panel) } else { (l.panel, l.text) };
-                c.chip(b, l.line);
-                c.chip_in(b, 2, face);
-                let (x, y) = (b.x + 5, b.y + 4);
+                if on {
+                    c.chip(b, if *p == Part::Close { 0xe0455a } else { mix(tint, l.text, 70) });
+                }
+                let sign = if on && *p == Part::Close { 0xffffff } else { ink };
+                let (x, y) = (b.x + 9, b.y + 7);
                 match p {
                     Part::Close => {
                         for k in 0..8 {
@@ -453,17 +456,17 @@ impl Window {
                         c.frame(Rect::new(x + 2, y, 6, 6), 1, sign);
                         c.fill(Rect::new(x, y + 3, 6, 5), sign);
                     }
-                    Part::Max => {
-                        c.frame(Rect::new(x, y, 8, 8), 1, sign);
-                        c.fill(Rect::new(x, y, 8, 2), sign);
-                    }
+                    Part::Max => c.frame(Rect::new(x, y, 8, 8), 1, sign),
                     _ => c.fill(Rect::new(x, y + 6, 8, 2), sign),
                 }
             }
         }
-        // the inside, in a thin line
         let i = self.inside();
-        c.frame(i.inset(-1), 1, l.line);
+        if let Body::Term(t) = &self.body {
+            if t.over.is_none() {
+                c.fill(self.whole(), if t.seen { t.colours(theme)[0] } else { l.panel });
+            }
+        }
         let old = c.push_clip(i);
         if !c.clip().empty() {
             match &mut self.body {
@@ -476,7 +479,7 @@ impl Window {
             }
         }
         c.set_clip(old);
-        c.cut(&under, l.line);
+        c.cut(&under, rim);
     }
 }
 

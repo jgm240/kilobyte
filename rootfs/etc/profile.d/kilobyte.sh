@@ -10,6 +10,9 @@ export BOX64_NOBANNER=1 BOX86_NOBANNER=1
 # kilobyte-transition (Kilobyte added to a normal Debian) only on Kilobyte's
 # own console, the one "kb open" shows.
 KB_ONLY_TTY=""
+# (Megabyte's boot animation covers the text console: away with it where the
+# desktop does not start)
+[ ! -e /run/megabyte-splash/on ] || [ ! -e "$HOME/.config/kilobyte/noautostart" ] || /usr/lib/kilobyte/boot-style over
 [ -r /etc/kilobyte/transition ] && KB_ONLY_TTY=$(sed -n 's/^TTY=\([0-9]*\)$/\1/p' /etc/kilobyte/transition)
 if [ -n "$KB_ONLY_TTY" ] && [ "$(tty)" != "/dev/tty$KB_ONLY_TTY" ]; then
     :
@@ -21,6 +24,7 @@ elif [ -z "${KILOBYTE:-}" ] && [ -z "${KILOBYTE_SHELL:-}" ] && [ -t 0 ] \
             if [ "$(tty)" = /dev/tty1 ] && [ -d /run/live/medium ] \
                && grep -qw kilobyte.install /proc/cmdline && [ ! -e /run/kilobyte-setup-offered ]; then
                 sudo touch /run/kilobyte-setup-offered
+                /usr/lib/kilobyte/boot-style over
                 sudo /usr/sbin/kilobyte-install
             fi
             # Log out when Kilobyte ends, stay in the shell only when the

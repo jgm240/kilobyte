@@ -31,6 +31,14 @@ pub enum Input {
 }
 
 // --- the screen ------------------------------------------------------------------
+/// Set in a pixel of the desktop's picture where the bare wallpaper is.
+pub const WALL: u32 = 1 << 24;
+
+fn warm(p: u32) -> u32 {
+    let (g, b) = (p >> 8 & 255, p & 255);
+    (p & 0xff0000) | (g * 215 >> 8) << 8 | (b * 138 >> 8)
+}
+
 pub struct Screen {
     map: Map,
     _fd: OwnedFd,
@@ -43,6 +51,11 @@ pub struct Screen {
     swapped: bool,
     pub scale: i32,
     row: Vec<u8>,
+    /// The wallpaper with every pixel of the screen. Where the desktop's
+    /// picture says so (`WALL`), it is shown instead.
+    pub wall: Option<Canvas>,
+    /// Night light: less blue.
+    pub warm: bool,
     /// Without a framebuffer: the graphics driver itself.
     card: Option<crate::drm::Card>,
 }
@@ -52,7 +65,7 @@ impl Screen {
         Screen::framebuffer().or_else(|e| {
             let (card, fd, map) = crate::drm::open().map_err(|d| io::Error::other(format!("/dev/fb0: {}; /dev/dri: {}", e, d)))?;
             let (xres, yres, stride) = (card.w, card.h, card.stride);
-            Ok(Screen { map, _fd: fd, xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], card: Some(card) })
+            Ok(Screen { map, _fd: fd, xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], wall: None, warm: false, card: Some(card) })
         })
     }
 
@@ -68,13 +81,18 @@ impl Screen {
         let stride = num("stride").unwrap_or(v[2] as usize * bpp / 8);
         let map = Map::new(fd.as_raw_fd(), stride * v[3].max(v[1]) as usize, true)?;
         let start = v[5] as usize * stride + v[4] as usize * bpp / 8;
-        Ok(Screen { map, _fd: fd, xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], card: None })
+        Ok(Screen { map, _fd: fd, xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], wall: None, warm: false, card: None })
     }
 
     /// Every pixel of the desktop is this many pixels of the screen, both ways.
     pub fn set_scale(&mut self, want: i32) {
         let most = (self.xres / 640).min(self.yres / 400).max(1);
         self.scale = if want > 0 { want.min(most) } else if self.yres >= 1400 { (self.yres / 700).min(most) } else { 1 };
+    }
+
+    /// The screen's own pixels.
+    pub fn full(&self) -> (i32, i32) {
+        (self.xres, self.yres)
     }
 
     /// The desktop's size.
@@ -89,20 +107,30 @@ impl Screen {
             return;
         }
         let n = self.scale as usize;
+        let fine = self.wall.as_ref().filter(|f| (f.w, f.h) == (c.w * n as i32, c.h * n as i32));
         for y in r.y..r.bottom() {
-            self.row.clear();
             let i = (y * c.w + r.x) as usize;
-            for p in &c.px[i..i + r.w as usize] {
-                let p = if self.swapped { p.swap_bytes() >> 8 } else { *p };
-                for _ in 0..n {
-                    match self.bpp {
-                        32 => self.row.extend((p | 0xff000000).to_le_bytes()),
-                        24 => self.row.extend(&p.to_le_bytes()[..3]),
-                        _ => self.row.extend(((p >> 8 & 0xf800 | p >> 5 & 0x07e0 | p >> 3 & 0x001f) as u16).to_le_bytes()),
+            let line = &c.px[i..i + r.w as usize];
+            let paper = fine.filter(|_| line.iter().any(|p| p & WALL != 0));
+            for k in 0..n {
+                if k == 0 || paper.is_some() {
+                    self.row.clear();
+                    for (x, p) in line.iter().enumerate() {
+                        for q in 0..n {
+                            let p = match paper {
+                                Some(f) if p & WALL != 0 => f.px[(y as usize * n + k) * f.w as usize + (r.x as usize + x) * n + q],
+                                _ => *p,
+                            };
+                            let p = if self.warm { warm(p) } else { p };
+                            let p = if self.swapped { p.swap_bytes() >> 8 } else { p };
+                            match self.bpp {
+                                32 => self.row.extend((p | 0xff000000).to_le_bytes()),
+                                24 => self.row.extend(&p.to_le_bytes()[..3]),
+                                _ => self.row.extend(((p >> 8 & 0xf800 | p >> 5 & 0x07e0 | p >> 3 & 0x001f) as u16).to_le_bytes()),
+                            }
+                        }
                     }
                 }
-            }
-            for k in 0..n {
                 self.map.write(self.start + (y as usize * n + k) * self.stride + r.x as usize * n * self.bpp / 8, &self.row);
             }
         }

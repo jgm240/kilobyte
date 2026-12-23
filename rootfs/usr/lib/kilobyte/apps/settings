@@ -659,7 +659,7 @@ from the first screen on." 0 70 0 \
             Speed    "Speed of speech: $rate (1 slow, 9 fast)" \
             Braille  "Braille display: $braille" \
             Letters  "Large letters" \
-            Contrast "High contrast (black and white)" \
+            Contrast "High contrast (black, white and yellow)" \
             Keys     "How to use the screen reader") || return
         # (Not on the CD version: downloaded with kbutils dl accessibility.)
         if [[ $sel == Speech || $sel == Voice || $sel == Speed || $sel == Braille ]] && ! command -v espeakup >/dev/null; then
@@ -702,8 +702,13 @@ from the first screen on." 0 70 0 \
                     sudo -n "$KB_LIB/kb-root" braille on >/dev/null 2>&1
                     kb_msg "Accessibility" "Braille is on: plug in a braille display (USB). brltty finds most of them by itself, and shows the line the cursor is on." 9 64
                 fi ;;
-            Letters)  display_panel ;;
-            Contrast) echo mono > "$KB_CONF/theme"; kb_load_theme
+            Letters)  [ -n "${KB_MEGABYTE:-}" ] && { /usr/bin/megabyte --start Settings:Screen; return; }
+                      display_panel ;;
+            Contrast) if [ -n "${KB_MEGABYTE:-}" ]; then
+                          /usr/bin/megabyte --set look "$([ "$(sed -n 's/^look=//p' "${XDG_CONFIG_HOME:-$HOME/.config}/megabyte/settings" 2>/dev/null)" = contrast ] && echo dusk || echo contrast)"
+                          continue
+                      fi
+                      echo mono > "$KB_CONF/theme"; kb_load_theme
                       kb_msg "Accessibility" "The colours are black and white now. Settings > Colour theme brings others back." 8 60 ;;
             Keys)     kb_msg "The Screen Reader" "Kilobyte reads what is chosen in its menus aloud, and what programs write.
 
@@ -914,6 +919,23 @@ software_panel() {
 
 about_panel() {
     local os cpu cores mem disk up
+    if [ -n "${KB_MEGABYTE:-}" ]; then
+        os=$(. /etc/os-release; echo "$PRETTY_NAME")
+        cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)
+        [ -n "$cpu" ] || cpu=$(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -n 1)
+        /usr/bin/kilobyte --version > /dev/null
+        kb_dialog --title " About This Computer " --item-help --ok-label "OK" --cancel-label "Back" --menu "" 0 0 0 \
+            Version   "Megabyte: $KB_VERSION" "" \
+            Computer  "Name: $(hostname)" "" \
+            Processor "Processor: ${cpu:-unknown} ($(nproc) cores)" "" \
+            Memory    "Memory: $(free -m | awk '/^Mem:/ {printf "%d MB used of %d MB", $3, $2}')" "" \
+            Disk      "Disk: $(df -h / | awk 'NR==2 {printf "%s used of %s, %s free", $3, $2, $4}')" "" \
+            System    "Built on: $os" "" \
+            Kernel    "Kernel: $(uname -r)" "" \
+            Running   "Running for: $(uptime -p | sed 's/^up //')" "" \
+            Licence   "Licence: free software, GNU GPL 3" "" >/dev/null
+        return
+    fi
     os=$(. /etc/os-release; echo "$PRETTY_NAME")
     cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)
     cores=$(nproc)
@@ -996,7 +1018,37 @@ Your files and settings are kept." $(( 14 + n )) 72 || return
 
 autologin_on() { grep -qs -- "--autologin $USER " /etc/systemd/system/getty@tty1.service.d/autologin.conf; }
 
+# Megabyte: how it starts, and who is logged in.
+login_panel_megabyte() {
+    local sel a b boot
+    while true; do
+        a=$(autologin_on && echo ON || echo OFF)
+        b=$([ -e "$KB_CONF/noautostart" ] && echo OFF || echo ON)
+        boot=$([ -e /etc/kilobyte/boot-text ] && echo OFF || echo ON)
+        sel=$(kb_dialog --title " Start-up and Login " --item-help --cancel-label "Back" --menu "" 0 70 0 \
+            Boot      "Boot animation: $boot"            "Off: the start-up messages as text" \
+            Autologin "Log in without a password: $a"    "Whoever turns the computer on is $USER" \
+            Autostart "Start the desktop after login: $b" "Off: a command line instead") || return
+        case $sel in
+            Boot)
+                kb_info "One moment: the start-up files are being made again..."
+                sudo -n "$KB_LIB/kb-root" boot "$([ $boot = ON ] && echo text || echo animation)" ||
+                    kb_msg "Boot Animation" "\Z1That could not be changed.\Zn" ;;
+            Autologin)
+                if [ "$a" = ON ]; then
+                    sudo -n "$KB_LIB/kb-root" autologin off
+                else
+                    kb_yesno "Log in without a password" "Anyone who turns on this computer will be logged in as \Zb$USER\Zn.\n\nSwitch it on?" 10 64 &&
+                        sudo -n "$KB_LIB/kb-root" autologin on
+                fi ;;
+            Autostart)
+                if [ "$b" = ON ]; then : > "$KB_CONF/noautostart"; else rm -f "$KB_CONF/noautostart"; fi ;;
+        esac
+    done
+}
+
 login_panel() {
+    [ -z "${KB_MEGABYTE:-}" ] || { login_panel_megabyte; return; }
     local sel a b c d
     while true; do
         a=$(autologin_on && echo ON || echo OFF)
@@ -1104,13 +1156,15 @@ saver_panel() {
 # --- Desktop tiles ---------------------------------------------------------
 
 tiles_panel() {
-    local sel on city feed unit
+    local sel on city feed unit where
     while true; do
         on=$([ -e "$KB_CONF/tiles-off" ] && echo OFF || echo ON)
         city=$(cat "$KB_CONF/tiles-city" 2>/dev/null)
         unit=$([ -e "$KB_CONF/tiles-fahrenheit" ] && echo "°F" || echo "°C")
+        where="Weather and news beside the Program Manager (on screens at\nleast 132 characters wide), in Kilobyte Desktop on the desktop."
+        [ -z "${KB_MEGABYTE:-}" ] || where="On your desktop, at the right."
         sel=$(kb_dialog --title " Desktop Tiles " --ok-label "Select" --cancel-label "Back" --menu \
-            "Weather and news beside the Program Manager (on screens at\nleast 132 characters wide), in Kilobyte Desktop on the desktop." 14 68 4 \
+            "$where" 14 68 4 \
             Show  "Show the tiles: $on" \
             City  "Weather for: ${city:-where I am (guessed)}" \
             Units "Temperatures in $unit" \
@@ -1546,16 +1600,36 @@ settings_items() {
         Tasks      "Task manager"                  "What runs, and how busy the computer is" \
         About      "About this computer"           "Processor, memory, disk and version"
     )
-    # Megabyte: its own page for colours, wallpaper, dock, corners and pointer
-    # takes the place of the text-mode desktop's pages.
+    # Megabyte: its desktop has pages of its own for colours, wallpaper, text
+    # size and screen saver (megabyte/src/easy.rs); what is only about the
+    # text-mode desktop is not there at all.
     if [ -n "${KB_MEGABYTE:-}" ]; then
         local k=() i
         for ((i = 0; i < ${#items[@]}; i += 3)); do
             case ${items[i]} in
-                Windows | Pointer | Desktop | Display) continue ;;
-                Wallpaper) k+=(Looks "Looks" "Colours, accent, wallpaper, the dock's place, round corners, pointer size") ;;
-                Appearance) k+=(Appearance "Terminal colours" "The 16 colours of the terminal and other text windows") ;;
-                *) k+=("${items[@]:i:3}") ;;
+                Windows | Pointer | Desktop | Display | Wallpaper | Appearance | Saver | Defaults) continue ;;
+                Update)     k+=(Update "Updates" "Get the newest Megabyte, or go back") ;;
+                Wi-Fi)      k+=(Wi-Fi "Wi-Fi" "Connect to a wireless network") ;;
+                Hotspot)    k+=(Hotspot "Hotspot" "Share the Internet over Wi-Fi") ;;
+                Bluetooth)  k+=(Bluetooth "Bluetooth" "Headphones, mice, keyboards") ;;
+                Network)    k+=(Network "Network" "Is it connected? Addresses, a test") ;;
+                Access)     k+=(Access "Accessibility" "Larger, clearer, or read aloud") ;;
+                Swap)       k+=(Swap "Memory" "Help for computers with little of it") ;;
+                Tiles)      k+=(Tiles "Weather and news" "On your desktop, and from where") ;;
+                Sound)      k+=(Sound "Sound" "Loudness, start-up sounds") ;;
+                Printers)   k+=(Printers "Printers" "Add a printer, print a test page") ;;
+                Battery)    k+=(Battery "Battery" "Charge, time left and health") ;;
+                Email)      k+=(Email "Email account" "Your address for the Email program") ;;
+                Keyboard)   k+=(Keyboard "Keyboard" "The language of your keys") ;;
+                Date)       k+=(Date "Date and time" "The clock and the time zone") ;;
+                Software)   k+=(Software "Installed software" "Search, add and remove packages") ;;
+                Login)      k+=(Login "Start-up and login" "The boot animation, automatic login") ;;
+                Users)      k+=(Users "Users" "Add people, switch between them") ;;
+                Remote)     k+=(Remote "Remote login" "Let other computers use this one") ;;
+                Password)   k+=(Password "Password" "Change your password") ;;
+                Tasks)      k+=(Tasks "System Monitor" "What runs, and how busy it is") ;;
+                About)      k+=(About "About" "Processor, memory, disk, version") ;;
+                *)          k+=("${items[@]:i:3}") ;;
             esac
         done
         items=("${k[@]}")
@@ -1606,6 +1680,15 @@ while true; do
             --menu "Settings for this computer." 0 64 0 "${items[@]}") || exit 0
     else
         sel=$page
+    fi
+    # (pages of the text-mode desktop: Megabyte has its own)
+    if [ -n "${KB_MEGABYTE:-}" ]; then
+        case $sel in
+            Appearance | Pointer | Desktop | Windows | Looks) /usr/bin/megabyte --start Settings:Looks; exit 0 ;;
+            Wallpaper) /usr/bin/megabyte --start Settings:Wallpaper; exit 0 ;;
+            Display)   /usr/bin/megabyte --start Settings:Screen; exit 0 ;;
+            Saver)     /usr/bin/megabyte --start Settings:Saver; exit 0 ;;
+        esac
     fi
     case $sel in
         Update)     update_panel ;;

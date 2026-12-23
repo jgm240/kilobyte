@@ -1,0 +1,21 @@
+[Unit]
+Description=Megabyte's boot animation
+Documentation=file:/usr/lib/kilobyte/boot-style
+# From as early as possible (it goes on where the one of the initramfs
+# stopped) until the desktop takes the screen, or somebody has to log in.
+DefaultDependencies=no
+ConditionPathExists=/usr/bin/megabyte
+ConditionPathExists=/dev/tty1
+Conflicts=shutdown.target emergency.service rescue.service
+Before=shutdown.target emergency.service rescue.service
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c '[ "$(/usr/lib/kilobyte/boot-style)" = animation ]'
+ExecStart=/usr/bin/megabyte --splash
+StandardInput=null
+StandardOutput=null
+TimeoutStopSec=3
+
+[Install]
+WantedBy=sysinit.target

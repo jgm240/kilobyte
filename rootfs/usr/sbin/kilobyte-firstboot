@@ -6,14 +6,17 @@
 
 . /usr/lib/kilobyte/lib.sh
 . /usr/lib/kilobyte/setup-questions.sh
+/usr/lib/kilobyte/boot-style over
+NAME_HERE=Kilobyte
+[ "$KB_VARIANT" != megabyte ] || NAME_HERE=Megabyte
 
-kb_backtitle() { printf ' ■ Kilobyte %s  │  First start' "$KB_VERSION"; }
+kb_backtitle() { printf ' ■ %s %s  │  First start' "$NAME_HERE" "$KB_VERSION"; }
 trap '' INT QUIT TSTP
 export TERM=${TERM:-linux}
 setupcon --force 2>/dev/null   # the VGA font from the start
 
 while true; do
-    kb_dialog --title " Welcome to Kilobyte " --msgbox "
+    kb_dialog --title " Welcome to $NAME_HERE " --msgbox "
 Welcome! A few questions, and your computer is ready:
 
   ■  keyboard and time zone

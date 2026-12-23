@@ -397,10 +397,21 @@ stage_squash() {
     du -sh "$WORK/iso/live/filesystem.squashfs"
 }
 
+# The theme of the boot menu.
+grub_theme() { echo "/src/rootfs/usr/share/kilobyte/grub${MEGA:+-megabyte}"; }
+
 # The boot menu; the Mac version's has more (image/grub-mac.cfg).
 grub_cfg() {
     { cat /src/image/grub.cfg; [ -z "$MAC" ] || cat /src/image/grub-mac.cfg; } |
-        if [ -n "$MEGA" ]; then sed '/^ *menuentry/s/Kilobyte/Megabyte/'; else cat; fi
+        if [ -n "$MEGA" ]; then
+            # (with the boot animation; the entry that was quiet in Kilobyte
+            # is the one with the start-up messages here)
+            sed -e '/^ *menuentry/s/Kilobyte/Megabyte/' -e 's/(quiet start)/(start-up messages as text)/' \
+                -e '/^ *linux/s/ quiet loglevel=3/ kilobyte.boot=text/' \
+                -e '/^ *linux/{/speech=1\|boot=text/!s/consoleblank=0/consoleblank=0 quiet loglevel=3 vt.global_cursor_default=0/}' \
+                -e 's/^set menu_color_normal=.*/set menu_color_normal=light-gray\/black/' -e 's/^set menu_color_highlight=.*/set menu_color_highlight=black\/light-red/' \
+                -e 's/^set color_normal=.*/set color_normal=light-gray\/black/' -e 's/^# No "quiet".*//'
+        else cat; fi
 }
 
 stage_iso() {
@@ -414,7 +425,7 @@ stage_iso() {
     cp "$WORK"/rootfs/boot/initrd.img-* "$WORK/iso/live/initrd.img"
     grub_cfg > "$WORK/iso/boot/grub/grub.cfg"
     mkdir -p "$WORK/iso/boot/grub/themes"
-    cp -r /src/rootfs/usr/share/kilobyte/grub "$WORK/iso/boot/grub/themes/kilobyte"
+    cp -r "$(grub_theme)" "$WORK/iso/boot/grub/themes/kilobyte"
     grub-mkrescue -o "$iso.tmp" "$WORK/iso" -- -volid KILOBYTE 2>&1 | grep -v '^xorriso : UPDATE' || true
     mv "$iso.tmp" "$iso"
     ls -lh "$iso"
@@ -450,7 +461,7 @@ stage_usbimg() {
     mcopy -i "$esp" "$g/grub.cfg" ::/boot/grub/grub.cfg
     : > "$g/kilobyte-usb" && mcopy -i "$esp" "$g/kilobyte-usb" ::/boot/grub/
     mcopy -i "$esp" /usr/share/grub/unicode.pf2 ::/boot/grub/fonts/
-    mcopy -s -i "$esp" /src/rootfs/usr/share/kilobyte/grub ::/boot/grub/themes/kilobyte
+    mcopy -s -i "$esp" "$(grub_theme)" ::/boot/grub/themes/kilobyte
     mcopy -i "$esp" "$WORK/iso/live/vmlinuz" "$WORK/iso/live/initrd.img" "$WORK/iso/live/filesystem.squashfs" ::/live/
     # Disk: 1 MiB, the partition, 1 MiB for the backup GPT.
     rm -f "$img.tmp"

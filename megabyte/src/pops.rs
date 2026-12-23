@@ -67,6 +67,34 @@ fn first_weekday(year: i32, month: i32) -> i32 {
     (h + 5) % 7
 }
 
+/// The thin line around panels and windows.
+pub fn rim(l: &Look) -> Color {
+    mix(l.panel, l.text, 74)
+}
+
+/// The first page of Programs.
+fn tasks() -> &'static [App] {
+    static ALL: std::sync::OnceLock<Vec<App>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| easy::TASKS.iter().map(|(id, name, help)| App { id: id.to_string(), cat: "start".into(), name: name.to_string(), help: help.to_string(), sign: String::new(), size: "M".into() }).collect())
+}
+/// What Help knows, as things to find.
+fn answers() -> &'static [App] {
+    static ALL: std::sync::OnceLock<Vec<App>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| easy::TOPICS.iter().enumerate().map(|(i, t)| App { id: format!("Help:{}", i), cat: "help".into(), name: t.title.into(), help: format!("Help: how do I… {}", t.title.to_lowercase()), sign: String::new(), size: "M".into() }).collect())
+}
+fn icon_of(a: &App) -> &str {
+    match a.cat.as_str() {
+        "help" => "Help",
+        "recent" => icons::file_kind(&a.name, false),
+        _ => &a.id,
+    }
+}
+/// A sum typed into the search.
+fn worked_out(q: &str) -> Option<String> {
+    let sum = q.chars().any(|c| c.is_ascii_digit()) && q.trim_start_matches(['-', ' ']).contains(['+', '-', '*', '/', '^', '%']) && !q.chars().any(char::is_alphabetic);
+    sum.then(|| crate::apps::calculate(q, 0.0, true)).flatten().map(crate::apps::number)
+}
+
 impl Desk {
     // --- the rail ----------------------------------------------------------------------
     /// The programs in the rail: the pinned ones, then the others that run.
@@ -185,7 +213,7 @@ impl Desk {
     }
 
     fn quick_rect(&self) -> Rect {
-        self.beside(self.rail_place(&Hit::Status), 300, 262)
+        self.beside(self.rail_place(&Hit::Status), 320, 300)
     }
 
     fn rail_place(&self, what: &Hit) -> Rect {
@@ -277,6 +305,12 @@ impl Desk {
         let q = l.query.trim().to_lowercase();
         if q.is_empty() {
             let cat = CATEGORIES[l.cat].0;
+            if cat == "start" {
+                return tasks().iter().filter(|t| self.app(&t.id).is_some()).collect();
+            }
+            if cat == "recent" {
+                return self.extra.iter().filter(|a| a.cat == cat).collect();
+            }
             return self.apps.iter().enumerate().filter(|(i, a)| (cat.is_empty() && self.first(*i)) || a.cat == cat || (cat == "more" && !CATEGORIES.iter().any(|c| c.0 == a.cat))).map(|(_, a)| a).collect();
         }
         let mut v: Vec<(i32, &App)> = self
@@ -292,7 +326,7 @@ impl Desk {
                     1
                 } else if name.contains(&q) {
                     2
-                } else if a.help.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) || a.id.to_lowercase().starts_with(&q) {
+                } else if a.help.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) || a.id.to_lowercase().starts_with(&q) || easy::words(&a.id).split(' ').any(|w| w.starts_with(&q)) {
                     3
                 } else {
                     return None;
@@ -300,15 +334,31 @@ impl Desk {
                 Some((rank, a))
             })
             .collect();
+        // settings, files and what Help knows come after the programs
+        let has = |t: &str, k: i32| q.replace('-', "").split_whitespace().all(|w| t.to_lowercase().replace('-', "").split(|c: char| !c.is_alphanumeric()).any(|p| p.starts_with(w))).then_some(k);
+        v.extend(self.extra.iter().filter_map(|a| {
+            let rank = has(&a.name, 2).or_else(|| if a.cat == "setting" { has(&format!("{} {}", a.name, a.help), 4) } else { None })?;
+            Some((rank, a))
+        }));
+        if q.len() > 1 {
+            v.extend(easy::topics(&q).into_iter().filter(|_| q.chars().any(|c| c.is_alphanumeric())).take(4).map(|i| (5, &answers()[i])));
+        }
         v.sort_by_key(|(r, _)| *r);
         v.into_iter().map(|(_, a)| a).collect()
     }
 
     /// Where the programs are drawn, and how many columns and rows there are.
+    fn tile(&self) -> (i32, i32) {
+        match &self.pop {
+            Some(Pop::Launcher(l)) if l.query.trim().is_empty() && CATEGORIES[l.cat].0 == "start" => (240, 54),
+            _ => TILE,
+        }
+    }
     fn launcher_grid(&self) -> (Rect, usize, usize) {
+        let tile = self.tile();
         let r = self.pop_rect().unwrap_or_default();
         let g = Rect::new(r.x + 140, r.y + 46, r.w - 152, r.h - 46 - 66);
-        (g, (g.w / TILE.0).max(1) as usize, (g.h / TILE.1).max(1) as usize)
+        (g, (g.w / tile.0).max(1) as usize, (g.h / tile.1).max(1) as usize)
     }
 
     fn launcher_scroll(&mut self, n: i32) {
@@ -335,6 +385,11 @@ impl Desk {
 
     fn launcher_start(&mut self) {
         let Some(Pop::Launcher(l)) = &self.pop else { return };
+        if let Some(sum) = worked_out(&l.query) {
+            self.end_pop();
+            self.set_clip(sum.clone());
+            return self.note("Worked out", &format!("{} (copied: Ctrl+V puts it where you type)", sum), 6);
+        }
         if let Some(id) = self.found(l).get(l.sel).map(|a| a.id.clone()) {
             self.end_pop();
             self.start(&id);
@@ -347,18 +402,18 @@ impl Desk {
         std::array::from_fn(|i| Rect::new(r.x + 12 + i as i32 * (w + 6), r.bottom() - 36, w, 26))
     }
 
-    fn quick_buttons(r: Rect) -> [(Rect, &'static str); 3] {
+    fn quick_buttons(r: Rect) -> [(Rect, &'static str); 6] {
         let w = (r.w - 24 - 12) / 3;
-        std::array::from_fn(|i| (Rect::new(r.x + 12 + i as i32 * (w + 6), r.bottom() - 100, w, 26), ["Mute", "Looks", "Settings"][i]))
+        std::array::from_fn(|i| (Rect::new(r.x + 12 + i as i32 % 3 * (w + 6), r.bottom() - 134 + i as i32 / 3 * 34, w, 28), ["Mute", "Night light", "Screenshot", "Wi-Fi", "Looks", "Settings"][i]))
     }
 
     fn pop_moved(&mut self, x: i32, y: i32) {
-        let grid = self.launcher_grid();
+        let (grid, tile) = (self.launcher_grid(), self.tile());
         let n = if let Some(Pop::Launcher(l)) = &self.pop { self.found(l).len() } else { 0 };
         let again = match &mut self.pop {
             Some(Pop::Launcher(l)) => {
                 let (g, cols, rows) = grid;
-                let (c, r) = ((x - g.x).div_euclid(TILE.0), (y - g.y).div_euclid(TILE.1));
+                let (c, r) = ((x - g.x).div_euclid(tile.0), (y - g.y).div_euclid(tile.1));
                 let i = (l.top + r.max(0) as usize) * cols + c.max(0) as usize;
                 let on = c >= 0 && r >= 0 && c < cols as i32 && r < rows as i32 && i < n && i != l.sel;
                 if on {
@@ -390,7 +445,7 @@ impl Desk {
             self.end_pop();
             return same;
         }
-        let grid = self.launcher_grid();
+        let (grid, tile) = (self.launcher_grid(), self.tile());
         match &mut self.pop {
             Some(Pop::Launcher(l)) => {
                 if let Some(i) = Desk::power_rects(r).iter().position(|q| q.contains(x, y)) {
@@ -405,12 +460,12 @@ impl Desk {
                         self.hurt_pop();
                     }
                 } else if g.contains(x, y) {
-                    let (c, q) = ((x - g.x) / TILE.0, (y - g.y) / TILE.1);
+                    let (c, q) = ((x - g.x) / tile.0, (y - g.y) / tile.1);
                     let i = (l.top + q as usize) * cols + c as usize;
                     if c < cols as i32 && q < rows as i32 {
                         if let Some(Pop::Launcher(l)) = &self.pop {
                             if let Some(id) = self.found(l).get(i).map(|a| a.id.clone()) {
-                                if b == 3 {
+                                if b == 3 && !id.starts_with("file:") {
                                     let pin = if self.pins.contains(&id) { ("Take out of the dock".into(), Do::Unpin(id.clone())) } else { ("Keep in the dock".into(), Do::Pin(id.clone())) };
                                     self.open_menu(vec![("Open".into(), Do::Start(id)), pin], x, y);
                                 } else {
@@ -436,13 +491,14 @@ impl Desk {
                 } else if let Some((_, what)) = Desk::quick_buttons(r).into_iter().find(|(q, _)| q.contains(x, y)) {
                     match what {
                         "Mute" => self.volume("mute"),
-                        "Looks" => {
+                        "Night light" => self.act(Do::Night),
+                        "Screenshot" => {
                             self.end_pop();
-                            self.start("mb:looks");
+                            self.act(Do::Shot);
                         }
                         _ => {
                             self.end_pop();
-                            self.start("Settings");
+                            self.start(match what { "Looks" => "mb:looks", "Wi-Fi" => "Settings:Wi-Fi", _ => "mb:settings" });
                         }
                     }
                 } else if (r.y + 118..r.y + 154).contains(&y) {
@@ -575,20 +631,72 @@ impl Desk {
 
     fn desktop_pressed(&mut self, b: u8, twice: bool) {
         let (x, y) = self.pointer;
+        let a = self.work();
+        if let Some(k) = self.cat.as_mut().filter(|k| k.place(a).contains(x, y)) {
+            if b == 3 {
+                return self.open_menu(vec![("Send the cat home".into(), Do::Set("cat", "0"))], x, y);
+            }
+            let old = k.room(a);
+            k.stroke();
+            let r = old.or(k.room(a));
+            return self.hurt(r);
+        }
         let i = (0..self.icons.len()).find(|i| self.icon_rect(*i).contains(x, y));
         for k in [self.icon_sel, i].into_iter().flatten() {
             self.hurt(self.icon_rect(k));
         }
         self.icon_sel = i;
-        let path = i.map(|i| self.icons[i].path.clone());
-        match (b, path) {
-            (1, Some(p)) if twice => self.open(&p, false),
-            (3, Some(p)) => {
-                self.open_menu(vec![("Open".into(), Do::Open(p.clone(), false)), ("Open with…".into(), Do::Open(p.clone(), true)), ("Throw away".into(), Do::Trash(p))], x, y);
+        let start = |t: &str, id: &str| (t.to_string(), Do::Start(id.to_string()));
+        let Some(k) = i.map(|i| &self.icons[i]) else {
+            if b == 3 {
+                self.open_menu(vec![start("New sticky note", "mb:sticky"), ("New folder".into(), Do::NewFolder), start("Change the wallpaper…", "Settings:Wallpaper"), start("Settings", "mb:settings"), start("Terminal", "Terminal"), start("Help", "mb:help")], x, y);
             }
-            (3, None) => {
-                let start = |t: &str, id: &str| (t.to_string(), Do::Start(id.to_string()));
-                self.open_menu(vec![start("Terminal", "Terminal"), ("New folder".into(), Do::NewFolder), start("Looks…", "mb:looks"), start("Settings", "Settings"), start("About Megabyte", "mb:about")], x, y);
+            return;
+        };
+        let p = k.path.clone();
+        match (b, k.kind) {
+            (1, "home") if twice => self.start("mb:files"),
+            (1, "trash") if twice => self.start("Trash"),
+            (1, "help") if twice => self.start("mb:help"),
+            (1, "") if twice => self.open(&p, false),
+            (1, "") => self.drag = i.map(|i| Drag::Icon { i, from: (x, y), started: false }),
+            (3, "trash") => {
+                let mut v = vec![start("Open", "Trash")];
+                if self.trash_full {
+                    v.push(("Empty the trash…".into(), Do::AskEmpty));
+                }
+                self.open_menu(v, x, y);
+            }
+            (3, "home" | "help") => {
+                let id = if k.kind == "home" { "mb:files" } else { "mb:help" };
+                self.open_menu(vec![start("Open", id), ("Hide these three".into(), Do::Set("desk_icons", "0"))], x, y);
+            }
+            (3, _) => {
+                let mut v = vec![("Open".into(), Do::Open(p.clone(), false)), ("Open with…".into(), Do::Open(p.clone(), true))];
+                if icons::file_kind(&self.icons[i.unwrap_or(0)].name, false) == "image" {
+                    v.push(("Look at it".into(), Do::With("mb:view", p.clone())));
+                }
+                v.push(("Throw away".into(), Do::Trash(vec![p])));
+                self.open_menu(v, x, y);
+            }
+            _ => {}
+        }
+    }
+
+    /// A file on the desktop was let go: over the trash, a folder or nothing.
+    fn drop_icon(&mut self, i: usize) {
+        self.hurt_all();
+        let (x, y) = self.pointer;
+        let Some(from) = self.icons.get(i).map(|k| k.path.clone()) else { return };
+        let to = (0..self.icons.len()).find(|n| *n != i && self.icon_rect(*n).contains(x, y)).map(|n| &self.icons[n]);
+        match to.map(|k| (k.kind, k.dir, k.path.clone())) {
+            Some(("trash", ..)) => self.throw_away(vec![from]),
+            Some((_, true, dir)) => {
+                let new = dir.join(from.file_name().unwrap_or_default());
+                if new.exists() || std::fs::rename(&from, &new).is_err() {
+                    self.note("Not moved", "There is one with that name already, or it may not go there.", 8);
+                }
+                self.slow_next = Instant::now();
             }
             _ => {}
         }
@@ -610,15 +718,13 @@ impl Desk {
 
     fn draw(&mut self, c: &mut Canvas) {
         let l = self.look;
+        if let Some(mut s) = self.saver.take() {
+            s.draw(c, self.all());
+            self.saver = Some(s);
+            return;
+        }
         if let Some(k) = &self.lock {
             return k.draw(c, &self.wall, &l, &self.status);
-        }
-        if let Some(m) = &self.modal {
-            let t = &m.view;
-            let (w, h) = (t.term.cols as i32 * CELL_W, t.term.rows as i32 * CELL_H);
-            c.fill(self.all(), 0);
-            t.draw(c, Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h), &self.theme, true);
-            return;
         }
         // What lies wholly under a window is not drawn.
         let space = self.space;
@@ -647,7 +753,7 @@ impl Desk {
                 let under = c.corners(r, corner(r));
                 self.raised(c, r, &l);
                 self.draw_pop(c, r, &l);
-                c.cut(&under, l.line);
+                c.cut(&under, rim(&l));
             }
         } else {
             self.draw_tip(c, &l);
@@ -657,19 +763,25 @@ impl Desk {
             let under = c.corners(r, corner(r));
             self.raised(c, r, &l);
             c.fill(Rect::new(r.x + 2, r.y + 2, 5, r.h - 4), l.accent);
-            c.cut(&under, l.line);
-            c.text(r.x + 15, r.y + 6, &n.title, l.accent);
+            c.cut(&under, rim(&l));
+            c.text(r.x + 17, r.y + 8, &n.title, l.accent);
             for (i, t) in n.lines.iter().enumerate() {
-                c.text(r.x + 15, r.y + 25 + 17 * i as i32, t, l.text);
+                c.text(r.x + 17, r.y + 28 + 17 * i as i32, t, l.text);
+            }
+            if let Some((t, _)) = &n.act {
+                button(c, Rect::new(r.x + 17, r.bottom() - 37, text_width(t) + 28, 27), t, &l, true);
+            }
+        }
+        if let Some(Drag::Icon { i, started: true, .. }) = self.drag {
+            if let Some(k) = self.icons.get(i) {
+                icons::draw(c, self.pointer.0 - 16, self.pointer.1 - 16, 2, icons::file_kind(&k.name, k.dir), "", "");
             }
         }
     }
 
     /// A panel with its outline and light edge.
     fn raised(&self, c: &mut Canvas, r: Rect, l: &Look) {
-        c.chip_line(r, l.line, l.panel);
-        let k = corner(r).max(2);
-        c.fill(Rect::new(r.x + k, r.y + 2, r.w - 2 * k, 1), l.edge);
+        c.chip_line(r, rim(l), l.panel);
     }
 
     fn draw_desktop(&self, c: &mut Canvas, l: &Look) {
@@ -682,7 +794,11 @@ impl Desk {
             if on {
                 c.chip(r, l.accent);
             }
-            icons::draw(c, r.x + (r.w - 32) / 2, r.y + 3, 2, icons::file_kind(&k.name, k.dir), "", "");
+            let art = match k.kind { "home" => "Files", "trash" => "Trash", "help" => "Help", _ => icons::file_kind(&k.name, k.dir) };
+            if k.kind == "trash" && self.trash_full {
+                icons::draw(c, r.x + r.w / 2 - 10, r.y - 3, 1, "file", "", "");
+            }
+            icons::draw(c, r.x + (r.w - 32) / 2, r.y + 3, 2, art, "", "");
             for (n, t) in name_lines(&k.name, r.w - 6).iter().enumerate() {
                 let w = text_width(t);
                 let (x, y) = (r.x + (r.w - w) / 2, r.y + 38 + 17 * n as i32);
@@ -691,6 +807,9 @@ impl Desk {
                 }
                 c.text(x, y, t, if on { l.on_accent } else { 0xffffff });
             }
+        }
+        if let Some(k) = &self.cat {
+            k.draw(c, self.work(), l);
         }
         // the weather and the news
         let a = self.work();
@@ -724,8 +843,7 @@ impl Desk {
             Side::Top => Rect::new(0, b.bottom() - n - w, b.w, w),
             Side::Bottom => Rect::new(0, b.y + n, b.w, w),
         };
-        c.fill(edge(0, 2), l.line);
-        c.fill(edge(2, 1), l.edge);
+        c.fill(edge(0, 1), rim(l));
         let up = self.upright();
         let front = self.windows.iter().find(|w| Some(w.id) == self.focus).map(|w| w.app.clone());
         for (r, hit) in self.rail() {
@@ -737,7 +855,7 @@ impl Desk {
                         c.chip(Rect::new(r.x + 6, r.y + if up { 6 } else { 8 }, 41, 38), if open { l.well } else { mix(l.panel, l.edge, 200) });
                     }
                     icons::logo(c, r.x + 13, r.y + if up { 13 } else { 15 }, 4, [l.accent, l.glow]);
-                    c.fill(if up { Rect::new(r.x + 8, 49, 37, 2) } else { Rect::new(55, r.y + 8, 2, 38) }, l.line);
+                    c.fill(if up { Rect::new(r.x + 12, 50, 29, 1) } else { Rect::new(56, r.y + 12, 1, 30) }, rim(l));
                 }
                 Hit::App(a) => {
                     let runs = self.windows.iter().filter(|w| w.app == a).count() as i32;
@@ -764,8 +882,8 @@ impl Desk {
                 }
                 Hit::Space(n) => {
                     let used = self.windows.iter().any(|w| w.space == n);
-                    c.fill(r, l.line);
-                    c.fill(r.inset(2), if n == self.space { l.accent } else if over { l.edge } else { l.well });
+                    c.round(r, 4, rim(l));
+                    c.round(r.inset(1), 4, if n == self.space { l.accent } else if over { l.edge } else { l.well });
                     if used {
                         c.fill(Rect::new(r.x + 6, r.y + 6, 5, 5), if n == self.space { l.on_accent } else { l.dim });
                     }
@@ -827,25 +945,40 @@ impl Desk {
         }
     }
 
-    /// What the thing under the pointer in the rail is called.
+    /// What the thing under the pointer is called, and what it does.
     fn draw_tip(&self, c: &mut Canvas, l: &Look) {
+        if let Some((id, p)) = self.hover_part {
+            let Some(w) = self.windows.iter().find(|w| w.id == id) else { return };
+            let t = match p { Part::Close => "Close", Part::Max if w.restore.is_some() => "As large as before", Part::Max => "As large as the screen", Part::Min => "Put away (it stays in the dock)", _ => return };
+            let n = text_width(t) + 18;
+            let b = Rect::new((w.rect.right() - n - 4).max(0), w.rect.y + FRAME.1 + 4, n, 24);
+            c.chip_line(b, l.line, l.accent);
+            c.text(b.x + 9, b.y + 4, t, l.on_accent);
+            return;
+        }
         let Some(hit) = &self.hover_rail else { return };
         let Some((r, _)) = self.rail().into_iter().find(|(_, h)| h == hit) else { return };
-        let t = match hit {
-            Hit::Programs => "Programs".to_string(),
-            Hit::App(a) => self.app(a).map(|k| k.name.clone()).or_else(|| self.windows.iter().find(|w| w.app == *a).map(|w| w.title.clone())).unwrap_or(a.clone()),
-            Hit::Space(n) => format!("Workspace {}", n + 1),
-            Hit::Status => if self.status[0].is_empty() { "Network and sound".into() } else { self.status[0].clone() },
+        let (t, more) = match hit {
+            Hit::Programs => ("Programs".to_string(), "Everything this computer can do".to_string()),
+            Hit::App(a) => match self.app(a) {
+                Some(k) => (k.name.clone(), k.help.clone()),
+                None => (self.windows.iter().find(|w| w.app == *a).map(|w| w.title.clone()).unwrap_or(a.clone()), String::new()),
+            },
+            Hit::Space(n) => (format!("Desktop {}", n + 1), "Four desktops: room for more windows".into()),
+            Hit::Status => (if self.status[0].is_empty() { "Network and sound".into() } else { self.status[0].clone() }, "Loudness, night light, Wi-Fi, power".into()),
             Hit::Clock => {
                 let t = sys::now();
-                format!("{}, {} {}", DAYS[t.weekday.clamp(0, 6) as usize], t.day, MONTHS[t.month.clamp(0, 11) as usize])
+                (format!("{}, {} {}", DAYS[t.weekday.clamp(0, 6) as usize], t.day, MONTHS[t.month.clamp(0, 11) as usize]), "Click for the calendar".into())
             }
         };
-        let t = fit(&t, 200);
-        let w = text_width(&t) + 18;
-        let b = self.beside(if self.upright() { Rect::new(r.x, r.y + (r.h - 24) / 2, w, 24) } else { Rect::new(r.x + (r.w - w) / 2, r.y, w, 24) }, w, 24);
-        c.chip_line(b, l.line, l.accent);
-        c.text(b.x + 9, b.y + 4, &t, l.on_accent);
+        let (t, more) = (fit(&t, 300), fit(&more, 300));
+        let w = text_width(&t).max(text_width(&more)) + 20;
+        let h = if more.is_empty() { 24 } else { 42 };
+        let b = self.beside(if self.upright() { Rect::new(r.x, r.y + (r.h - h) / 2, w, h) } else { Rect::new(r.x + (r.w - w) / 2, r.y, w, h) }, w, h);
+        c.chip_line(b, l.line, l.panel);
+        c.fill(Rect::new(b.x + 1, b.y + corner(b).max(3), 3, b.h - 2 * corner(b).max(3)), l.accent);
+        c.text(b.x + 11, b.y + 4, &t, l.text);
+        c.text(b.x + 11, b.y + 21, &more, l.dim);
     }
 
     fn draw_pop(&self, c: &mut Canvas, r: Rect, l: &Look) {
@@ -878,9 +1011,9 @@ impl Desk {
                     c.text(r.right() - 14 - text_width("Update ready"), r.y + 98, "Update ready", l.accent);
                 }
                 for (q, t) in Desk::quick_buttons(r) {
-                    button(c, q, t, l, false);
+                    button(c, q, t, l, (t == "Night light" && self.warm) || (t == "Mute" && !vol.is_empty() && v.is_none()));
                 }
-                c.fill(Rect::new(r.x + 12, r.bottom() - 58, r.w - 24, 2), l.line);
+                c.fill(Rect::new(r.x + 12, r.bottom() - 56, r.w - 24, 1), mix(l.panel, l.dim, 80));
                 for (q, (t, _)) in Desk::power_rects(r).into_iter().zip(&POWER) {
                     button(c, q, t, l, false);
                 }
@@ -907,8 +1040,7 @@ impl Desk {
                 }
             }
             Some(Pop::Question(q)) => {
-                c.fill(Rect::new(r.x + 2, r.y + 2, r.w - 4, 26), l.accent);
-                c.text(r.x + 14, r.y + 7, &q.title, l.on_accent);
+                c.text(r.x + 18, r.y + 14, &q.title, l.accent);
                 for (i, t) in wrap(&q.text, 340).iter().enumerate() {
                     c.text(r.x + 18, r.y + 40 + 17 * i as i32, t, l.text);
                 }
@@ -941,7 +1073,7 @@ impl Desk {
         let x = if p.query.is_empty() { f.x + 30 } else { c.text(f.x + 30, f.y + 6, &p.query, l.text) };
         c.fill(Rect::new(x + 1, f.y + 6, 2, 16), l.accent);
         if p.query.is_empty() {
-            c.text(f.x + 38, f.y + 6, "Type to find a program", l.dim);
+            c.text(f.x + 38, f.y + 6, "Type what you want: a program, a file, a question, 12*7…", l.dim);
         }
         for (i, (_, name, icon)) in CATEGORIES.iter().enumerate() {
             let q = Rect::new(r.x + 10, r.y + 46 + i as i32 * 30, 122, 28);
@@ -955,33 +1087,45 @@ impl Desk {
             icons::draw(c, q.x + 6, q.y + 6, 1, icon, "", CATEGORIES[i].0);
             c.text(q.x + 29, q.y + 6, name, if on { l.on_accent } else { l.text });
         }
-        let (g, cols, rows) = self.launcher_grid();
+        let ((g, cols, rows), tile) = (self.launcher_grid(), self.tile());
+        if let Some(t) = worked_out(&p.query) {
+            let t = format!("= {}", t);
+            c.text(f.right() - text_width(&t) - 12, f.y + 6, &t, l.accent);
+        }
         let old = c.push_clip(g);
         for (i, a) in found.iter().enumerate().skip(p.top * cols).take(cols * rows) {
             let k = (i - p.top * cols) as i32;
-            let q = Rect::new(g.x + k % cols as i32 * TILE.0, g.y + k / cols as i32 * TILE.1, TILE.0 - 4, TILE.1 - 4);
+            let q = Rect::new(g.x + k % cols as i32 * tile.0, g.y + k / cols as i32 * tile.1, tile.0 - 4, tile.1 - 4);
             let on = i == p.sel;
+            if tile != TILE {
+                // what one may want to do: large, with a word about it
+                c.chip(q, if on { l.accent } else { mix(l.panel, l.edge, 90) });
+                icons::draw(c, q.x + 10, q.y + 9, 2, &a.id, &a.sign, &a.cat);
+                c.text_fit(q.x + 52, q.y + 9, q.w - 58, &a.name, if on { l.on_accent } else { l.text });
+                c.text_fit(q.x + 52, q.y + 27, q.w - 58, &a.help, if on { mix(l.on_accent, l.accent, 60) } else { l.dim });
+                continue;
+            }
             if on {
                 c.chip(q, l.accent);
             }
-            icons::draw(c, q.x + (q.w - 32) / 2, q.y + 4, 2, &a.id, &a.sign, &a.cat);
+            icons::draw(c, q.x + (q.w - 32) / 2, q.y + 4, 2, icon_of(a), &a.sign, &a.cat);
             for (n, t) in name_lines(&a.name, q.w - 4).iter().enumerate() {
                 c.text(q.x + (q.w - text_width(t)) / 2, q.y + 39 + 15 * n as i32, t, if on { l.on_accent } else { l.text });
             }
         }
         c.set_clip(old);
         if found.is_empty() {
-            c.text_center(g, "Nothing is called that", l.dim);
+            c.text_center(g, if p.query.is_empty() { "Nothing here yet" } else if worked_out(&p.query).is_some() { "Enter copies the result" } else { "Nothing found" }, l.dim);
         }
         let lines = found.len().div_ceil(cols) as i32;
         if lines > rows as i32 {
-            let b = Rect::new(g.right() + 2, g.y, 5, rows as i32 * TILE.1);
+            let b = Rect::new(g.right() + 2, g.y, 5, rows as i32 * tile.1);
             let h = b.h * rows as i32 / lines;
             c.fill(b, l.well);
             c.fill(Rect::new(b.x, b.y + (b.h - h) * p.top as i32 / (lines - rows as i32), b.w, h), l.dim);
         }
         let b = Rect::new(r.x + 12, r.bottom() - 62, r.w - 24, 20);
-        c.fill(Rect::new(b.x, b.y - 2, b.w, 2), l.line);
+        c.fill(Rect::new(b.x, b.y - 2, b.w, 1), mix(l.panel, l.dim, 80));
         if let Some(a) = found.get(p.sel) {
             c.text_fit(b.x + 2, b.y + 3, b.w - 4, &a.help, l.dim);
         }
@@ -1038,7 +1182,7 @@ impl Desk {
         let mut todo = self.compose();
         let shape = self.shape();
         let mut c = std::mem::replace(&mut self.canvas, Canvas::new(1, 1));
-        let hide = self.modal.is_some() || self.lock.is_some();
+        let hide = self.lock.is_some() || self.saver.is_some();
         // The screen keeps no pointer of its own: put back what is under it after.
         let n = 20 * self.pointer_size();
         let near = Rect::new(self.pointer.0 - n, self.pointer.1 - n, 2 * n, 2 * n).and(self.all());
@@ -1060,9 +1204,6 @@ impl Desk {
     pub fn dump(&mut self) -> String {
         if let Some(k) = &self.lock {
             return k.dump();
-        }
-        if let Some(m) = &self.modal {
-            return m.view.term.dump();
         }
         if let Some(n) = self.focused().and_then(|w| w.native()) {
             return n.dump();
@@ -1283,8 +1424,8 @@ mod tests {
     #[test]
     fn a_folder_on_the_desktop_opens() {
         let (mut d, _one) = desk(1024, 768);
-        assert_eq!(d.icons.len(), 1);
-        let r = d.icon_rect(0);
+        assert_eq!(d.icons.len(), 4);
+        let r = d.icon_rect(3);
         click(&mut d, r.x + 20, r.y + 20, 1);
         click(&mut d, r.x + 20, r.y + 20, 1);
         assert_eq!(d.windows[0].title, "Folder");
@@ -1296,6 +1437,82 @@ mod tests {
         d.input(Input::Move(r.right() + 40, r.bottom() + 25));
         d.input(Input::Button(1, false));
         assert_eq!((d.windows[0].rect.w, d.windows[0].rect.h), (r.w + 41, r.h + 26));
+    }
+
+    #[test]
+    fn the_first_page_of_programs_and_the_search() {
+        let (mut d, _one) = desk(1280, 800);
+        d.toggle_launcher();
+        let l = |q: &str, cat: usize| Launcher { cat, query: q.into(), sel: 0, top: 0 };
+        let names = |d: &Desk, q: &str| d.found(&l(q, 0)).iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+        assert!(d.found(&l("", 0)).len() >= 12);
+        d.extra = vec![App { id: "Settings:Wi-Fi".into(), cat: "setting".into(), name: "Wi-Fi".into(), help: "Connect".into(), sign: String::new(), size: "M".into() }];
+        assert_eq!(names(&d, "wifi")[..2], ["Wi-Fi", "Settings"]);
+        assert_eq!(names(&d, "internet")[0], "Browser");
+        assert!(names(&d, "print").contains(&"Print something".to_string()));
+        assert_eq!((worked_out("12*7"), worked_out("7"), worked_out("a-b"), worked_out("2+")), (Some("84".into()), None, None, None));
+        // an answer opens Help at that place
+        d.start("Help:2");
+        assert!(d.dump().starts_with("Connect to Wi-Fi"), "{}", d.dump());
+        d.start("Help:3");
+        assert!(d.windows.len() == 1 && d.dump().starts_with("Write a letter"));
+    }
+
+    #[test]
+    fn savers_notes_and_the_cat() {
+        let (mut d, _one) = desk(1280, 800);
+        d.start("Saver");
+        assert!(d.saver.is_some());
+        d.compose();
+        d.input(Input::Move(d.pointer.0 + 3, d.pointer.1));
+        assert!(d.saver.is_some());
+        key(&mut d, "a");
+        assert!(d.saver.is_none() && d.pop.is_none());
+        // a note's button does what it says, the rest of the note puts it away
+        d.note_with("Title", "text", 9, Some(("Open".into(), Do::Start("mb:calc".into()))));
+        d.compose();
+        let r = d.note_rects()[0];
+        click(&mut d, r.x + 30, r.bottom() - 20, 1);
+        assert!(d.notes.is_empty() && d.windows[0].app == "mb:calc");
+        d.act(Do::Close(d.windows[0].id));
+        d.change("cat", "1");
+        let q = d.cat.as_ref().unwrap().place(d.work());
+        click(&mut d, q.x + 10, q.y + 10, 1);
+        d.compose();
+        click(&mut d, q.x + 10, q.y + 10, 3);
+        key(&mut d, "down");
+        key(&mut d, "enter");
+        assert!(d.cat.is_none());
+        d.change("night", "1");
+        assert!(d.warm && d.wants.contains(&Want::Warm(true)));
+    }
+
+    #[test]
+    fn icons_can_be_dropped_on_folders() {
+        let (mut d, _one) = desk(1280, 800);
+        std::fs::write(home().join("Desktop/z.txt"), "x").unwrap();
+        d.icons_seen = None;
+        d.read_desktop();
+        let at = |d: &Desk, n: &str| d.icons.iter().position(|i| i.name == n).map(|i| d.icon_rect(i)).unwrap();
+        let (a, b) = (at(&d, "z.txt"), at(&d, "Folder"));
+        d.input(Input::Move(a.x + 30, a.y + 20));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(b.x + 40, b.y + 30));
+        d.compose();
+        d.input(Input::Button(1, false));
+        assert!(home().join("Desktop/Folder/z.txt").exists());
+    }
+
+    #[test]
+    fn a_wallpaper_in_every_pixel_of_the_screen() {
+        let (mut d, _one) = desk(320, 200);
+        d.set_scale(2);
+        d.change("detail", "fine");
+        let f = d.fine_wall.take().flatten().unwrap();
+        assert_eq!((f.w, f.h), (640, 400));
+        assert!(d.wall.px.iter().all(|p| p & WALL != 0));
+        d.change("detail", "pixels");
+        assert!(matches!(d.fine_wall.take(), Some(None)));
     }
 
     #[test]

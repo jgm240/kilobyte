@@ -29,7 +29,7 @@ pub struct Look {
     pub glow: Color,
 }
 
-pub const LOOKS: [Look; 5] = [
+pub const LOOKS: [Look; 6] = [
     Look {
         id: "dusk", name: "Dusk", panel: 0x2d2a47, well: 0x201d35, line: 0x0f0d1c, edge: 0x4a4570, text: 0xf6ecd9, dim: 0xa79fc4,
         accent: 0xff7a59, on_accent: 0x2a0f14, idle: 0x423d66, sky: [0x1a1633, 0x3a2358, 0x7a3068, 0xd65a5e, 0xffb067], hills: [0x4b2a5e, 0x2c1f49, 0x171430], glow: 0xffe3a3,
@@ -49,6 +49,11 @@ pub const LOOKS: [Look; 5] = [
     Look {
         id: "amber", name: "Amber", panel: 0x221703, well: 0x150e01, line: 0x000000, edge: 0x4e360a, text: 0xffc04a, dim: 0xb07c1e,
         accent: 0xffb000, on_accent: 0x1a1000, idle: 0x3c2a08, sky: [0x080500, 0x150e01, 0x2c1d04, 0x5a3c08, 0xa06c10], hills: [0x3a2706, 0x231703, 0x0e0900], glow: 0xffd070,
+    },
+    // (for people who do not see well)
+    Look {
+        id: "contrast", name: "Contrast", panel: 0x000000, well: 0x000000, line: 0x6a6a6a, edge: 0xffffff, text: 0xffffff, dim: 0xd0d0d0,
+        accent: 0xffe600, on_accent: 0x000000, idle: 0x303030, sky: [0x000000, 0x0a0a0a, 0x141414, 0x222222, 0x3a3a3a], hills: [0x262626, 0x161616, 0x080808], glow: 0xffffff,
     },
 ];
 
@@ -100,8 +105,11 @@ pub fn category_colour(cat: &str) -> Color {
     }
 }
 
-pub const WALLPAPERS: [(&str, &str); 6] =
-    [("hills", "Hills"), ("city", "City at night"), ("sky", "Sky"), ("blocks", "Blocks"), ("weave", "Weave"), ("plain", "Plain")];
+pub const WALLPAPERS: [(&str, &str); 15] = [
+    ("hills", "Hills"), ("city", "City at night"), ("sky", "Sky"), ("beach", "Beach"), ("forest", "Forest"), ("space", "Space"),
+    ("gadgets", "Everything flies"), ("floppies", "Floppy disks"), ("sticks", "Flash drives"), ("drives", "Hard drives"), ("ssds", "SSDs"), ("discs", "Discs"),
+    ("blocks", "Blocks"), ("weave", "Weave"), ("plain", "Plain"),
+];
 
 pub struct Settings {
     values: BTreeMap<String, String>,
@@ -147,18 +155,26 @@ impl Settings {
     }
 }
 
-/// The 16 colours of Kilobyte's theme (Settings > Theme), for its programs.
-pub fn theme_colours() -> [u32; 16] {
-    let name = std::env::var("KB_THEME").ok().or_else(|| kilobyte_setting("theme")).unwrap_or_default();
+/// The 16 colours of the text windows: the usual ones, a little softer, on the
+/// look's own dark ground.
+pub fn text_colours(l: &Look) -> [u32; 16] {
+    let dark = luma(l.well) < 110;
+    let ground = if dark { l.well } else { mix(l.line, 0x000000, 90) };
+    let ink = if dark { mix(l.text, 0xffffff, 60) } else { 0xeae6f0 };
     let mut out = VGA_COLOURS;
-    if name.is_empty() || (name.contains('/')) {
+    if l.id == "contrast" {
         return out;
     }
-    let dir = if name.starts_with("my-") { config().join("kilobyte/themes") } else { PathBuf::from("/usr/share/kilobyte/themes") };
-    if let Ok(t) = std::fs::read_to_string(dir.join(&name).join("palette")) {
-        for (o, c) in out.iter_mut().zip(t.lines().filter_map(|l| u32::from_str_radix(l.trim(), 16).ok())) {
-            *o = c;
-        }
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = match i {
+            0 => ground,
+            7 => mix(ink, ground, 34),
+            8 => mix(ink, ground, 140),
+            15 => mix(ink, 0xffffff, 150),
+            1 => mix(0x3f5fd0, ground, 40),
+            9 => 0x7d9bff,
+            _ => mix(*o, ink, if i < 8 { 45 } else { 30 }),
+        };
     }
     out
 }
@@ -221,8 +237,13 @@ fn hill(c: &mut Canvas, base: i32, high: i32, step: i32, seed: i32, col: Color, 
     }
 }
 
-/// The wallpaper `name`, drawn with pixels twice (or more) as large.
+/// The wallpaper `name`, drawn with pixels twice as large.
 pub fn wallpaper(name: &str, l: &Look, w: i32, h: i32) -> Canvas {
+    if !matches!(name, "hills" | "city" | "sky" | "blocks" | "weave" | "plain") {
+        if let Some(c) = crate::fine::pixels(name, l, w, h) {
+            return c;
+        }
+    }
     let n = 2;
     let mut c = Canvas::new((w + n - 1) / n, (h + n - 1) / n);
     let (cw, ch) = (c.w, c.h);
@@ -337,6 +358,8 @@ mod tests {
             for (w, h) in [(640, 400), (33, 21), (1, 1)] {
                 let c = wallpaper(id, &LOOKS[0], w, h);
                 assert_eq!((c.w, c.h), (w, h), "{}", id);
+                let c = crate::fine::paint(id, &LOOKS[0], w, h).unwrap();
+                assert_eq!((c.w, c.h, c.px.len()), (w, h, (w * h) as usize), "{}", id);
             }
         }
     }

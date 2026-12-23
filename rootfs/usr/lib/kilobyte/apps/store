@@ -61,6 +61,60 @@ if [ "${1:-}" = --run ]; then
     exit
 fi
 
+# --- Megabyte: "Get Programs" (megabyte/src/easy.rs) has a list of its own,
+# with graphical programs, and asks for these two:
+#   store --get ID        install one, with a bar that shows how far it is
+#   store --remove ID
+SHOP=/usr/share/kilobyte/shop.tsv
+
+apt_bar() { # apt_bar TITLE APT-GET-ARGS...: apt-get as root behind a gauge
+    local title=$1 log
+    shift
+    log=$(mktemp)
+    # apt says how far it is on descriptor 3 (sudo closes others than 0-2)
+    # shellcheck disable=SC2016
+    sudo sh -c 'log=$1; shift; DEBIAN_FRONTEND=noninteractive apt-get -y -o APT::Status-Fd=3 "$@" 3>&1 > "$log" 2>&1; echo $? > "$log.rc"' apt "$log" "$@" |
+        while IFS=: read -r what _ percent _; do      # (not awk: it waits for more to read)
+            percent=${percent%%.*}
+            case $what in
+                dlstatus) printf 'XXX\n%d\nDownloading %s\nXXX\n' $((${percent:-0} * 6 / 10)) "$title" ;;
+                pmstatus) printf 'XXX\n%d\nSetting it up\nXXX\n' $((60 + ${percent:-0} * 4 / 10)) ;;
+            esac
+        done |
+        kb_dialog --title " $title " --gauge "One moment..." 8 60 0
+    APT_LOG=$(tail -n 4 "$log" 2>/dev/null)
+    local rc
+    rc=$(cat "$log.rc" 2>/dev/null)
+    sudo rm -f "$log" "$log.rc"
+    [ "$rc" = 0 ]
+}
+
+if [ "${1:-}" = --get ] || [ "${1:-}" = --remove ]; then
+    IFS='|' read -r id pkgs desktop cat name desc size < <(grep "^${2:-}|" "$SHOP" | head -n 1)
+    [ -n "$pkgs" ] || { kb_msg "Get Programs" "There is no program \"${2:-}\" in the list."; exit 1; }
+    kb_title "$name"
+    if [ "$1" = --remove ]; then
+        kb_yesno "Remove $name" "Remove $name from this computer?\n\nWhat you made with it stays." && kb_sudo || exit 1
+        # shellcheck disable=SC2086
+        if apt_bar "$name" remove $pkgs && apt_bar "$name" autoremove; then
+            "$KB_LIB/kb-notify" "Get Programs" "$name was removed."
+        else
+            kb_msg "Remove $name" "\Z1That did not work.\Zn\n\n$APT_LOG"
+        fi
+        exit
+    fi
+    kb_sudo || exit 1
+    # The package lists, if they are older than a day (or not there).
+    [ -n "$(find /var/lib/apt/lists -maxdepth 1 -name '*_Packages*' -mmin -1440 2>/dev/null | head -n 1)" ] || apt_bar "the list of programs" update
+    # shellcheck disable=SC2086
+    if apt_bar "$name" install --no-install-recommends $pkgs; then
+        "$KB_LIB/kb-notify" "$name is here" "Open it in Get Programs, or in Programs under Installed."
+    else
+        kb_msg "$name" "\Z1It could not be installed.\Zn\n\nIs the computer connected to the Internet, and is there room on the disk?\n\n$APT_LOG"
+    fi
+    exit
+fi
+
 install_entry() { # install_entry NAME PACKAGES
     kb_sudo || return 1
     clear

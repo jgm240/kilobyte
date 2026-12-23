@@ -169,6 +169,11 @@ passwd -l root
 setupcon --save-only --force
 
 # --- slim down (on a Pi, the initramfs hook also fills the boot partition)
+if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ]; then
+    # the boot animation, and a boot menu that goes with it
+    systemctl enable megabyte-splash.service
+    /usr/lib/kilobyte/boot-style config
+fi
 update-initramfs -u -k all
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/log/*.log /tmp/* /root/.bash_history

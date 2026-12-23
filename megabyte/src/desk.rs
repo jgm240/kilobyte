@@ -1,17 +1,19 @@
 //! The desktop: windows on four workspaces, the rail at a side with the
 //! programs, the Programs panel, menus, notes and what programs ask for.
-use crate::console::Input;
+use crate::console::{Input, WALL};
 use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
+use crate::easy::{self, Cat};
 use crate::form::Form;
 use crate::icons;
 use crate::json::Json;
 use crate::lock::Lock;
 use crate::keys::{Key, Sym, ALT, CTRL, SHIFT, SUPER};
-use crate::look::{home, chosen, kilobyte_setting, theme_colours, wallpaper, Look, Settings};
+use crate::look::{home, chosen, kilobyte_setting, text_colours, wallpaper, Look, Settings};
 use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, Native, Picture};
 use crate::png;
 use crate::sys;
-use crate::window::{outer, Body, Over, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, SHADOW};
+use crate::three::Saver;
+use crate::window::{outer, Body, Over, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, PAD, SHADOW};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -25,15 +27,16 @@ pub const RAIL: i32 = 56;
 const PIN: i32 = 42;
 const SPACES: usize = 4;
 const NOTE_W: i32 = 290;
-const CATEGORIES: [(&str, &str, &str); 9] = [
-    ("", "All", "Find"),
-    ("main", "Everyday", "Editor"),
-    ("native", "Megabyte", "mb:about"),
+const CATEGORIES: [(&str, &str, &str); 10] = [
+    ("start", "Start here", "mb:welcome"),
+    ("", "All programs", "OpenX"),
+    ("recent", "Recent files", "Editor"),
+    ("main", "Everyday", "mb:browser"),
     ("internet", "Internet", "Web"),
     ("media", "Media", "Music"),
-    ("accessories", "Accessories", "Calculator"),
+    ("accessories", "Tools", "Calculator"),
     ("games", "Games", "games"),
-    ("more", "More", "Store"),
+    ("more", "Installed", "Store"),
     ("system", "System", "Settings"),
 ];
 
@@ -70,6 +73,8 @@ enum Side {
 /// Results of work done beside the desktop.
 enum Job {
     Apps(Vec<App>),
+    /// Pages of Settings and the files changed last.
+    Extra(Vec<App>),
     Status([String; 5]),
     Wall(String, Option<Picture>),
 }
@@ -96,7 +101,15 @@ enum Do {
     Pin(String),
     Unpin(String),
     Open(PathBuf, bool),
-    Trash(PathBuf),
+    Trash(Vec<PathBuf>),
+    Restore(Vec<PathBuf>),
+    /// Ask first, then empty it.
+    AskEmpty,
+    Empty,
+    Night,
+    Shot,
+    Set(&'static str, &'static str),
+    With(&'static str, PathBuf),
     Copy(u32),
     Paste(u32),
     Native(u32, String),
@@ -142,6 +155,8 @@ struct Note {
     title: String,
     lines: Vec<String>,
     until: Instant,
+    /// A button in it.
+    act: Option<(String, Do)>,
 }
 
 /// Something being dragged with the mouse.
@@ -150,15 +165,8 @@ enum Drag {
     Size { id: u32, edges: u8, start: Rect, at: (i32, i32) },
     Select { id: u32, from: (usize, usize) },
     Program { id: u32, button: u8 },
+    Icon { i: usize, from: (i32, i32), started: bool },
     Volume,
-}
-
-/// A program that has the whole screen: the lock, the screen saver.
-struct Modal {
-    view: TermView,
-    /// Who waits for it to end.
-    reply: Option<UnixStream>,
-    saver: bool,
 }
 
 /// What the desktop wants from whoever runs it (main.rs).
@@ -170,9 +178,13 @@ pub enum Want {
     SwitchConsole(i32),
     Rescale(i32),
     Speed(i32),
+    /// Night light.
+    Warm(bool),
 }
 
 struct DeskIcon {
+    /// "home", "trash" and "help" are always there; "" is a file.
+    kind: &'static str,
     name: String,
     path: PathBuf,
     dir: bool,
@@ -217,9 +229,11 @@ pub struct Desk {
     slow_next: Instant,
     battery_told: bool,
     shown_time: (i32, i32),
-    modal: Option<Modal>,
     lock: Option<Lock>,
-    modal_wait: bool,
+    saver: Option<Saver>,
+    /// Where the pointer was when it began (a nudge does not end it).
+    saver_at: (i32, i32),
+    saver_locks: bool,
     last_input: Instant,
     jobs: (Sender<Job>, Receiver<Job>),
     sock: Option<UnixListener>,
@@ -228,6 +242,15 @@ pub struct Desk {
     damage: Vec<Rect>,
     pub wants: Vec<Want>,
     dying: Vec<(TermView, Instant, bool)>,
+    /// Pixels of the screen for one of the desktop's, both ways.
+    scale: i32,
+    /// A new wallpaper in all the screen's pixels (None: there is none).
+    pub fine_wall: Option<Option<Canvas>>,
+    /// Settings pages and recent files, found by the search in Programs.
+    extra: Vec<App>,
+    cat: Option<Cat>,
+    warm: bool,
+    trash_full: bool,
     /// Kilobyte is really here (not a test on another computer).
     kilobyte: bool,
 }
@@ -240,7 +263,7 @@ impl Desk {
     pub fn new(w: i32, h: i32, sock_path: PathBuf) -> Desk {
         let settings = Settings::load();
         let l = chosen(&settings);
-        crate::gfx::set_radius(settings.int("corners", 2));
+        crate::gfx::set_radius(settings.int("corners", 6));
         crate::xapp::set_most(w, h);
         let side = side_of(&settings);
         let _ = std::fs::remove_file(&sock_path);
@@ -248,14 +271,14 @@ impl Desk {
         if let Some(s) = &sock {
             let _ = s.set_nonblocking(true);
         }
-        let pins = settings.get("pins", "mb:files Web Editor Terminal Music mb:paint Settings").split_whitespace().map(|p| natives::instead(p).unwrap_or(p).to_string()).collect();
+        let pins = settings.get("pins", "mb:files mb:browser mb:edit mb:music mb:view mb:shop mb:settings mb:help").split_whitespace().map(|p| natives::instead(p).unwrap_or(p).to_string()).collect();
         let now = Instant::now();
         let mut d = Desk {
             canvas: Canvas::new(w, h),
             size: (w, h),
             shown: (Rect::default(), 0),
             look: l,
-            theme: theme_colours(),
+            theme: text_colours(&l),
             wall: Canvas::new(1, 1),
             wall_picture: None,
             settings,
@@ -287,9 +310,16 @@ impl Desk {
             slow_next: now,
             battery_told: false,
             shown_time: (-1, -1),
-            modal: None,
             lock: None,
-            modal_wait: false,
+            saver: None,
+            saver_at: (0, 0),
+            scale: 1,
+            fine_wall: None,
+            extra: vec![],
+            cat: None,
+            warm: false,
+            trash_full: false,
+            saver_locks: false,
             last_input: now,
             jobs: channel(),
             sock,
@@ -300,6 +330,7 @@ impl Desk {
             dying: vec![],
             kilobyte: Path::new(LIB).is_dir(),
         };
+        d.cat = (d.settings.int("cat", 0) == 1).then(Cat::new);
         d.make_wall();
         d.read_apps();
         d.hurt_all();
@@ -354,6 +385,15 @@ impl Desk {
         }
     }
 
+    /// How large the desktop's pixels are on the screen.
+    pub fn set_scale(&mut self, n: i32) {
+        if self.scale != n {
+            self.scale = n;
+            self.make_wall();
+            self.hurt_all();
+        }
+    }
+
     /// The screen has another size (or its pixels have).
     pub fn resize(&mut self, w: i32, h: i32) {
         self.canvas = Canvas::new(w, h);
@@ -362,9 +402,6 @@ impl Desk {
         self.pointer = (self.pointer.0.min(w - 1), self.pointer.1.min(h - 1));
         self.make_wall();
         self.fit_windows();
-        if let Some(m) = &mut self.modal {
-            m.view.resize(w / CELL_W, h / CELL_H);
-        }
         self.pop = None;
         self.hurt_all();
     }
@@ -486,7 +523,7 @@ impl Desk {
         let id = self.next_id;
         self.next_id += 1;
         let (sign, cat) = self.app(app).map_or((title.chars().take(2).collect(), "more".into()), |a| (a.sign.clone(), a.cat.clone()));
-        let mut w = Window { id, app: app.into(), sign, cat, title, rect, restore: None, minimised: false, space: self.space, body };
+        let mut w = Window { id, app: app.into(), page: None, sign, cat, title, rect, restore: None, minimised: false, space: self.space, body };
         w.place(rect);
         self.windows.push(w);
         self.pop = None;
@@ -498,14 +535,14 @@ impl Desk {
     /// A text-mode program in a window: size S, M or L.
     pub fn open_term(&mut self, app: &str, title: &str, size: &str, argv: &[String], cwd: Option<&str>) -> u32 {
         let a = self.work();
-        let most = ((a.w - FRAME.0 - FRAME.2 - SHADOW) / CELL_W, (a.h - FRAME.1 - FRAME.3 - SHADOW) / CELL_H);
+        let most = ((a.w - FRAME.0 - FRAME.2 - 2 * PAD.0 - SHADOW) / CELL_W, (a.h - FRAME.1 - FRAME.3 - 2 * PAD.1 - SHADOW) / CELL_H);
         let (cols, rows) = match size {
             "S" => (76, 25),
             "L" => ((most.0 * 7 / 8).clamp(80, 150), (most.1 * 9 / 10).clamp(24, 50)),
             _ => ((most.0 * 3 / 4).clamp(80, 110), (most.1 * 3 / 4).clamp(24, 36)),
         };
         let (cols, rows) = (cols.min(most.0), rows.min(most.1));
-        let rect = self.spot(cols * CELL_W, rows * CELL_H);
+        let rect = self.spot(cols * CELL_W + 2 * PAD.0, rows * CELL_H + 2 * PAD.1);
         let home = home().display().to_string();
         let mut view = TermView::new(argv, &self.env(self.next_id), Some(cwd.unwrap_or(&home)), cols, rows);
         view.seen = app == "Terminal" || !argv.iter().any(|a| a == "--app");
@@ -521,7 +558,7 @@ impl Desk {
         let again = self.windows.iter().find(|w| {
             w.app == id
                 && match &w.body {
-                    Body::Native(n) => !matches!(id, "mb:files" | "mb:view" | "mb:paint" | "mb:edit" | "mb:sheet" | "mb:web") || (path.is_some() && n.shows().as_deref() == path),
+                    Body::Native(n) => !matches!(id, "mb:files" | "mb:view" | "mb:paint" | "mb:edit" | "mb:sheet" | "mb:web" | "mb:sticky") || (path.is_some() && n.shows().as_deref() == path),
                     _ => false,
                 }
         });
@@ -546,15 +583,23 @@ impl Desk {
     fn native_for(&self, id: &str) -> Option<String> {
         let n = natives::instead(id).unwrap_or(id);
         let theirs = natives::INSTEAD.iter().find(|(_, m)| *m == n).map(|(k, _)| *k);
-        // another editor and so on, chosen in Settings
-        let kind = match n { "mb:files" => "files", "mb:edit" => "editor", "mb:music" => "music", "mb:sheet" => "spreadsheet", "mb:web" => "web", "mb:mail" => "mail", _ => "" };
-        let other = !kind.is_empty() && kilobyte_setting("defaults").is_some_and(|d| d.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k == kind && !v.is_empty() && v != "kilobyte"));
         let off = (theirs.is_some() || n == "mb:browser") && self.app(n).is_none();
-        (n.starts_with("mb:") && !other && !off && natives::takes(n, None)).then(|| n.to_string())
+        (n.starts_with("mb:") && !off && natives::takes(n, None)).then(|| n.to_string())
     }
 
     /// Start a program of the Programs menu.
     pub fn start(&mut self, id: &str) {
+        if let Some((kind, rest)) = id.split_once(':') {
+            match kind {
+                "Help" => return self.open_native("mb:help", Some(Path::new(rest))),
+                "file" => return self.open(Path::new(rest), false),
+                "Settings" => return self.settings_page(rest),
+                _ => {}
+            }
+        }
+        if id == "mb:sticky" {
+            return self.stickies(true);
+        }
         if let Some(n) = self.native_for(id) {
             return self.open_native(&n, None);
         }
@@ -565,10 +610,92 @@ impl Desk {
             "Shutdown" => return self.ask_power("poweroff"),
             "Restart" => return self.ask_power("reboot"),
             "Lock" => return self.lock(None),
+            "Saver" => return self.save_screen(None),
             _ => {}
         }
         let argv = if self.kilobyte { vec!["/usr/bin/kilobyte".into(), "--app".into(), id.into()] } else { vec![std::env::var("SHELL").unwrap_or("/bin/sh".into())] };
         self.open_term(id, &name, &size, &argv, None);
+    }
+
+    /// A page of Settings, in the place of the Settings window if that is open.
+    fn settings_page(&mut self, page: &str) {
+        let tab = match page {
+            "Looks" => "Colours",
+            "Wallpaper" => "Wallpaper",
+            "Screen" => "Desktop",
+            "Saver" => "Screen saver",
+            _ => "",
+        };
+        if !tab.is_empty() {
+            return self.open_native("mb:looks", Some(Path::new(tab)));
+        }
+        let old = self.windows.iter().rev().find(|w| w.app == "mb:settings" && self.visible(w)).map(|w| (w.id, w.rect, w.restore));
+        let full = format!("Settings:{}", page);
+        let title = self.extra.iter().find(|a| a.id == full).map_or("Settings".to_string(), |a| a.name.clone());
+        let argv = if self.kilobyte { vec!["/usr/bin/kilobyte".into(), "--app".into(), "Settings".into(), page.into()] } else { vec!["cat".into()] };
+        let id = self.open_term("mb:settings", &title, "M", &argv, None);
+        if let Some((o, rect, restore)) = old {
+            self.close(o);
+            if let Some(w) = self.win(id) {
+                w.place(rect);
+                w.restore = restore;
+            }
+        }
+        if let Some(w) = self.win(id) {
+            w.page = Some(full);
+        }
+        self.set_focus(Some(id));
+        self.hurt_all();
+    }
+
+    /// The notes that stick to the desktop: all that are not in sight, or a new one.
+    fn stickies(&mut self, new: bool) {
+        let shown: Vec<PathBuf> = self.windows.iter().filter_map(|w| if let Body::Native(n) = &w.body { n.shows() } else { None }).collect();
+        let hidden: Vec<PathBuf> = easy::stickies().into_iter().filter(|p| !shown.contains(p)).collect();
+        let a = self.work();
+        for (i, p) in hidden.iter().enumerate() {
+            self.open_native("mb:sticky", Some(p));
+            // side by side from the right
+            if let Some(w) = self.windows.last_mut() {
+                let (r, i) = (w.rect, i as i32);
+                let down = ((a.h - 20) / (r.h + 14)).max(1);
+                w.place(Rect::new((a.right() - (r.w + 14) * (i / down + 1)).max(a.x), a.y + 14 + i % down * (r.h + 14), r.w, r.h));
+            }
+        }
+        if hidden.is_empty() && new {
+            self.open_native("mb:sticky", None);
+        }
+        self.hurt_all();
+    }
+
+    /// The first time somebody is here: a look around. And their notes.
+    pub fn greet(&mut self) {
+        self.stickies(false);
+        self.focus = None;
+        self.focus_top();
+        if self.settings.get("welcomed", "").is_empty() {
+            self.settings.set("welcomed", "1");
+            self.start("mb:welcome");
+        }
+    }
+
+    fn throw_away(&mut self, files: Vec<PathBuf>) {
+        let ok = Command::new(format!("{}/kb-trash", LIB)).arg("put").args(&files).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
+        let name = files.first().and_then(|f| f.file_name()).map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let what = if files.len() == 1 { name } else { format!("{} things", files.len()) };
+        self.slow_next = Instant::now();
+        if ok {
+            self.note_with("In the trash", &what, 12, Some(("Put back".into(), Do::Restore(files))));
+        } else {
+            self.note("Trash", &format!("{} could not be thrown away.", what), 8);
+        }
+    }
+
+    fn restore(&mut self, files: &[PathBuf]) {
+        // (the newest one in the trash that was there)
+        let script = format!(r#"for p in "$@"; do n=$({0}/kb-trash list | awk -F'|' -v p="$p" '$2 == p && $3 >= t {{ t = $3; n = $1 }} END {{ print n }}'); [ -z "$n" ] || {0}/kb-trash restore "$n"; done"#, LIB);
+        let _ = Command::new("bash").args(["-c", &script, "restore"]).args(files).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        self.slow_next = Instant::now();
     }
 
     fn open(&mut self, p: &Path, choose: bool) {
@@ -637,7 +764,6 @@ impl Desk {
         }
         self.hurt_rail();
         // (what was changed in Settings shows at once)
-        self.theme = theme_colours();
         self.status_next = self.status_next.min(Instant::now() + Duration::from_millis(400));
     }
 
@@ -738,9 +864,20 @@ impl Desk {
                 self.save_pins();
             }
             Do::Open(p, choose) => self.open(&p, choose),
-            Do::Trash(p) => {
-                let _ = sys::quiet(&[&format!("{}/kb-trash", LIB), "put", &p.display().to_string()], &[]);
+            Do::Trash(p) => self.throw_away(p),
+            Do::Restore(p) => self.restore(&p),
+            Do::AskEmpty => self.ask("Empty the trash", "Delete everything in the trash for good? It cannot be brought back then.", "Delete", Do::Empty),
+            Do::Empty => {
+                let _ = sys::quiet(&[&format!("{}/kb-trash", LIB), "empty"], &[]);
+                self.slow_next = Instant::now() + Duration::from_millis(400);
             }
+            Do::Night => {
+                self.settings.set("night", if self.warm { "0" } else { "1" });
+                self.light();
+            }
+            Do::Shot => self.screenshot(),
+            Do::Set(k, v) => self.change(k, v),
+            Do::With(n, p) => self.open_native(n, Some(&p)),
             Do::Copy(id) => self.copy_from(id),
             Do::Paste(id) => {
                 let t = self.clip.clone();
@@ -818,25 +955,10 @@ impl Desk {
                     let items = v.into_iter().map(|(t, a)| (t, Do::Native(id, a))).collect();
                     self.open_menu(items, self.pointer.0, self.pointer.1);
                 }
-                Ask::Set(k, v) => {
-                    self.settings.set(k, &v);
-                    match k {
-                        "scale" => self.wants.push(Want::Rescale(v.parse().unwrap_or(0))),
-                        "speed" => self.wants.push(Want::Speed(v.parse().unwrap_or(1))),
-                        _ => {
-                            self.look = chosen(&self.settings);
-                            crate::gfx::set_radius(self.settings.int("corners", 2));
-                            if self.side != side_of(&self.settings) {
-                                self.side = side_of(&self.settings);
-                                self.fit_windows();
-                            }
-                            if matches!(k, "look" | "wallpaper" | "picture") {
-                                self.make_wall();
-                            }
-                            self.hurt_all();
-                        }
-                    }
-                }
+                Ask::Saver(n) => self.save_screen(Some(&n)),
+                Ask::Set(k, v) => self.change(k, &v),
+                Ask::Discard(p) => self.throw_away(p),
+                Ask::Programs => self.read_apps(),
             }
         }
         if let Some(w) = self.win(id) {
@@ -848,6 +970,54 @@ impl Desk {
                     self.hurt(Rect::new(r.x, r.y, r.w, FRAME.1));
                 }
             }
+        }
+    }
+
+    /// A setting of the desktop has a new value.
+    fn change(&mut self, k: &str, v: &str) {
+        self.settings.set(k, v);
+        match k {
+            "saver" | "saver_minutes" | "saver_lock" => {}
+            "night" => self.light(),
+            "cat" => {
+                self.cat = (v == "1").then(Cat::new);
+                self.hurt_all();
+            }
+            "desk_icons" => {
+                self.icons_seen = None;
+                self.icons.clear();
+                self.slow_next = Instant::now();
+                self.hurt_all();
+            }
+            "scale" => self.wants.push(Want::Rescale(v.parse().unwrap_or(0))),
+            "speed" => self.wants.push(Want::Speed(v.parse().unwrap_or(1))),
+            _ => {
+                self.look = chosen(&self.settings);
+                self.theme = text_colours(&self.look);
+                crate::gfx::set_radius(self.settings.int("corners", 6));
+                if self.side != side_of(&self.settings) {
+                    self.side = side_of(&self.settings);
+                    self.fit_windows();
+                }
+                if matches!(k, "look" | "accent" | "wallpaper" | "picture" | "detail") {
+                    self.make_wall();
+                }
+                self.hurt_all();
+            }
+        }
+    }
+
+    /// The night light as it should be now.
+    fn light(&mut self) {
+        let on = match self.settings.get("night", "0").as_str() {
+            "1" => true,
+            "evening" => easy::evening(),
+            _ => false,
+        };
+        if self.warm != on {
+            self.warm = on;
+            self.wants.push(Want::Warm(on));
+            self.hurt_all();
         }
     }
 
@@ -866,26 +1036,48 @@ impl Desk {
     // --- wallpaper, programs, status: found out beside -------------------------------------
     fn make_wall(&mut self) {
         let (w, h) = (self.size.0, self.size.1);
+        let n = self.scale;
+        // the whole picture for the screen, and one for the desktop to draw on
+        let show = |fine: Canvas| {
+            let mut c = Canvas::new(w, h);
+            for (i, p) in c.px.iter_mut().enumerate() {
+                let (x, y) = (i as i32 % w * n + n / 2, i as i32 / w * n + n / 2);
+                *p = fine.px[(y * fine.w + x) as usize] & 0xffffff | WALL;
+            }
+            (c, fine)
+        };
+        self.fine_wall = Some(None);
         let name = self.settings.get("wallpaper", "hills");
         if name == "picture" {
             let path = self.settings.get("picture", "");
             match &self.wall_picture {
                 Some((p, (pw, ph, px))) if *p == path => {
                     // fill the screen, cut off what is over
+                    let (w, h) = (w * n, h * n);
                     let mut c = Canvas::new(w, h);
                     let wide = *pw as i64 * h as i64 > *ph as i64 * w as i64;
                     let (tw, th) = if wide { ((*pw as i64 * h as i64 / *ph as i64) as i32, h) } else { (w, (*ph as i64 * w as i64 / *pw as i64) as i32) };
                     c.stretch(px, *pw, *ph, Rect::new((w - tw) / 2, (h - th) / 2, tw, th));
-                    self.wall = c;
+                    let (low, fine) = show(c);
+                    self.wall = low;
+                    self.fine_wall = Some(Some(fine));
                     return;
                 }
                 _ => {
                     let tx = self.jobs.0.clone();
                     std::thread::spawn(move || {
-                        let pic = decode(Path::new(&path), 2560, 2560);
+                        let pic = decode(Path::new(&path), 3840, 3840);
                         tx.send(Job::Wall(path, pic))
                     });
                 }
+            }
+        }
+        if self.settings.get("detail", "pixels") == "fine" {
+            if let Some(c) = crate::fine::paint(&name, &self.look, w * n, h * n) {
+                let (low, fine) = show(c);
+                self.wall = low;
+                self.fine_wall = Some(Some(fine));
+                return;
             }
         }
         self.wall = wallpaper(&name, &self.look, w, h);
@@ -898,6 +1090,17 @@ impl Desk {
         }
         let tx = self.jobs.0.clone();
         std::thread::spawn(move || {
+            let app = |id: String, cat: &str, name: String, help: String| App { id, cat: cat.into(), name, help, sign: String::new(), size: "M".into() };
+            let mut v: Vec<App> = easy::pages().into_iter().map(|p| app(format!("Settings:{}", p.id), "setting", p.title.split(": ").next().unwrap_or("").to_string(), p.help)).collect();
+            for (id, name, help) in easy::LOOKS_PAGES {
+                v.insert(0, app(format!("Settings:{}", id), "setting", name.into(), help.into()));
+            }
+            v.extend(easy::recent().into_iter().map(|p| {
+                let name = p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                let at = p.parent().and_then(|d| d.strip_prefix(home()).ok()).map_or(String::new(), |d| format!("In {}", d.display()));
+                app(format!("file:{}", p.display()), "recent", name, at)
+            }));
+            let _ = tx.send(Job::Extra(v));
             let out = Command::new("/usr/bin/kilobyte").arg("--list-apps").stdin(Stdio::null()).stderr(Stdio::null()).output();
             if let Ok(o) = out {
                 let v = read_table(&String::from_utf8_lossy(&o.stdout));
@@ -945,12 +1148,12 @@ impl Desk {
             self.note("Network", &new[0], 6);
         }
         if new[2] == "update" && old[2] != "update" {
-            self.note("Update", "A newer version is there: Settings > Kilobyte Update.", 12);
+            self.note_with("Update", "A newer Megabyte is ready.", 15, Some(("Have a look".into(), Do::Start("Settings:Update".into()))));
         }
         let list = |s: &str| s.split(';').filter(|u| !u.is_empty()).map(String::from).collect::<Vec<_>>();
         let (was, is) = (list(&old[4]), list(&new[4]));
         for u in is.iter().filter(|u| !was.contains(u)) {
-            self.note("USB stick", &format!("{} was plugged in. USB sticks (Accessories) opens it.", u), 10);
+            self.note_with("USB stick", &format!("{} was plugged in.", u), 15, Some(("Open".into(), Do::Start("USB".into()))));
         }
         for u in was.iter().filter(|u| !is.contains(u)) {
             self.note("USB stick", &format!("{} was removed.", u), 6);
@@ -958,10 +1161,14 @@ impl Desk {
     }
 
     pub fn note(&mut self, title: &str, text: &str, seconds: u64) {
+        self.note_with(title, text, seconds, None);
+    }
+
+    fn note_with(&mut self, title: &str, text: &str, seconds: u64, act: Option<(String, Do)>) {
         let mut lines = wrap(text, NOTE_W - 28);
         lines.truncate(5);
         self.hurt(self.notes_rect());
-        self.notes.push(Note { title: fit(title, NOTE_W - 40), lines, until: Instant::now() + Duration::from_secs(seconds) });
+        self.notes.push(Note { title: fit(title, NOTE_W - 40), lines, until: Instant::now() + Duration::from_secs(seconds), act });
         if self.notes.len() > 4 {
             self.notes.remove(0);
         }
@@ -973,7 +1180,7 @@ impl Desk {
         self.notes
             .iter()
             .map(|n| {
-                let r = Rect::new(self.work().right() - NOTE_W - 14, y, NOTE_W, 34 + 17 * n.lines.len() as i32);
+                let r = Rect::new(self.work().right() - NOTE_W - 14, y, NOTE_W, 38 + 17 * n.lines.len() as i32 + if n.act.is_some() { 34 } else { 0 });
                 y += r.h + 10;
                 r
             })
@@ -1010,17 +1217,7 @@ impl Desk {
         }
     }
 
-    // --- the whole screen for one program ------------------------------------------------------
-    fn modal(&mut self, argv: &[String], reply: Option<UnixStream>, saver: bool) {
-        self.pop = None;
-        self.drag = None;
-        let view = TermView::new(argv, &self.env(0), None, self.size.0 / CELL_W, self.size.1 / CELL_H);
-        if view.pty.is_some() {
-            self.modal = Some(Modal { view, reply, saver });
-        }
-        self.hurt_all();
-    }
-
+    // --- the lock and the screen saver ----------------------------------------------------------
     pub fn lock(&mut self, reply: Option<UnixStream>) {
         if self.lock.is_none() {
             self.pop = None;
@@ -1030,28 +1227,42 @@ impl Desk {
         }
     }
 
-    fn idle(&mut self) {
-        if self.modal.is_some() || self.lock.is_some() || !self.kilobyte {
-            return;
-        }
-        let mode = kilobyte_setting("saver-mode").filter(|m| !m.is_empty()).unwrap_or("random".into());
-        let minutes = kilobyte_setting("saver-minutes").and_then(|m| m.parse().ok()).unwrap_or(5);
-        if mode != "off" && minutes > 0 && self.last_input.elapsed() > Duration::from_secs(minutes * 60) {
-            self.modal_wait = kilobyte_setting("saver-lock").is_some();
-            self.modal(&[format!("{}/apps/saver", LIB), mode], None, true);
+    /// A setting of the screen saver, or what Kilobyte's own settings say.
+    fn saver_setting(&self, own: &str, kilobyte: &str, usual: &str) -> String {
+        let old = || kilobyte_setting(kilobyte).filter(|v| !v.is_empty()).unwrap_or(usual.into());
+        let v = self.settings.get(own, "");
+        if v.is_empty() { old() } else { v }
+    }
+
+    /// The screen saver now: this one, or the chosen one.
+    fn save_screen(&mut self, name: Option<&str>) {
+        let name = name.map_or_else(|| self.saver_setting("saver", "saver-mode", "random"), String::from);
+        self.end_pop();
+        self.drag = None;
+        self.saver_at = self.pointer;
+        self.saver = Some(Saver::new(&name, &self.look));
+        self.hurt_all();
+    }
+
+    fn end_saver(&mut self) {
+        self.saver = None;
+        self.last_input = Instant::now();
+        self.hurt_all();
+        let own = self.settings.get("saver_lock", "");
+        if std::mem::take(&mut self.saver_locks) && if own.is_empty() { kilobyte_setting("saver-lock").is_some() } else { own == "1" } {
+            self.lock(None);
         }
     }
 
-    fn end_modal(&mut self) {
-        let Some(mut m) = self.modal.take() else { return };
-        if let Some(mut s) = m.reply.take() {
-            let _ = s.write_all(b"0\n");
+    fn idle(&mut self) {
+        if self.lock.is_some() || self.saver.is_some() {
+            return;
         }
-        self.put_away(m.view);
-        self.last_input = Instant::now();
-        self.hurt_all();
-        if std::mem::take(&mut self.modal_wait) && m.saver {
-            self.lock(None);
+        let minutes: u64 = self.saver_setting("saver_minutes", "saver-minutes", "5").parse().unwrap_or(5);
+        let off = minutes == 0 || self.saver_setting("saver", "saver-mode", "random") == "off";
+        if !off && self.last_input.elapsed() > Duration::from_secs(minutes * 60) && !sounds() {
+            self.save_screen(None);
+            self.saver_locks = true;
         }
     }
 
@@ -1106,6 +1317,7 @@ impl Desk {
                             f = f.over(old);
                         }
                     }
+                    f.icon = self.win(id).map_or(Default::default(), |w| (w.page.clone().unwrap_or(w.app.clone()), w.sign.clone(), w.cat.clone()));
                     Box::new(f)
                 } else {
                     let path = j.get("path").text();
@@ -1132,6 +1344,13 @@ impl Desk {
             "open" => self.open(&PathBuf::from(j.get("path").text()), false),
             "notify" => self.note(&j.get("title").text(), &j.get("text").text(), 8),
             "clip" => self.set_clip(j.get("text").text()),
+            "set" => {
+                let (k, v) = (j.get("key").text(), j.get("value").text());
+                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
+                    return Some("1".into());
+                }
+                self.change(&k, &v);
+            }
             "lock" => {
                 self.lock(s.try_clone().ok());
                 return None;
@@ -1146,10 +1365,10 @@ impl Desk {
             }
             // Real pixels in a window: where it is, a file to draw into, the end.
             "where" => {
-                let seen = self.modal.is_none() && self.lock.is_none();
+                let seen = self.saver.is_none() && self.lock.is_none();
                 let space = self.space;
                 let a = self.work();
-                let most = (a.w - FRAME.0 - FRAME.2, a.h - FRAME.1 - FRAME.3);
+                let most = (a.w - FRAME.0 - FRAME.2 - 2 * PAD.0, a.h - FRAME.1 - FRAME.3 - 2 * PAD.1);
                 return Some(match self.win(id).map(|w| (!w.minimised && w.space == space && seen, w.term().map(|t| (t.term.cols, t.term.rows)))) {
                     Some((v, Some((c, r)))) => format!(
                         r#"{{"ok": true, "x": 0, "y": 0, "cols": {c}, "rows": {r}, "W": {c}, "H": {r}, "visible": {v}, "pointer": null, "most": [{}, {}]}}"#,
@@ -1203,7 +1422,6 @@ impl Desk {
             Body::Term(t) => t.over.as_ref().and_then(|o| o.native.fd()),
             Body::Native(n) => n.fd(),
         }));
-        v.extend(self.modal.as_ref().and_then(|m| m.view.fd()));
         v.extend(self.sock.as_ref().map(|s| s.as_raw_fd()));
         v
     }
@@ -1217,7 +1435,7 @@ impl Desk {
             Body::Native(n) => n.fd().is_some() && n.lively(),
             Body::Term(t) => t.over.as_ref().is_some_and(|o| o.native.fd().is_some() && o.native.lively()),
         });
-        if pixels { 12 } else if lively { 40 } else { 150 }
+        if self.saver.is_some() { 8 } else if pixels { 12 } else if lively { 40 } else { 150 }
     }
 
     pub fn tick(&mut self) {
@@ -1291,8 +1509,31 @@ impl Desk {
                 self.native_asks(id);
             }
             if over {
+                // (a page of Settings that is done: back to all of them)
+                let back = self.win(id).filter(|w| w.page.is_some()).map(|w| (w.rect, w.restore));
                 self.close(id);
+                if let Some((rect, restore)) = back {
+                    self.open_native("mb:settings", None);
+                    if let Some(w) = self.windows.last_mut().filter(|w| w.app == "mb:settings") {
+                        w.place(rect);
+                        w.restore = restore;
+                    }
+                    self.hurt_all();
+                }
             }
+        }
+        if self.saver.is_none() && self.lock.is_none() {
+            let (a, away) = (self.work(), self.last_input.elapsed() > Duration::from_secs(90));
+            if let Some(k) = &mut self.cat {
+                let old = k.room(a);
+                if k.tick(a.w, away) {
+                    let r = old.or(k.room(a));
+                    self.hurt(r);
+                }
+            }
+        }
+        if self.saver.as_mut().is_some_and(|s| s.tick()) {
+            self.hurt_all();
         }
         if let Some(k) = &mut self.lock {
             let again = k.tick();
@@ -1302,16 +1543,6 @@ impl Desk {
             }
             if again {
                 self.hurt_all();
-            }
-        }
-        if let Some(m) = &mut self.modal {
-            m.view.flush();
-            m.view.read(1 << 18);
-            if !m.view.term.take_dirty().is_empty() {
-                self.hurt_all();
-            }
-            if self.modal.as_ref().is_some_and(|m| m.view.ended) {
-                self.end_modal();
             }
         }
         self.requests();
@@ -1341,10 +1572,7 @@ impl Desk {
                         if let Some(n) = natives::instead(&a.id) {
                             a.id = n.into();
                             if let Some(own) = read_table(natives::TABLE).into_iter().find(|o| o.id == n) {
-                                a.help = own.help;
-                                if n == "mb:calendar" {
-                                    a.name = own.name;
-                                }
+                                (a.help, a.name) = (own.help, own.name);
                             }
                         }
                     }
@@ -1361,11 +1589,21 @@ impl Desk {
                     if !v.iter().any(|a| a.id == "mb:web") {
                         v.retain(|a| a.id != "mb:browser");
                     }
+                    v.retain(|a| !natives::NOT_HERE.contains(&a.id.as_str()));
+                    for (id, name, help) in natives::NAMES {
+                        for a in v.iter_mut().filter(|a| a.id == *id) {
+                            (a.name, a.help) = (name.to_string(), help.to_string());
+                        }
+                    }
                     if v != self.apps {
                         self.apps = v;
                         self.hurt_rail();
                         self.hurt_pop();
                     }
+                }
+                Job::Extra(v) => {
+                    self.extra = v;
+                    self.hurt_pop();
                 }
                 Job::Status(s) => self.new_status(s),
                 Job::Wall(p, Some(pic)) => {
@@ -1385,6 +1623,7 @@ impl Desk {
         let t = sys::now();
         if (t.hour, t.min) != self.shown_time {
             self.shown_time = (t.hour, t.min);
+            self.light();
             self.hurt_rail();
         }
         if now >= self.status_next {
@@ -1401,13 +1640,22 @@ impl Desk {
     fn read_desktop(&mut self) {
         let d = home().join("Desktop");
         let seen = std::fs::metadata(&d).and_then(|m| m.modified()).ok();
-        if seen != self.icons_seen || (seen.is_none() && !self.icons.is_empty()) {
+        if seen != self.icons_seen || (self.icons.is_empty() && self.settings.get("desk_icons", "1") == "1") {
             self.icons_seen = seen;
             self.icons = std::fs::read_dir(&d).into_iter().flatten().flatten()
-                .map(|e| DeskIcon { name: e.file_name().to_string_lossy().into_owned(), dir: e.path().is_dir(), path: e.path() })
+                .map(|e| DeskIcon { kind: "", name: e.file_name().to_string_lossy().into_owned(), dir: e.path().is_dir(), path: e.path() })
                 .filter(|i| !i.name.starts_with('.')).collect();
             self.icons.sort_by_key(|i| (!i.dir, i.name.to_lowercase()));
+            if self.settings.get("desk_icons", "1") == "1" {
+                let own = [("home", "My files", home()), ("trash", "Trash", home().join(".local/share/Trash/files")), ("help", "Help", PathBuf::new())];
+                self.icons.splice(0..0, own.map(|(kind, name, path)| DeskIcon { kind, name: name.into(), path, dir: kind == "home" }));
+            }
             self.icon_sel = None;
+            self.hurt_all();
+        }
+        let full = std::fs::read_dir(home().join(".local/share/Trash/files")).is_ok_and(|mut d| d.next().is_some());
+        if full != self.trash_full {
+            self.trash_full = full;
             self.hurt_all();
         }
         let mut tiles = vec![];
@@ -1428,6 +1676,20 @@ impl Desk {
     // --- the mouse and the keys ---------------------------------------------------------------------
     pub fn input(&mut self, i: Input) {
         self.last_input = Instant::now();
+        if self.saver.is_some() {
+            match i {
+                Input::Move(x, y) => {
+                    self.pointer = (x, y);
+                    if (x - self.saver_at.0).abs() + (y - self.saver_at.1).abs() > 12 {
+                        self.end_saver();
+                    }
+                }
+                Input::Released(_) | Input::Button(_, false) => {}
+                Input::Key(k) if k.sym == Sym::Print => self.screenshot(),
+                _ => self.end_saver(),
+            }
+            return;
+        }
         if let Some(k) = &mut self.lock {
             match i {
                 Input::Key(q) => match console_key(&q) {
@@ -1438,21 +1700,6 @@ impl Desk {
                 _ => {}
             }
             return self.hurt_all();
-        }
-        if let Some(m) = &mut self.modal {
-            match i {
-                Input::Key(k) if !matches!(k.sym, Sym::Super | Sym::Print) => {
-                    if let Some(n) = console_key(&k) {
-                        self.wants.push(Want::SwitchConsole(n));
-                    } else {
-                        m.view.key(&k);
-                    }
-                }
-                Input::Button(1, true) if m.saver => m.view.send(b" "),
-                Input::Move(x, y) => self.pointer = (x, y),
-                _ => {}
-            }
-            return;
         }
         match i {
             Input::Move(x, y) => self.moved(x, y),
@@ -1517,7 +1764,7 @@ impl Desk {
             Some(Drag::Size { id, edges, start, at }) => {
                 let (dx, dy) = (x - at.0, y - at.1);
                 let Some(w) = self.win(id) else { return };
-                let least = outer(20 * CELL_W, 5 * CELL_H);
+                let least = outer(20 * CELL_W + 2 * PAD.0, 5 * CELL_H + 2 * PAD.1);
                 let cells = matches!(w.body, Body::Term(_));
                 let mut r = start;
                 let mut wide = start.w + if edges & 2 != 0 { dx } else if edges & 1 != 0 { -dx } else { 0 };
@@ -1525,7 +1772,7 @@ impl Desk {
                 wide = wide.clamp(least.0, work.w);
                 high = high.clamp(least.1, work.h);
                 if cells {
-                    let (fw, fh) = outer(0, 0);
+                    let (fw, fh) = outer(2 * PAD.0, 2 * PAD.1);
                     wide = fw + (wide - fw) / CELL_W * CELL_W;
                     high = fh + (high - fh) / CELL_H * CELL_H;
                 }
@@ -1558,6 +1805,12 @@ impl Desk {
             }
             Some(Drag::Program { id, button }) => self.to_program(id, Mouse::Move, button, old),
             Some(Drag::Volume) => self.volume_at(x),
+            Some(Drag::Icon { i, from, started }) => {
+                if started || (x - from.0).abs() + (y - from.1).abs() > 6 {
+                    self.drag = Some(Drag::Icon { i, from, started: true });
+                    self.hurt(Rect::new(old.0 - 24, old.1 - 24, 48, 48).or(Rect::new(x - 24, y - 24, 48, 48)));
+                }
+            }
             None => {
                 self.hover(x, y);
                 match self.pop {
@@ -1580,17 +1833,17 @@ impl Desk {
             self.hover_rail = rail;
             let b = self.rail_box();
             self.hurt(match self.side {
-                Side::Left => Rect::new(0, 0, RAIL + 230, b.h),
-                Side::Right => Rect::new(b.x - 230, 0, RAIL + 230, b.h),
-                Side::Top => Rect::new(0, 0, b.w, RAIL + 34),
-                Side::Bottom => Rect::new(0, b.y - 34, b.w, RAIL + 34),
+                Side::Left => Rect::new(0, 0, RAIL + 350, b.h),
+                Side::Right => Rect::new(b.x - 350, 0, RAIL + 350, b.h),
+                Side::Top => Rect::new(0, 0, b.w, RAIL + 60),
+                Side::Bottom => Rect::new(0, b.y - 60, b.w, RAIL + 60),
             });
         }
         let part = if !self.rail_box().contains(x, y) && self.pop.is_none() { self.at(x, y).filter(|(_, p)| matches!(p, Part::Close | Part::Max | Part::Min)) } else { None };
         if part != self.hover_part {
             for (id, _) in [self.hover_part, part].into_iter().flatten() {
                 if let Some(w) = self.win(id) {
-                    let r = Rect::new(w.rect.right() - 80, w.rect.y, 80, FRAME.1);
+                    let r = Rect::new(w.rect.right() - 190, w.rect.y, 200, FRAME.1 + 34);
                     self.hurt(r);
                 }
             }
@@ -1639,9 +1892,14 @@ impl Desk {
         let twice = lb == b && t.elapsed() < Duration::from_millis(420) && (x - lx).abs() + (y - ly).abs() < 6;
         self.last_click = (if twice { t - Duration::from_secs(9) } else { Instant::now() }, x, y, b);
         if let Some(i) = self.note_rects().iter().position(|r| r.contains(x, y)) {
+            let r = self.note_rects()[i];
             self.hurt(self.notes_rect());
-            self.notes.remove(i);
-            return self.hurt(self.notes_rect());
+            let n = self.notes.remove(i);
+            self.hurt(self.notes_rect());
+            if let Some((_, d)) = n.act.filter(|_| y >= r.bottom() - 40) {
+                self.act(d);
+            }
+            return;
         }
         if self.pop.is_some() && self.pop_pressed(x, y, b) {
             return;
@@ -1706,6 +1964,7 @@ impl Desk {
                 }
             }
             Some(Drag::Select { id, .. }) => self.copy_from(id),
+            Some(Drag::Icon { i, started: true, .. }) => self.drop_icon(i),
             Some(Drag::Program { id, button }) if button == b => self.to_program(id, Mouse::Up(b), b, self.pointer),
             Some(d @ Drag::Program { .. }) => self.drag = Some(d),
             _ => {}
@@ -1790,6 +2049,9 @@ impl Desk {
             return self.pop_key(k);
         }
         let Some(id) = self.focus else {
+            if k.sym == Sym::F(1) {
+                return self.start("mb:help");
+            }
             if let Sym::Char(c) = k.sym {
                 // typing on the empty desktop looks for a program
                 if k.mods & (CTRL | ALT) == 0 && c != ' ' {
@@ -1826,8 +2088,12 @@ impl Desk {
                 }
                 _ => {}
             }
-            if self.win(id).and_then(|w| w.native()).is_some_and(|n| n.key(k)) {
+            let used = self.win(id).and_then(|w| w.native()).is_some_and(|n| n.key(k));
+            if used {
                 self.hurt_window(id);
+            } else if k.sym == Sym::F(1) {
+                let app = self.win(id).map_or(String::new(), |w| w.app.clone());
+                return self.start(&format!("Help:{}", easy::topic_for(&app)));
             }
             return self.native_asks(id);
         }
@@ -1870,6 +2136,7 @@ impl Desk {
                 ('m', Some(id)) => self.act(Do::Minimise(id)),
                 ('e', _) => self.start("mb:files"),
                 ('l', _) => self.lock(None),
+                ('h', _) => self.start("mb:help"),
                 ('f', _) => self.start("Find"),
                 ('d', _) => {
                     // the desktop alone, and back
@@ -1921,11 +2188,10 @@ impl Desk {
         self.compose();
         let t = sys::now();
         let name = format!("Screenshot-{:04}-{:02}-{:02}-{:02}{:02}{:02}.png", t.year + 1900, t.month + 1, t.day, t.hour, t.min, t.sec);
-        let text = match png::save(&dir.join(&name), &self.canvas.px, self.canvas.w, self.canvas.h) {
-            Ok(()) => format!("Saved as Pictures / {}", name),
-            Err(e) => format!("Not saved: {}", e),
-        };
-        self.note("Screenshot", &text, 6);
+        match png::save(&dir.join(&name), &self.canvas.px, self.canvas.w, self.canvas.h) {
+            Ok(()) => self.note_with("Screenshot", "It is in your folder Pictures.", 10, Some(("Look at it".into(), Do::Open(dir.join(&name), false)))),
+            Err(e) => self.note("Screenshot", &format!("Not saved: {}", e), 8),
+        }
         self.hurt_all();
     }
 
@@ -1959,6 +2225,14 @@ impl Desk {
         let r = self.quick_rect();
         self.set_volume((x - r.x - 16) * 100 / (r.w - 32));
     }
+}
+
+/// Something plays: a film, music.
+fn sounds() -> bool {
+    let list = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let name = |p: &Path| p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    list(Path::new("/proc/asound")).iter().filter(|p| name(p).starts_with("card")).flat_map(|p| list(p)).filter(|p| name(p).starts_with("pcm") && name(p).ends_with('p')).flat_map(|p| list(&p))
+        .any(|p| std::fs::read_to_string(p.join("status")).is_ok_and(|t| t.contains("RUNNING")))
 }
 
 fn side_of(s: &Settings) -> Side {

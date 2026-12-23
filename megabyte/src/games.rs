@@ -23,7 +23,7 @@ impl Dice {
         self.0 ^= self.0 << 17;
         (self.0 >> 11) as usize % n.max(1)
     }
-    fn shuffle<T>(&mut self, v: &mut [T]) {
+    pub fn shuffle<T>(&mut self, v: &mut [T]) {
         for i in (1..v.len()).rev() {
             v.swap(i, self.roll(i + 1));
         }
@@ -31,15 +31,15 @@ impl Dice {
 }
 
 /// `cols` x `rows` squares as large as fit under the buttons.
-fn grid(r: Rect, cols: i32, rows: i32) -> (Rect, i32) {
+pub fn grid(r: Rect, cols: i32, rows: i32) -> (Rect, i32) {
     let n = ((r.w - 20) / cols).min((r.h - TOP - 34) / rows).max(4);
     (Rect::new(r.x + (r.w - n * cols) / 2, r.y + TOP + (r.h - TOP - 26 - n * rows) / 2, n * cols, n * rows), n)
 }
-fn square(r: Rect, cols: i32, rows: i32, x: i32, y: i32) -> Option<(usize, usize)> {
+pub fn square(r: Rect, cols: i32, rows: i32, x: i32, y: i32) -> Option<(usize, usize)> {
     let (g, n) = grid(r, cols, rows);
     g.contains(x, y).then(|| (((x - g.x) / n) as usize, ((y - g.y) / n) as usize))
 }
-fn says(c: &mut Canvas, r: Rect, t: &str, l: &Look) {
+pub fn says(c: &mut Canvas, r: Rect, t: &str, l: &Look) {
     c.text_center(Rect::new(r.x, r.bottom() - 25, r.w, 18), t, l.text);
 }
 fn picture(c: &mut Canvas, x: i32, y: i32, n: i32, art: &str, pick: impl Fn(char) -> Option<Color>) {

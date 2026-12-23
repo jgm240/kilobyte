@@ -1,0 +1,65 @@
+#!/bin/sh
+# How Megabyte starts: with the boot animation (megabyte --splash; usual) or
+# with the start-up messages as text (Settings > Start-up and login, or
+# "kilobyte.boot=text" on the kernel's command line).
+#
+#   boot-style                    animation or text: this start
+#   boot-style config             the boot menu's settings for what is chosen
+#                                 (written only, for the image and updates)
+#   boot-style set animation|text choose, and make the start-up files again
+#   boot-style over               whoever needs the text console now: end the
+#                                 animation and show it
+OFF=/etc/kilobyte/boot-text
+DIR=/run/megabyte-splash
+
+megabyte() { [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && [ -x /usr/bin/megabyte ]; }
+
+config() {
+    more="quiet loglevel=3 vt.global_cursor_default=0"
+    [ ! -e $OFF ] || more=""
+    if [ -d /etc/default ] && [ -e /etc/default/grub ]; then
+        mkdir -p /etc/default/grub.d
+        cat > /etc/default/grub.d/megabyte.cfg <<CFG
+# Megabyte's boot menu and start (made by /usr/lib/kilobyte/boot-style)
+GRUB_DISTRIBUTOR="Megabyte"
+GRUB_THEME=/usr/share/kilobyte/grub-megabyte/theme.txt
+GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT $more"
+CFG
+    fi
+    # Raspberry Pi
+    f=/boot/firmware/cmdline.txt
+    if [ -f $f ]; then
+        sed -i 's/ quiet loglevel=3 vt.global_cursor_default=0//' $f
+        [ -z "$more" ] || sed -i "1s/\$/ $more/" $f
+    fi
+}
+
+case ${1:-} in
+    config)
+        megabyte && config ;;
+    set)
+        megabyte || exit 1
+        case ${2:-} in
+            animation) rm -f $OFF ;;
+            text)      mkdir -p /etc/kilobyte && : > $OFF ;;
+            *)         exit 2 ;;
+        esac
+        config
+        # (a live system starts from its medium: its boot menu has both)
+        [ ! -d /run/live/medium ] || exit 0
+        ! command -v update-grub >/dev/null || update-grub >/dev/null 2>&1 || exit 1
+        update-initramfs -u -k all >/dev/null 2>&1 ;;
+    over)
+        if [ -e $DIR/on ]; then
+            : > $DIR/text
+            i=0
+            while [ -e $DIR/on ] && [ $i -lt 15 ]; do sleep 0.1; i=$((i + 1)); done
+        fi
+        true ;;
+    *)
+        if megabyte && [ ! -e $OFF ] && ! grep -qE 'kilobyte\.(boot=text|speech=1|braille=1)|(^| )(single|emergency|rescue)( |$)' /proc/cmdline; then
+            echo animation
+        else
+            echo text
+        fi ;;
+esac

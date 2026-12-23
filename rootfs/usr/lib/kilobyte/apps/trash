@@ -11,6 +11,7 @@ while true; do
         items+=("$name" "$(printf '%-16s  from %s' "$when" "$(dirname "$path" | sed "s|^$HOME|~|")")")
     done < <("$TRASH" list | sort -t'|' -k3 -r)
     if [ ${#items[@]} -eq 0 ]; then
+        [ -z "${KB_MEGABYTE:-}" ] || { kb_msg "Trash" "The trash is empty.\n\nWhat you throw away waits here until you want it back."; exit 0; }
         kb_msg "Trash" "The trash is empty.\n\nFile manager: F2, then \"Move to the trash\".\nDesktop: right-click an icon." 10 56
         exit 0
     fi

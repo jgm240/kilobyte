@@ -1,0 +1,38 @@
+# Megabyte's boot menu. background.png is a moment of the boot animation
+# (megabyte --script, "picture splash"; see megabyte/src/splash.rs).
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "crop"
+desktop-color: "#1a1633"
+terminal-font: "Unifont Regular 16"
+terminal-box: "menu_*.png"
+
++ boot_menu {
+    left = 50%-300
+    top = 54%
+    width = 600
+    height = 34%
+    item_font = "Unifont Regular 16"
+    item_color = "#f6ecd9"
+    selected_item_font = "Unifont Regular 16"
+    selected_item_color = "#2a0f14"
+    selected_item_pixmap_style = "sel_*.png"
+    menu_pixmap_style = "menu_*.png"
+    item_height = 26
+    item_padding = 10
+    item_spacing = 4
+    icon_width = 0
+    icon_height = 0
+    item_icon_space = 0
+    scrollbar = false
+}
++ label {
+    id = "__timeout__"
+    left = 0
+    top = 92%
+    width = 100%
+    align = "center"
+    color = "#f6ecd9"
+    font = "Unifont Regular 16"
+    text = "Starting in %d seconds. Arrow keys choose, Enter starts, E edits."
+}

@@ -9,7 +9,8 @@ MEDIA_EXT='mp4|m4v|mkv|webm|avi|mov|mpg|mpeg|ogv|wmv|flv|3gp|ts|mp3|m4a|ogg|opus
 AUDIO_EXT='mp3|m4a|ogg|opus|flac|wav|aac|wma'
 mkdir -p "$HOME/Videos" "$HOME/Music"
 
-player_mode() { cat "$KB_CONF/player-mode" 2>/dev/null || echo medium; }
+# (Megabyte has real pixels: always the real picture)
+player_mode() { [ -z "${KB_MEGABYTE:-}" ] || { echo real; return; }; cat "$KB_CONF/player-mode" 2>/dev/null || echo medium; }
 
 mode_name() {
     case $1 in
@@ -91,6 +92,7 @@ while true; do
         Browse  "Open a file anywhere on the system"
         Picture "Picture: $(mode_name "$(player_mode)")"
     )
+    [ -z "${KB_MEGABYTE:-}" ] || items=("${items[@]:0:4}")
     # Files are numbered; the names go in the wide description column.
     files=()
     while IFS= read -r f; do

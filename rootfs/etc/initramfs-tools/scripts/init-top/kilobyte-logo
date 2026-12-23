@@ -1,7 +1,12 @@
 #!/bin/sh
 # Kilobyte logo at the top of the console; the start-up messages scroll below.
+# Megabyte: the boot animation.
 PREREQ="udev"
 prereqs() { echo "$PREREQ"; }
 case $1 in prereqs) prereqs; exit 0 ;; esac
+if [ -x /usr/bin/megabyte ] && ! grep -qE 'kilobyte\.(boot=text|speech=1|braille=1)|break' /proc/cmdline; then
+    /usr/bin/megabyte --splash > /dev/null 2>&1 < /dev/null &
+    exit 0
+fi
 [ -x /usr/lib/kilobyte/bootlogo ] && /usr/lib/kilobyte/bootlogo > /dev/console 2>&1
 exit 0
