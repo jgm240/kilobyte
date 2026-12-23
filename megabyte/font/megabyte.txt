@@ -2,7 +2,7 @@
 # "@ A B C / FIRST-LAST": the characters of the next rows, and which rows of the
 # glyph those are. Row 0 is the top of a capital, 8 the base line, 9-11 below it.
 # A glyph per column; # is a pixel. Accented letters are put together from the
-# marks at the end (src/font.rs; tools/make-megabyte-font.py makes the TTF).
+# marks at the end (src/font.rs).
 
 @ A B C D E F G H / 0-8
 .####. #####. .####. #####. ##### ##### .#####. ##..##
