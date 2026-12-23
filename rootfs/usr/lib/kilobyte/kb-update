@@ -11,6 +11,10 @@
 # The repository and branch are set in /usr/share/kilobyte/update.conf. The
 # commit this system was built from is in /usr/share/kilobyte/commit.
 #
+# Megabyte follows a branch of its own (MEGABYTE_BRANCH), which also has its
+# desktop compiled: megabyte/bin/megabyte-ARCH, made by GitHub from
+# megabyte/src (.github/workflows/megabyte.yml, tools/build-megabyte.sh).
+#
 # An update replaces Kilobyte's own files (programs, themes, fonts, help) and
 # installs packages that were added to image/packages.txt since this system
 # was built (packages the owner removed stay removed). It never touches the
@@ -24,6 +28,10 @@ REPO=jgm240/kilobyte
 BRANCH=main
 # shellcheck source=/dev/null
 [ -r "$SHARE/update.conf" ] && . "$SHARE/update.conf"
+NAME=Kilobyte
+if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ]; then
+    NAME=Megabyte BRANCH=${MEGABYTE_BRANCH:-megabyte}
+fi
 API="https://api.github.com/repos/$REPO"
 
 installed() { cat "$SHARE/commit" 2>/dev/null || echo unknown; }
@@ -72,7 +80,7 @@ cmd_apply() {
 
     TMP=$(mktemp -d /tmp/kb-update.XXXXXX)
     trap cleanup EXIT
-    echo "Downloading Kilobyte ${sha:0:7} from github.com/$REPO ..."
+    echo "Downloading $NAME ${sha:0:7} from github.com/$REPO ..."
     curl -fsSL --max-time 300 "https://codeload.github.com/$REPO/tar.gz/$sha" | tar -xz -C "$TMP"
     src=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)/rootfs
     [ -x "$src/usr/bin/kilobyte" ] || [ -f "$src/usr/bin/kilobyte" ] || { echo "kb-update: download is not a Kilobyte tree" >&2; exit 1; }
@@ -103,7 +111,7 @@ cmd_apply_from() {
 }
 
 # The files of Kilobyte outside its two directories.
-OWN_FILES="usr/bin/kilobyte usr/bin/kbutils usr/sbin/kilobyte-install usr/sbin/kilobyte-firstboot etc/profile.d/kilobyte.sh
+OWN_FILES="usr/bin/kilobyte usr/bin/kbutils usr/bin/megabyte usr/sbin/kilobyte-install usr/sbin/kilobyte-firstboot etc/profile.d/kilobyte.sh
     etc/sudoers.d/kilobyte etc/gpm.conf etc/elinks/elinks.conf etc/default/grub etc/grub.d/11_kilobyte_undo
     etc/systemd/system/kilobyte-wifi.service etc/systemd/system/kilobyte-post.service
     etc/systemd/system/kilobyte-resize.service etc/systemd/system/kilobyte-bootlogo.service
@@ -131,23 +139,46 @@ save_previous() {
 cmd_undo() {
     local d sha note
     [ "$(id -u)" -eq 0 ] || { echo "kb-update: undo needs root" >&2; exit 1; }
-    [ -d "$PREV/lib" ] && [ -d "$PREV/share" ] || { echo "There is no earlier Kilobyte to go back to." >&2; exit 1; }
+    [ -d "$PREV/lib" ] && [ -d "$PREV/share" ] || { echo "There is no earlier $NAME to go back to." >&2; exit 1; }
     sha=$(cat "$PREV/share/commit" 2>/dev/null)
-    echo "Going back to Kilobyte ${sha:0:7} ..."
+    echo "Going back to $NAME ${sha:0:7} ..."
     for d in lib share; do
         rm -rf "/usr/$d/kilobyte.undone"
         mv "/usr/$d/kilobyte" "/usr/$d/kilobyte.undone"
         mv "$PREV/$d" "/usr/$d/kilobyte"
         rm -rf "/usr/$d/kilobyte.undone"
     done
-    [ -d "$PREV/files" ] && cp -a "$PREV/files/." /
+    # (a new file in place of the old one: programs that run now keep theirs)
+    [ -d "$PREV/files" ] && cp -a --remove-destination "$PREV/files/." /
     rm -rf "$PREV"
     systemctl daemon-reload 2>/dev/null || true
     if [ ! -d /run/live/medium ]; then
         command -v update-grub >/dev/null && update-grub >/dev/null 2>&1
         update-initramfs -u -k all >/dev/null 2>&1 || true
     fi
-    echo "Kilobyte is back at ${sha:0:7}."
+    echo "$NAME is back at ${sha:0:7}."
+}
+
+# Megabyte's desktop from the download, as /usr/bin/megabyte.new. It must be
+# compiled from the source next to it (right after a change GitHub is still at
+# it) and run here; if not, nothing is updated.
+fetch_desktop() {
+    local m=$1/../megabyte arch
+    arch=$(dpkg --print-architecture)
+    rm -f /usr/bin/megabyte.new
+    if [ ! -f "$m/bin/megabyte-$arch" ]; then
+        echo "(There is no compiled desktop for $arch: this system keeps the one it has.)"
+        return 0
+    fi
+    if [ "$(bash "$m/../tools/build-megabyte.sh" source-id)" != "$(cat "$m/bin/source-id" 2>/dev/null)" ]; then
+        echo "kb-update: GitHub is still compiling the newest desktop. Try again in a few minutes." >&2
+        return 1
+    fi
+    install -m 755 "$m/bin/megabyte-$arch" /usr/bin/megabyte.new
+    /usr/bin/megabyte.new --version >/dev/null 2>&1 && return 0
+    rm -f /usr/bin/megabyte.new
+    echo "kb-update: the new desktop does not run on this computer, update stopped" >&2
+    return 1
 }
 
 install_tree() {
@@ -168,7 +199,7 @@ install_tree() {
     esac
     # The CD version of the 32-bit PC image has DOSBox instead of Wine.
     local variant="" arch_list
-    # (Only the CD and Mac versions, KilobytEink and Kilobyte for Windows have this file.)
+    # (Only the CD and Mac versions, Megabyte, KilobytEink and Kilobyte for Windows have this file.)
     { read -r variant < /etc/kilobyte/variant; } 2>/dev/null || variant=""
     arch_list="$src/../image/packages-$(dpkg --print-architecture).txt"
     [ -n "$variant" ] && [ -f "$src/../image/packages-$(dpkg --print-architecture)-$variant.txt" ] &&
@@ -185,6 +216,8 @@ install_tree() {
     grep -qx firmware-iwlwifi <<< "$old_pkgs" &&   # not a --lite image
         new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-wifi.txt")" | sort -u)
 
+    [ "$variant" != megabyte ] || fetch_desktop "$src" || exit 1
+
     echo "Installing ..."
     save_previous
     # Kilobyte's own directories are swapped in as a whole.
@@ -200,6 +233,7 @@ install_tree() {
         /usr/lib/kilobyte/resize-root /usr/lib/kilobyte/apps/*
     [ -f /usr/lib/kilobyte/bootlogo ] && chmod 755 /usr/lib/kilobyte/bootlogo
     install -m 755 "$src/usr/bin/kilobyte" /usr/bin/kilobyte
+    [ ! -f /usr/bin/megabyte.new ] || mv /usr/bin/megabyte.new /usr/bin/megabyte
     [ -f "$src/usr/bin/kbutils" ] && install -m 755 "$src/usr/bin/kbutils" /usr/bin/kbutils
     install -m 755 "$src/usr/sbin/kilobyte-install" /usr/sbin/kilobyte-install
     install -m 755 "$src/usr/sbin/kilobyte-firstboot" /usr/sbin/kilobyte-firstboot
@@ -329,7 +363,8 @@ install_tree() {
     done
 
     echo
-    echo "Kilobyte is up to date (${sha:0:7})."
+    echo "$NAME is up to date (${sha:0:7})."
+    [ "$variant" != megabyte ] || echo "Log out and in again (Programs > Log out) to use the new desktop."
     [ -d /run/live/medium ] && echo "This is the live system: the update lasts until it is restarted."
     return 0
 }

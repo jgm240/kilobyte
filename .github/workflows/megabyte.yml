@@ -1,0 +1,59 @@
+# Megabyte's desktop for Kilobyte Update: after a change to its source on the
+# megabyte branch, it is tested and compiled for 64-bit PCs and the Raspberry
+# Pi, and the programs are committed to megabyte/bin on the same branch. Until
+# then the updater asks to wait (megabyte/bin/source-id is not the source's).
+name: Megabyte
+on:
+  push:
+    branches: [megabyte]
+    paths: ["megabyte/src/**", "megabyte/font/**", "megabyte/Cargo.toml", "tools/build-megabyte.sh", ".github/workflows/megabyte.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: megabyte-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    name: compile ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: debian:trixie
+    steps:
+      - run: apt-get update -qq && apt-get install -y -qq --no-install-recommends rustc cargo gcc libc6-dev >/dev/null
+      - uses: actions/checkout@v4
+      - run: tools/build-megabyte.sh
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: megabyte-${{ matrix.arch }}
+          path: megabyte/bin/megabyte-${{ matrix.arch }}
+          retention-days: 7
+  commit:
+    needs: compile
+    if: github.ref == 'refs/heads/megabyte'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: megabyte/bin
+          merge-multiple: true
+      - name: Commit the programs
+        run: |
+          chmod 755 megabyte/bin/megabyte-*
+          tools/build-megabyte.sh source-id > megabyte/bin/source-id
+          git config user.name "Megabyte build"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add megabyte/bin
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Megabyte: the desktop, compiled (from $(git rev-parse --short HEAD))"
+          for try in 1 2 3; do
+              git push -q origin HEAD:megabyte && exit 0
+              git pull -q --rebase --unshallow origin megabyte || git pull -q --rebase origin megabyte
+          done
+          exit 1

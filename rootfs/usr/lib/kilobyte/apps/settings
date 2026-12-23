@@ -942,13 +942,15 @@ programs it is built on keep their own licences." 24 74
 update_panel() {
     local old new changes n prev sel
     prev=$(cat /var/lib/kilobyte/previous/share/commit 2>/dev/null)
+    local name=Kilobyte
+    [ "$KB_VARIANT" != megabyte ] || name=Megabyte
     if [ -n "$prev" ]; then
         sel=$(kb_dialog --title " Kilobyte Update " --ok-label "Select" --cancel-label "Back" --menu \
             "Installed: $(cut -c1-7 "$KB_SHARE/commit" 2>/dev/null)" 0 66 0 \
-            Check "Look for a newer Kilobyte" \
+            Check "Look for a newer $name" \
             Undo  "Undo the last update (back to ${prev:0:7})") || return
         if [ "$sel" = Undo ]; then
-            kb_yesno "Kilobyte Update" "Go back to the Kilobyte from before the last update (${prev:0:7})?\n\nYour files and settings stay. Programs the update installed stay too." 10 66 || return
+            kb_yesno "Kilobyte Update" "Go back to the $name from before the last update (${prev:0:7})?\n\nYour files and settings stay. Programs the update installed stay too." 10 66 || return
             kb_sudo || return
             if kb_run_pause sudo "$KB_LIB/kb-root" kilobyte undo; then
                 exit 42
@@ -956,20 +958,20 @@ update_panel() {
             return
         fi
     fi
-    kb_info "Asking GitHub for the newest Kilobyte..."
+    kb_info "Asking GitHub for the newest $name..."
     if ! read -r old new < <("$KB_LIB/kb-update" check 2>/dev/null); then
         kb_msg "Kilobyte Update" "\Z1\ZbGitHub cannot be reached.\Zn\n\nCheck the Internet connection in Settings > Wi-Fi." 9 60
         return
     fi
     echo "$new" > "$KB_CONF/update-latest"
     if [ "$old" = "$new" ]; then
-        kb_msg "Kilobyte Update" "\ZbKilobyte is up to date.\Zn\n\nVersion ${old:0:7} from github.com/$(. "$KB_SHARE/update.conf"; echo "$REPO")" 9 64
+        kb_msg "Kilobyte Update" "\Zb$name is up to date.\Zn\n\nVersion ${old:0:7} from github.com/$(. "$KB_SHARE/update.conf"; echo "$REPO")" 9 64
         return
     fi
     changes=$("$KB_LIB/kb-update" changes 2>/dev/null | head -n 12 | sed 's/^/  · /')
     n=$(printf '%s\n' "$changes" | grep -c .)
     kb_dialog --title " Kilobyte Update " --yes-label "Update" --no-label "Later" --yesno \
-"A new Kilobyte is available.
+"A new $name is available.
 
   Installed  ${old:0:7}
   Newest     ${new:0:7}
@@ -980,10 +982,14 @@ ${changes:-  (no details)}
 Your files and settings are kept." $(( 14 + n )) 72 || return
     kb_sudo || return
     if kb_run_pause sudo "$KB_LIB/kb-root" kilobyte update "$new"; then
-        kb_msg "Kilobyte Update" "\ZbKilobyte was updated.\Zn\n\nThe Program Manager restarts now." 9 50
+        if [ "$name" = Megabyte ]; then
+            kb_msg "Kilobyte Update" "\ZbMegabyte was updated.\Zn\n\nLog out and in again (Programs > Log out) to use the new desktop." 9 60
+        else
+            kb_msg "Kilobyte Update" "\ZbKilobyte was updated.\Zn\n\nThe Program Manager restarts now." 9 50
+        fi
         exit 42   # tells the Program Manager to restart itself
     fi
-    kb_msg "Kilobyte Update" "\Z1\ZbThe update did not finish.\Zn\n\nThe lines on the screen before said why. Kilobyte stays at ${old:0:7}; try again later." 10 66
+    kb_msg "Kilobyte Update" "\Z1\ZbThe update did not finish.\Zn\n\nThe lines on the screen before said why. $name stays at ${old:0:7}; try again later." 10 66
 }
 
 # --- Login and startup ----------------------------------------------------
