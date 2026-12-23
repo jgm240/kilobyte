@@ -1528,7 +1528,7 @@ impl Desk {
             "clip" => self.set_clip(j.get("text").text()),
             "set" => {
                 let (k, v) = (j.get("key").text(), j.get("value").text());
-                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
+                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_sound", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
                     return Some("1".into());
                 }
                 self.change(&k, &v);

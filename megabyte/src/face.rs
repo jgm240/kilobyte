@@ -289,6 +289,11 @@ impl FacePage {
             mix(mix(at(0, 0), at(1, 0), 128), mix(at(0, 1), at(1, 1), 128), 128)
         }).collect())
     }
+    fn choose(&mut self) {
+        let d = home().join("Pictures");
+        let d = if d.is_dir() { d } else { home() };
+        self.ask = asking("photo", &["--title", "Choose a photo", "--ok-label", "Use it", "--fselect", &format!("{}/", d.display()), "0", "0"]);
+    }
     fn answers(&mut self) {
         let Some((_, code, path)) = answered(&mut self.ask) else { return };
         if code == 0 && !path.trim().is_empty() {
@@ -395,6 +400,7 @@ impl Native for FacePage {
                 }
             }
             Sym::Tab => self.tab = (self.tab + 1) % 3,
+            Sym::Enter if self.tab == 2 => self.choose(),
             Sym::Esc => self.asks.push(Ask::Close),
             _ => return false,
         }
@@ -492,9 +498,7 @@ impl Native for FacePage {
             }
             _ => {
                 if Rect::new(236, HEAD + 62, 180, 32).contains(x, y) {
-                    let d = home().join("Pictures");
-                    let d = if d.is_dir() { d } else { home() };
-                    self.ask = asking("photo", &["--title", "Choose a photo", "--ok-label", "Use it", "--fselect", &format!("{}/", d.display()), "0", "0"]);
+                    self.choose();
                 } else if self.photo.is_some() {
                     if let Some(i) = (0..3).find(|i| Rect::new(540, HEAD + 108 + i * 38, 110, 32).contains(x, y)) {
                         self.zoom = i;
