@@ -1,7 +1,7 @@
 // (Part of desk.rs.) What is drawn, and what lies over the windows: the rail,
 // the Programs panel, menus, the quick panel, the calendar, questions, notes.
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+use crate::natives::MONTHS;
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const TILE: (i32, i32) = (92, 78);
 const ROW: i32 = 24;
@@ -77,7 +77,7 @@ impl Desk {
                 v.push(w.app.clone());
             }
         }
-        let most = ((self.size.1 - 168 - 54) / PIN).max(1) as usize;
+        let most = (if self.upright() { self.size.1 - 168 - 54 } else { self.size.0 - 220 - 60 } / PIN).max(1) as usize;
         while v.len() > most {
             // No room: pinned programs that do not run go first.
             let i = v.iter().rposition(|a| !self.windows.iter().any(|w| w.app == *a)).unwrap_or(v.len() - 1);
@@ -87,16 +87,31 @@ impl Desk {
     }
 
     fn rail(&self) -> Vec<(Rect, Hit)> {
-        let h = self.size.1;
-        let mut v = vec![(Rect::new(0, 0, RAIL, 48), Hit::Programs)];
-        for (i, a) in self.rail_apps().into_iter().enumerate() {
-            v.push((Rect::new(0, 54 + i as i32 * PIN, RAIL, PIN), Hit::App(a)));
+        let b = self.rail_box();
+        let mut v = vec![];
+        if self.upright() {
+            let (x, h) = (if self.side == Side::Right { b.x + 2 } else { 0 }, b.h);
+            v.push((Rect::new(x, 0, RAIL - 2, 48), Hit::Programs));
+            for (i, a) in self.rail_apps().into_iter().enumerate() {
+                v.push((Rect::new(x, 54 + i as i32 * PIN, RAIL - 2, PIN), Hit::App(a)));
+            }
+            for i in 0..SPACES as i32 {
+                v.push((Rect::new(x + 10 + i % 2 * 19, h - 164 + i / 2 * 19, 17, 17), Hit::Space(i as usize)));
+            }
+            v.push((Rect::new(x, h - 122, RAIL - 2, 32), Hit::Status));
+            v.push((Rect::new(x, h - 88, RAIL - 2, 88), Hit::Clock));
+        } else {
+            let (y, w) = (if self.side == Side::Bottom { b.y + 2 } else { 0 }, b.w);
+            v.push((Rect::new(0, y, 54, RAIL - 2), Hit::Programs));
+            for (i, a) in self.rail_apps().into_iter().enumerate() {
+                v.push((Rect::new(60 + i as i32 * PIN, y, PIN, RAIL - 2), Hit::App(a)));
+            }
+            for i in 0..SPACES as i32 {
+                v.push((Rect::new(w - 212 + i % 2 * 19, y + 9 + i / 2 * 19, 17, 17), Hit::Space(i as usize)));
+            }
+            v.push((Rect::new(w - 164, y, 56, RAIL - 2), Hit::Status));
+            v.push((Rect::new(w - 104, y, 104, RAIL - 2), Hit::Clock));
         }
-        for i in 0..SPACES as i32 {
-            v.push((Rect::new(10 + i % 2 * 19, h - 164 + i / 2 * 19, 17, 17), Hit::Space(i as usize)));
-        }
-        v.push((Rect::new(0, h - 122, RAIL, 32), Hit::Status));
-        v.push((Rect::new(0, h - 88, RAIL, 88), Hit::Clock));
         v
     }
 
@@ -115,18 +130,18 @@ impl Desk {
                         let mut v: Vec<(String, Do)> = runs.iter().map(|(id, t)| (t.clone(), Do::Focus(*id))).collect();
                         if self.app(&a).is_some() {
                             v.push(("New window".into(), Do::Start(a.clone())));
-                            v.push(if self.pins.contains(&a) { ("Take out of the rail".into(), Do::Unpin(a.clone())) } else { ("Keep in the rail".into(), Do::Pin(a.clone())) });
+                            v.push(if self.pins.contains(&a) { ("Take out of the dock".into(), Do::Unpin(a.clone())) } else { ("Keep in the dock".into(), Do::Pin(a.clone())) });
                         } else if self.pins.contains(&a) {
-                            v.push(("Take out of the rail".into(), Do::Unpin(a.clone())));
+                            v.push(("Take out of the dock".into(), Do::Unpin(a.clone())));
                         }
                         if !runs.is_empty() {
                             v.push(("Close".into(), Do::CloseAll(a)));
                         }
-                        self.open_menu(v, RAIL + 4, r.y);
+                        self.menu_beside(v, r);
                     }
                     (2, _) | (_, []) => self.start(&a),
                     (_, [(id, _)]) => self.act(if self.focus == Some(*id) { Do::Minimise(*id) } else { Do::Focus(*id) }),
-                    _ => self.open_menu(runs.into_iter().map(|(id, t)| (t, Do::Focus(id))).collect(), RAIL + 4, r.y),
+                    _ => self.menu_beside(runs.into_iter().map(|(id, t)| (t, Do::Focus(id))).collect(), r),
                 }
             }
         }
@@ -154,10 +169,10 @@ impl Desk {
     fn pop_rect(&self) -> Option<Rect> {
         let (w, h) = self.size;
         Some(match self.pop.as_ref()? {
-            Pop::Launcher(_) => Rect::new(RAIL + 6, 6, 640.min(w - RAIL - 18), 520.min(h - 18)),
+            Pop::Launcher(_) => self.beside(self.rail_place(&Hit::Programs), 640.min(self.work().w - 18), 520.min(self.work().h - 18)),
             Pop::Menu(m) => m.rect,
             Pop::Quick => self.quick_rect(),
-            Pop::Calendar(_) => Rect::new(RAIL + 6, h - 262, 262, 252),
+            Pop::Calendar(_) => self.beside(self.rail_place(&Hit::Clock), 262, 252),
             Pop::Question(q) => {
                 let n = wrap(&q.text, 340).len() as i32;
                 Rect::new((w - 380) / 2, h / 3 - 50, 380, 96 + 17 * n)
@@ -170,7 +185,23 @@ impl Desk {
     }
 
     fn quick_rect(&self) -> Rect {
-        Rect::new(RAIL + 6, (self.size.1 - 330).max(4), 300, 262)
+        self.beside(self.rail_place(&Hit::Status), 300, 262)
+    }
+
+    fn rail_place(&self, what: &Hit) -> Rect {
+        self.rail().into_iter().find(|(_, h)| h == what).map_or(Rect::default(), |(r, _)| r)
+    }
+
+    fn menu_beside(&mut self, items: Vec<(String, Do)>, at: Rect) {
+        self.open_menu(items, 0, 0);
+        if let Some(Pop::Menu(m)) = &self.pop {
+            let r = self.beside(at, m.rect.w, m.rect.h);
+            self.hurt_pop();
+            if let Some(Pop::Menu(m)) = &mut self.pop {
+                m.rect = r;
+            }
+            self.hurt_pop();
+        }
     }
 
     fn open_menu(&mut self, items: Vec<(String, Do)>, x: i32, y: i32) {
@@ -380,7 +411,7 @@ impl Desk {
                         if let Some(Pop::Launcher(l)) = &self.pop {
                             if let Some(id) = self.found(l).get(i).map(|a| a.id.clone()) {
                                 if b == 3 {
-                                    let pin = if self.pins.contains(&id) { ("Take out of the rail".into(), Do::Unpin(id.clone())) } else { ("Keep in the rail".into(), Do::Pin(id.clone())) };
+                                    let pin = if self.pins.contains(&id) { ("Take out of the dock".into(), Do::Unpin(id.clone())) } else { ("Keep in the dock".into(), Do::Pin(id.clone())) };
                                     self.open_menu(vec![("Open".into(), Do::Start(id)), pin], x, y);
                                 } else {
                                     self.end_pop();
@@ -536,9 +567,10 @@ impl Desk {
 
     // --- the desktop itself -----------------------------------------------------------------------
     fn icon_rect(&self, i: usize) -> Rect {
-        let rows = ((self.size.1 - 20) / 84).max(1);
+        let a = self.work();
+        let rows = ((a.h - 20) / 84).max(1);
         let i = i as i32;
-        Rect::new(RAIL + 12 + i / rows * 96, 12 + i % rows * 84, 88, 76)
+        Rect::new(a.x + 12 + i / rows * 96, a.y + 12 + i % rows * 84, 88, 76)
     }
 
     fn desktop_pressed(&mut self, b: u8, twice: bool) {
@@ -578,6 +610,9 @@ impl Desk {
 
     fn draw(&mut self, c: &mut Canvas) {
         let l = self.look;
+        if let Some(k) = &self.lock {
+            return k.draw(c, &self.wall, &l, &self.status);
+        }
         if let Some(m) = &self.modal {
             let t = &m.view;
             let (w, h) = (t.term.cols as i32 * CELL_W, t.term.rows as i32 * CELL_H);
@@ -588,7 +623,7 @@ impl Desk {
         // What lies wholly under a window is not drawn.
         let space = self.space;
         let clip = c.clip();
-        let bottom = self.windows.iter().rposition(|w| !w.minimised && w.space == space && w.rect.inset(2).and(clip) == clip);
+        let bottom = self.windows.iter().rposition(|w| !w.minimised && w.space == space && w.rect.inset(crate::gfx::radius().max(2)).and(clip) == clip);
         if bottom.is_none() {
             c.blit(&self.wall.px, self.wall.w, self.wall.h, 0, 0);
             self.draw_desktop(c, &l);
@@ -603,20 +638,26 @@ impl Desk {
             c.dither(r, l.accent, 5);
             c.frame(r, 3, l.accent);
         }
-        if clip.x < RAIL + 2 {
+        if self.rail_box().hits(clip) {
             self.draw_rail(c, &l);
         }
         if let Some(r) = self.pop_rect() {
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
+                c.shadow(r, corner(r), SHADOW, l.line);
+                let under = c.corners(r, corner(r));
                 self.raised(c, r, &l);
                 self.draw_pop(c, r, &l);
+                c.cut(&under, l.line);
             }
         } else {
             self.draw_tip(c, &l);
         }
         for (n, r) in self.notes.iter().zip(self.note_rects()) {
+            c.shadow(r, corner(r), SHADOW, l.line);
+            let under = c.corners(r, corner(r));
             self.raised(c, r, &l);
             c.fill(Rect::new(r.x + 2, r.y + 2, 5, r.h - 4), l.accent);
+            c.cut(&under, l.line);
             c.text(r.x + 15, r.y + 6, &n.title, l.accent);
             for (i, t) in n.lines.iter().enumerate() {
                 c.text(r.x + 15, r.y + 25 + 17 * i as i32, t, l.text);
@@ -624,18 +665,17 @@ impl Desk {
         }
     }
 
-    /// A panel with its outline, light edge and shadow.
+    /// A panel with its outline and light edge.
     fn raised(&self, c: &mut Canvas, r: Rect, l: &Look) {
-        c.checker(Rect::new(r.right(), r.y + SHADOW, SHADOW, r.h), l.line);
-        c.checker(Rect::new(r.x + SHADOW, r.bottom(), r.w - SHADOW, SHADOW), l.line);
         c.chip_line(r, l.line, l.panel);
-        c.fill(Rect::new(r.x + 2, r.y + 2, r.w - 4, 1), l.edge);
+        let k = corner(r).max(2);
+        c.fill(Rect::new(r.x + k, r.y + 2, r.w - 2 * k, 1), l.edge);
     }
 
     fn draw_desktop(&self, c: &mut Canvas, l: &Look) {
         for (i, k) in self.icons.iter().enumerate() {
             let r = self.icon_rect(i);
-            if !r.hits(c.clip()) || r.right() > self.size.0 {
+            if !r.hits(c.clip()) || r.right() > self.work().right() {
                 continue;
             }
             let on = self.icon_sel == Some(i);
@@ -653,15 +693,17 @@ impl Desk {
             }
         }
         // the weather and the news
-        let mut y = 14;
+        let a = self.work();
+        let mut y = a.y + 14;
         for (title, lines) in &self.tiles {
             let w = 280;
             let text: Vec<String> = lines.iter().flat_map(|t| { let mut v = wrap(t, w - 28); v.truncate(2); v }).take(14).collect();
-            let r = Rect::new(self.size.0 - w - 16, y, w, 34 + 17 * text.len() as i32);
-            if r.bottom() > self.size.1 - 10 {
+            let r = Rect::new(a.right() - w - 16, y, w, 34 + 17 * text.len() as i32);
+            if r.bottom() > a.bottom() - 10 {
                 break;
             }
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(c.clip()) {
+                c.shadow(r, corner(r), SHADOW, l.line);
                 self.raised(c, r, l);
                 c.text(r.x + 14, r.y + 7, title, l.accent);
                 for (i, t) in text.iter().enumerate() {
@@ -673,10 +715,18 @@ impl Desk {
     }
 
     fn draw_rail(&self, c: &mut Canvas, l: &Look) {
-        let h = self.size.1;
-        c.fill(Rect::new(0, 0, RAIL - 2, h), l.panel);
-        c.fill(Rect::new(RAIL - 3, 0, 1, h), l.edge);
-        c.fill(Rect::new(RAIL - 2, 0, 2, h), l.line);
+        let b = self.rail_box();
+        c.fill(b, l.panel);
+        // a light and a dark line towards the windows
+        let edge = |n: i32, w: i32| match self.side {
+            Side::Left => Rect::new(b.right() - n - w, 0, w, b.h),
+            Side::Right => Rect::new(b.x + n, 0, w, b.h),
+            Side::Top => Rect::new(0, b.bottom() - n - w, b.w, w),
+            Side::Bottom => Rect::new(0, b.y + n, b.w, w),
+        };
+        c.fill(edge(0, 2), l.line);
+        c.fill(edge(2, 1), l.edge);
+        let up = self.upright();
         let front = self.windows.iter().find(|w| Some(w.id) == self.focus).map(|w| w.app.clone());
         for (r, hit) in self.rail() {
             let over = self.hover_rail.as_ref() == Some(&hit);
@@ -684,25 +734,32 @@ impl Desk {
                 Hit::Programs => {
                     let open = matches!(self.pop, Some(Pop::Launcher(_)));
                     if open || over {
-                        c.chip(Rect::new(6, 6, 41, 38), if open { l.well } else { mix(l.panel, l.edge, 200) });
+                        c.chip(Rect::new(r.x + 6, r.y + if up { 6 } else { 8 }, 41, 38), if open { l.well } else { mix(l.panel, l.edge, 200) });
                     }
-                    icons::logo(c, 13, 13, 4, [l.accent, l.glow]);
-                    c.fill(Rect::new(8, 49, 37, 2), l.line);
+                    icons::logo(c, r.x + 13, r.y + if up { 13 } else { 15 }, 4, [l.accent, l.glow]);
+                    c.fill(if up { Rect::new(r.x + 8, 49, 37, 2) } else { Rect::new(55, r.y + 8, 2, 38) }, l.line);
                 }
                 Hit::App(a) => {
                     let runs = self.windows.iter().filter(|w| w.app == a).count() as i32;
                     let is = front.as_ref() == Some(&a);
-                    let b = Rect::new(r.x + 6, r.y + 1, 41, 40);
+                    let b = if up { Rect::new(r.x + 6, r.y + 1, 41, 40) } else { Rect::new(r.x + 1, r.y + 7, 40, 40) };
                     if is || over {
                         c.chip(b, if is { l.well } else { mix(l.panel, l.edge, 200) });
                     }
                     let (sign, cat) = self.app(&a).map(|k| (k.sign.clone(), k.cat.clone())).or_else(|| self.windows.iter().find(|w| w.app == a).map(|w| (w.sign.clone(), w.cat.clone())))
                         .unwrap_or_else(|| (a.chars().take(2).collect(), "more".into()));
-                    icons::draw(c, r.x + 11, r.y + 5, 2, &a, &sign, &cat);
+                    icons::draw(c, b.x + 4 + up as i32, b.y + 4, 2, &a, &sign, &cat);
                     // one mark at the edge for every window
                     let n = runs.min(4);
                     for i in 0..n {
-                        c.fill(Rect::new(0, r.y + PIN / 2 - n * 4 + 1 + i * 8, 4, 6), if is { l.accent } else { l.dim });
+                        let k = PIN / 2 - n * 4 + 1 + i * 8;
+                        let q = match self.side {
+                            Side::Left => Rect::new(0, r.y + k, 4, 6),
+                            Side::Right => Rect::new(r.right() - 4, r.y + k, 4, 6),
+                            Side::Top => Rect::new(r.x + k, 0, 6, 4),
+                            Side::Bottom => Rect::new(r.x + k, r.bottom() - 4, 6, 4),
+                        };
+                        c.fill(q, if is { l.accent } else { l.dim });
                     }
                 }
                 Hit::Space(n) => {
@@ -715,21 +772,23 @@ impl Desk {
                 }
                 Hit::Status => {
                     if over {
-                        c.chip(Rect::new(3, r.y, RAIL - 8, r.h), mix(l.panel, l.edge, 200));
+                        c.chip(Rect::new(r.x + 3, r.y + if up { 0 } else { 6 }, 48, if up { r.h } else { 42 }), mix(l.panel, l.edge, 200));
                     }
-                    self.draw_status(c, 6, r.y + 9, l);
+                    self.draw_status(c, r.x + 6, r.y + if up { 9 } else { 20 }, l);
                 }
                 Hit::Clock => {
                     if over {
-                        c.chip(Rect::new(3, r.y, RAIL - 8, r.h - 3), mix(l.panel, l.edge, 200));
+                        c.chip(if up { Rect::new(r.x + 3, r.y, 48, r.h - 3) } else { Rect::new(r.x + 2, r.y + 3, r.w - 6, r.h - 6) }, mix(l.panel, l.edge, 200));
                     }
                     let t = sys::now();
                     for (i, n) in [t.hour, t.min].into_iter().enumerate() {
                         let s = format!("{:02}", n);
-                        c.text_big((RAIL - 2 - 2 * text_width(&s)) / 2, r.y + 2 + 28 * i as i32, &s, if i == 0 { l.text } else { l.accent }, 2);
+                        let tw = 2 * text_width(&s);
+                        let (x, y) = if up { (r.x + (r.w - tw) / 2, r.y + 2 + 28 * i as i32) } else { (if i == 0 { r.x + r.w / 2 - tw - 4 } else { r.x + r.w / 2 + 4 }, r.y + 3) };
+                        c.text_big(x, y, &s, if i == 0 { l.text } else { l.accent }, 2);
                     }
                     let s = format!("{} {}", &DAYS[t.weekday.clamp(0, 6) as usize][..2], t.day);
-                    c.text_center(Rect::new(0, h - 24, RAIL - 2, 16), &s, l.dim);
+                    c.text_center(Rect::new(r.x, r.bottom() - if up { 24 } else { 20 }, r.w, 16), &s, l.dim);
                 }
             }
         }
@@ -783,7 +842,8 @@ impl Desk {
             }
         };
         let t = fit(&t, 200);
-        let b = Rect::new(RAIL + 5, r.y + (r.h - 24) / 2, text_width(&t) + 18, 24);
+        let w = text_width(&t) + 18;
+        let b = self.beside(if self.upright() { Rect::new(r.x, r.y + (r.h - 24) / 2, w, 24) } else { Rect::new(r.x + (r.w - w) / 2, r.y, w, 24) }, w, 24);
         c.chip_line(b, l.line, l.accent);
         c.text(b.x + 9, b.y + 4, &t, l.on_accent);
     }
@@ -936,7 +996,7 @@ impl Desk {
         let e = match self.drag {
             Some(Drag::Size { edges, .. }) => edges,
             Some(_) => return 0,
-            None if self.pop.is_some() || self.pointer.0 < RAIL => return 0,
+            None if self.pop.is_some() || self.rail_box().contains(self.pointer.0, self.pointer.1) => return 0,
             None => match self.at(self.pointer.0, self.pointer.1) {
                 Some((_, Part::Edge(e))) => e,
                 _ => return 0,
@@ -950,11 +1010,15 @@ impl Desk {
         }
     }
 
+    fn pointer_size(&self) -> i32 {
+        self.settings.int("pointer", 1).clamp(1, 5)
+    }
+
     /// Draw the pointer on `c`; gives the place it takes.
     fn draw_pointer(&self, c: &mut Canvas, shape: u8) -> Rect {
         let art = [ARROW, WIDE, WIDE, SLOPE, SLOPE][shape as usize];
         let (w, h) = (art.lines().map(str::len).max().unwrap_or(1) as i32, art.lines().count() as i32);
-        let n = if self.settings.get("pointer", "") == "large" { 2 } else { 1 };
+        let n = self.pointer_size();
         let (x, y) = self.pointer;
         let (tw, th) = if shape == 2 { (h, w) } else { (w, h) };
         let o = if shape == 0 { (x, y) } else { (x - tw * n / 2, y - th * n / 2) };
@@ -974,9 +1038,10 @@ impl Desk {
         let mut todo = self.compose();
         let shape = self.shape();
         let mut c = std::mem::replace(&mut self.canvas, Canvas::new(1, 1));
-        let hide = self.modal.as_ref().is_some();
+        let hide = self.modal.is_some() || self.lock.is_some();
         // The screen keeps no pointer of its own: put back what is under it after.
-        let near = Rect::new(self.pointer.0 - 40, self.pointer.1 - 40, 80, 80).and(self.all());
+        let n = 20 * self.pointer_size();
+        let near = Rect::new(self.pointer.0 - n, self.pointer.1 - n, 2 * n, 2 * n).and(self.all());
         let under: Vec<Color> = (near.y..near.bottom()).flat_map(|y| (y * c.w + near.x) as usize..(y * c.w + near.right()) as usize).map(|i| c.px[i]).collect();
         let now = if hide { Rect::default() } else { self.draw_pointer(&mut c, shape) };
         if (now, shape) != self.shown {
@@ -993,8 +1058,14 @@ impl Desk {
 
     /// The text of the window in front (for the tests).
     pub fn dump(&mut self) -> String {
+        if let Some(k) = &self.lock {
+            return k.dump();
+        }
         if let Some(m) = &self.modal {
             return m.view.term.dump();
+        }
+        if let Some(n) = self.focused().and_then(|w| w.native()) {
+            return n.dump();
         }
         self.focused().and_then(|w| w.term()).map_or(String::new(), |t| t.term.dump())
     }

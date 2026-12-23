@@ -1540,6 +1540,20 @@ settings_items() {
         Tasks      "Task manager"                  "htop: F9 ends a task, F10 closes" \
         About      "About this computer"           "Processor, memory, disk and version"
     )
+    # Megabyte: its own page for colours, wallpaper, dock, corners and pointer
+    # takes the place of the text-mode desktop's pages.
+    if [ -n "${KB_MEGABYTE:-}" ]; then
+        local k=() i
+        for ((i = 0; i < ${#items[@]}; i += 3)); do
+            case ${items[i]} in
+                Windows | Pointer | Desktop | Display) continue ;;
+                Wallpaper) k+=(Looks "Looks" "Colours, accent, wallpaper, the dock's place, round corners, pointer size") ;;
+                Appearance) k+=(Appearance "Terminal colours" "The 16 colours of the terminal and other text windows") ;;
+                *) k+=("${items[@]:i:3}") ;;
+            esac
+        done
+        items=("${k[@]}")
+    fi
     # Parental controls, when downloaded (kbutils dl parentalctl).
     [ -x /usr/lib/kilobyte-parentalctl/parentalctl ] &&
         items+=(Parental "Parental controls" "Time limits, bedtimes, programs and the Internet for children")
@@ -1596,6 +1610,7 @@ while true; do
         Network)    network_panel ;;
         Appearance) appearance_panel ;;
         Wallpaper)  wallpaper_panel ;;
+        Looks)      /usr/bin/megabyte --start mb:looks ;;
         Pointer)    pointer_panel ;;
         Display)    display_panel ;;
         Access)     access_panel ;;

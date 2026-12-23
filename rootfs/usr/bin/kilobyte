@@ -323,6 +323,11 @@ run_app() {
         kb_msg "Kilobyte" "A parent turned this program off for you." 7 50
         return
     fi
+    # Megabyte has its own program for some of them: in this window, please.
+    if [ -n "${KB_MEGABYTE:-}" ] && [ -n "${KB_WIN:-}" ] && [ -x /usr/bin/megabyte ]; then
+        /usr/bin/megabyte --native "$id" "$@"
+        [ $? -ne 125 ] && return
+    fi
     case $id in
         Editor)      run_editor "$@" ;;
         Spreadsheet) run_spreadsheet "$@" ;;

@@ -198,6 +198,8 @@ pub struct Form {
     body: Rect,
     /// A small box over what the program showed before.
     card: bool,
+    /// Over what is drawn already.
+    glass: bool,
     under: Option<Box<Form>>,
     answer: Option<(i32, String)>,
     /// Answered: the program is at work.
@@ -328,6 +330,7 @@ impl Form {
             rows: 1,
             body: Rect::default(),
             card,
+            glass: false,
             under: None,
             answer: None,
             waiting: None,
@@ -335,7 +338,7 @@ impl Form {
             typed: (String::new(), Instant::now()),
             drag: false,
         };
-        if matches!(f.kind, Kind::Info) {
+        if matches!(f.kind, Kind::Info | Kind::Gauge(_)) {
             f.answer = Some((0, String::new()));
         }
         f.read_folder();
@@ -360,9 +363,24 @@ impl Form {
             self.card = true;
         }
         if self.card {
-            self.under = page;
+            self.under = page.map(|mut p| {
+                p.waiting = None;
+                p
+            });
         }
         self
+    }
+
+    /// For a program that asks something itself: over its own picture.
+    pub fn on_top(mut self) -> Form {
+        self.glass = true;
+        self
+    }
+    /// Start in the field for the name, not in the list of files.
+    pub fn type_name(&mut self) {
+        if let Kind::Pick { typing, .. } = &mut self.kind {
+            *typing = true;
+        }
     }
 
     /// News for a gauge.
@@ -458,8 +476,9 @@ impl Form {
                 let f = format.replace("%T", "%H:%M:%S");
                 f.replace("%H", &format!("{:02}", v[0])).replace("%M", &format!("{:02}", v[1])).replace("%S", &format!("{:02}", v[2]))
             }
-            Kind::Pick { dir, name, folders, .. } => {
-                let n = name.get();
+            // (a folder: the one the bar is on, or else the one that is shown)
+            Kind::Pick { dir, name, folders, list, .. } => {
+                let n = if *folders { list.get(self.cur).filter(|e| e.name != "..").map_or(String::new(), |e| e.name.clone()) } else { name.get() };
                 if n.starts_with('/') {
                     return n;
                 }
@@ -637,6 +656,7 @@ impl Form {
                 u.draw_page(c, r, l, false);
                 c.shade(r, l.line, 120);
             }
+            None if self.glass => c.shade(r, l.line, 120),
             None => {
                 c.fill(r, l.panel);
                 c.dither(Rect::new(r.x, r.bottom() - 48, r.w, 48), mix(l.panel, l.line, 50), 4);
@@ -822,7 +842,6 @@ impl Form {
 
     fn draw_body(&mut self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
         self.body = r;
-        let btn = self.btn;
         match &mut self.kind {
             Kind::Gauge(p) => meter(c, Rect::new(r.x, r.y, r.w - 52, 22), *p, 100, l),
             Kind::Input(f) => f.draw(c, Rect::new(r.x, r.y, r.w, 30), l, active),
@@ -883,7 +902,6 @@ impl Form {
         if let Kind::Gauge(p) = &self.kind {
             c.text(r.right() - 42, r.y + 3, &format!("{}%", p), l.text);
         }
-        let _ = btn;
     }
 
     fn move_button(&mut self, n: i32) {
@@ -1136,6 +1154,7 @@ impl Native for Form {
             Sym::Left => self.move_button(-1),
             Sym::Right => self.move_button(1),
             Sym::Char(' ') if self.mark() => {}
+            Sym::Char(' ') if matches!(self.kind, Kind::Pick { folders: true, .. }) => self.go(),
             Sym::Char(' ') if self.count() == 0 => self.press(),
             Sym::Backspace if matches!(self.kind, Kind::Pick { .. }) => self.enter(".."),
             Sym::Char(c) if k.mods & (CTRL | ALT) == 0 => {
@@ -1345,7 +1364,8 @@ mod tests {
         assert_eq!(keys(&mut f, "down enter"), Some((0, format!("{}sub/b.txt", p))));
         let mut f = form(&["--fselect", &p, "0", "0"]).unwrap();
         assert_eq!(keys(&mut f, "tab n e w enter"), Some((0, format!("{}new", p))));
-        assert_eq!(keys(&mut form(&["--dselect", &p, "0", "0"]).unwrap(), "down enter tab tab tab"), None);
+        assert_eq!(keys(&mut form(&["--dselect", &p, "0", "0"]).unwrap(), "down enter"), Some((0, format!("{}sub/", p))));
+        assert_eq!(keys(&mut form(&["--dselect", &p, "0", "0"]).unwrap(), "down space enter"), Some((0, format!("{}sub/", p))));
         std::fs::remove_dir_all(d).unwrap();
     }
 

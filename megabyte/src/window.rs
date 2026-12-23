@@ -1,13 +1,15 @@
 //! A window: its frame, and in it either a terminal with a text-mode program
 //! or one of the desktop's own programs.
-use crate::gfx::{luma, mix, Canvas, Color, Rect};
+use crate::gfx::{corner, luma, mix, Canvas, Color, Rect};
 use crate::icons;
 use crate::keys::Key;
 use crate::look::Look;
 use crate::natives::Native;
 use crate::sys::{self, Map, Pty};
 use crate::term::{self, index_colour, Cell, Paint, Term};
+use std::io::Write;
 use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
 
 pub const CELL_W: i32 = 8;
 pub const CELL_H: i32 = 16;
@@ -64,7 +66,27 @@ impl Pixels {
     }
 }
 
+/// A form or another of the desktop's own programs in a terminal's place, for
+/// the program that runs in it.
+pub struct Over {
+    pub native: Box<dyn Native>,
+    /// Who waits for the answer; none: it was given.
+    pub reply: Option<UnixStream>,
+    pub pid: u32,
+}
+
+impl Over {
+    pub fn answer(&mut self, code: i32, text: &str) {
+        if let Some(mut s) = self.reply.take() {
+            let _ = s.write_all(format!("{}\n{}", code, text).as_bytes());
+        }
+    }
+}
+
 pub struct TermView {
+    pub over: Option<Over>,
+    /// Something was printed (until then the window is just empty).
+    pub seen: bool,
     pub term: Term,
     pub pty: Option<Pty>,
     out: Vec<u8>,
@@ -86,7 +108,7 @@ impl TermView {
         if let Err(e) = &pty {
             term.feed(format!("\r\n  {} could not be started: {}\r\n", argv.first().map_or("", |s| s), e).as_bytes());
         }
-        TermView { term, pty: pty.ok(), out: vec![], up: 0, sel: None, pix: None, ended: false }
+        TermView { over: None, seen: true,  term, pty: pty.ok(), out: vec![], up: 0, sel: None, pix: None, ended: false }
     }
 
     pub fn fd(&self) -> Option<RawFd> {
@@ -368,6 +390,14 @@ impl Window {
         }
     }
 
+    /// The desktop's own program in it, if one is in sight.
+    pub fn native(&mut self) -> Option<&mut Box<dyn Native>> {
+        match &mut self.body {
+            Body::Native(n) => Some(n),
+            Body::Term(t) => t.over.as_mut().map(|o| &mut o.native),
+        }
+    }
+
     pub fn term(&mut self) -> Option<&mut TermView> {
         match &mut self.body {
             Body::Term(t) => Some(t),
@@ -380,9 +410,11 @@ impl Window {
         if !self.with_shadow().hits(c.clip()) {
             return;
         }
-        c.checker(Rect::new(r.right(), r.y + SHADOW, SHADOW, r.h), l.line);
-        c.checker(Rect::new(r.x + SHADOW, r.bottom(), r.w - SHADOW, SHADOW), l.line);
-        c.chip(r, l.line);
+        // (a window that fills a side of the screen keeps square corners)
+        let rad = if self.restore.is_some() { 0 } else { corner(r) };
+        c.shadow(r, rad, SHADOW, l.line);
+        let under = c.corners(r, rad);
+        c.round(r, rad, l.line);
         let bar = Rect::new(r.x + 2, r.y + 2, r.w - 4, TITLE_H);
         if bar.hits(c.clip()) {
             let tint = if active { l.accent } else { l.idle };
@@ -408,7 +440,7 @@ impl Window {
                 let on = hover == Some(*p);
                 let (face, sign) = if on && *p == Part::Close { (0xe0455a, 0xffffff) } else if on { (l.text, l.panel) } else { (l.panel, l.text) };
                 c.chip(b, l.line);
-                c.fill(b.inset(2), face);
+                c.chip_in(b, 2, face);
                 let (x, y) = (b.x + 5, b.y + 4);
                 match p {
                     Part::Close => {
@@ -435,11 +467,16 @@ impl Window {
         let old = c.push_clip(i);
         if !c.clip().empty() {
             match &mut self.body {
-                Body::Term(t) => t.draw(c, i, theme, active),
+                Body::Term(t) => match &mut t.over {
+                    Some(o) => o.native.draw(c, i, l),
+                    None if !t.seen => c.fill(i, l.panel),
+                    None => t.draw(c, i, theme, active),
+                },
                 Body::Native(n) => n.draw(c, i, l),
             }
         }
         c.set_clip(old);
+        c.cut(&under, l.line);
     }
 }
 

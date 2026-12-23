@@ -1,6 +1,6 @@
 //! How the desktop looks: its colours, its wallpapers and its settings
 //! (~/.config/megabyte/settings, KEY=VALUE lines).
-use crate::gfx::{mix, Canvas, Color, Rect, BAYER};
+use crate::gfx::{luma, mix, Canvas, Color, Rect, BAYER};
 use crate::term::VGA_COLOURS;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -54,6 +54,36 @@ pub const LOOKS: [Look; 5] = [
 
 pub fn look(id: &str) -> Look {
     *LOOKS.iter().find(|l| l.id == id).unwrap_or(&LOOKS[0])
+}
+
+/// The look of the settings, with an accent colour of one's own.
+pub fn chosen(s: &Settings) -> Look {
+    let mut l = look(&s.get("look", "dusk"));
+    if let Ok(c) = u32::from_str_radix(&s.get("accent", ""), 16) {
+        l.accent = c & 0xffffff;
+        l.on_accent = if luma(l.accent) > 115 { 0x1b1726 } else { 0xffffff };
+    }
+    l
+}
+
+/// Accent colours to choose from.
+pub const ACCENTS: [Color; 12] = [0xff7a59, 0xf5c542, 0x8fcf4a, 0x3fb68b, 0x2fb3c9, 0x4a86f0, 0x7a6af5, 0xb56cf0, 0xe860a8, 0xe0455a, 0xa9744a, 0x9aa3b8];
+
+/// The colour at a place of the colour field: hue across, light to dark down.
+pub fn field_colour(x: i32, w: i32, y: i32, h: i32) -> Color {
+    let hue = x * 1536 / w.max(1);
+    let up = (hue % 256) as u32;
+    let (r, g, b) = match hue / 256 {
+        0 => (255, up, 0),
+        1 => (255 - up, 255, 0),
+        2 => (0, 255, up),
+        3 => (0, 255 - up, 255),
+        4 => (up, 0, 255),
+        _ => (255, 0, 255 - up),
+    };
+    let c = r << 16 | g << 8 | b;
+    let t = y * 400 / h.max(1);
+    if t < 170 { mix(c, 0xffffff, (170 - t) as u32) } else { mix(c, 0, (t - 170) as u32 * 3 / 4) }
 }
 
 /// A program's colour, by its category in the Programs menu.

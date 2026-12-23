@@ -1,0 +1,5 @@
+#!/bin/bash
+# In Megabyte sudo asks for the password with this: a form instead of a prompt.
+exec 2>&1
+exec /usr/bin/megabyte --dialog --title " Administrator " --ok-label "Continue" \
+    --passwordbox "This needs administrator rights.\n\nYour password:" 0 0

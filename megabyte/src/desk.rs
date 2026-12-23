@@ -1,15 +1,17 @@
-//! The desktop: windows on four workspaces, the rail at the left with the
+//! The desktop: windows on four workspaces, the rail at a side with the
 //! programs, the Programs panel, menus, notes and what programs ask for.
 use crate::console::Input;
-use crate::gfx::{fit, mix, text_width, wrap, Canvas, Color, Rect};
+use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
+use crate::form::Form;
 use crate::icons;
 use crate::json::Json;
+use crate::lock::Lock;
 use crate::keys::{Key, Sym, ALT, CTRL, SHIFT, SUPER};
-use crate::look::{home, kilobyte_setting, look, theme_colours, wallpaper, Look, Settings};
-use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, Picture};
+use crate::look::{home, chosen, kilobyte_setting, theme_colours, wallpaper, Look, Settings};
+use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, Native, Picture};
 use crate::png;
 use crate::sys;
-use crate::window::{outer, Body, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, SHADOW};
+use crate::window::{outer, Body, Over, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, SHADOW};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -55,6 +57,14 @@ pub fn read_table(text: &str) -> Vec<App> {
         }
     }
     v
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Side {
+    Left,
+    Top,
+    Right,
+    Bottom,
 }
 
 /// Results of work done beside the desktop.
@@ -176,6 +186,7 @@ pub struct Desk {
     look: Look,
     theme: [u32; 16],
     settings: Settings,
+    side: Side,
     wall: Canvas,
     wall_picture: Option<(String, Picture)>,
     /// From the bottom to the top; those of every workspace.
@@ -207,6 +218,7 @@ pub struct Desk {
     battery_told: bool,
     shown_time: (i32, i32),
     modal: Option<Modal>,
+    lock: Option<Lock>,
     modal_wait: bool,
     last_input: Instant,
     jobs: (Sender<Job>, Receiver<Job>),
@@ -227,13 +239,15 @@ fn clipboard_file() -> PathBuf {
 impl Desk {
     pub fn new(w: i32, h: i32, sock_path: PathBuf) -> Desk {
         let settings = Settings::load();
-        let l = look(&settings.get("look", "dusk"));
+        let l = chosen(&settings);
+        crate::gfx::set_radius(settings.int("corners", 2));
+        let side = side_of(&settings);
         let _ = std::fs::remove_file(&sock_path);
         let sock = sys::private(|| UnixListener::bind(&sock_path)).ok();
         if let Some(s) = &sock {
             let _ = s.set_nonblocking(true);
         }
-        let pins = settings.get("pins", "mb:files Web Editor Terminal Music mb:paint Settings").split_whitespace().map(String::from).collect();
+        let pins = settings.get("pins", "mb:files Web Editor Terminal Music mb:paint Settings").split_whitespace().map(|p| natives::instead(p).unwrap_or(p).to_string()).collect();
         let now = Instant::now();
         let mut d = Desk {
             canvas: Canvas::new(w, h),
@@ -244,6 +258,7 @@ impl Desk {
             wall: Canvas::new(1, 1),
             wall_picture: None,
             settings,
+            side,
             windows: vec![],
             focus: None,
             space: 0,
@@ -272,6 +287,7 @@ impl Desk {
             battery_told: false,
             shown_time: (-1, -1),
             modal: None,
+            lock: None,
             modal_wait: false,
             last_input: now,
             jobs: channel(),
@@ -294,7 +310,47 @@ impl Desk {
     }
     /// Where windows go: everything but the rail.
     fn work(&self) -> Rect {
-        Rect::new(RAIL, 0, self.size.0 - RAIL, self.size.1)
+        let (w, h) = self.size;
+        match self.side {
+            Side::Left => Rect::new(RAIL, 0, w - RAIL, h),
+            Side::Right => Rect::new(0, 0, w - RAIL, h),
+            Side::Top => Rect::new(0, RAIL, w, h - RAIL),
+            Side::Bottom => Rect::new(0, 0, w, h - RAIL),
+        }
+    }
+    fn rail_box(&self) -> Rect {
+        let (w, h) = self.size;
+        match self.side {
+            Side::Left => Rect::new(0, 0, RAIL, h),
+            Side::Right => Rect::new(w - RAIL, 0, RAIL, h),
+            Side::Top => Rect::new(0, 0, w, RAIL),
+            Side::Bottom => Rect::new(0, h - RAIL, w, RAIL),
+        }
+    }
+    fn upright(&self) -> bool {
+        matches!(self.side, Side::Left | Side::Right)
+    }
+    /// The place for something `w` x `h` next to the rail, beside `at`.
+    fn beside(&self, at: Rect, w: i32, h: i32) -> Rect {
+        let b = self.rail_box();
+        let (x, y) = match self.side {
+            Side::Left => (b.right() + 6, at.y),
+            Side::Right => (b.x - 6 - w, at.y),
+            Side::Top => (at.x, b.bottom() + 6),
+            Side::Bottom => (at.x, b.y - 6 - h),
+        };
+        let a = self.all();
+        Rect::new(x.min(a.w - w - 6).max(if self.upright() { 0 } else { 6 }), y.min(a.h - h - 6).max(if self.upright() { 6 } else { 0 }), w, h)
+    }
+
+    /// Windows go where there is room for them now.
+    fn fit_windows(&mut self) {
+        let a = self.work();
+        for win in &mut self.windows {
+            let r = win.rect;
+            let r = if win.restore.is_some() { a } else { Rect::new(r.x.min(a.right() - 80).max(a.x), r.y.min(a.bottom() - 60).max(a.y), r.w.min(a.w), r.h.min(a.h)) };
+            win.place(r);
+        }
     }
 
     /// The screen has another size (or its pixels have).
@@ -303,12 +359,7 @@ impl Desk {
         self.size = (w, h);
         self.pointer = (self.pointer.0.min(w - 1), self.pointer.1.min(h - 1));
         self.make_wall();
-        let a = self.work();
-        for win in &mut self.windows {
-            let r = win.rect;
-            let r = if win.restore.is_some() { a } else { Rect::new(r.x.min(w - 80).max(RAIL), r.y.min(h - 60).max(0), r.w.min(a.w), r.h.min(a.h)) };
-            win.place(r);
-        }
+        self.fit_windows();
         if let Some(m) = &mut self.modal {
             m.view.resize(w / CELL_W, h / CELL_H);
         }
@@ -340,7 +391,7 @@ impl Desk {
         self.damage = vec![self.all()];
     }
     fn hurt_rail(&mut self) {
-        self.hurt(Rect::new(0, 0, RAIL + 2, self.size.1));
+        self.hurt(self.rail_box());
     }
     fn hurt_window(&mut self, id: u32) {
         if let Some(r) = self.win(id).map(|w| w.with_shadow()) {
@@ -454,7 +505,8 @@ impl Desk {
         let (cols, rows) = (cols.min(most.0), rows.min(most.1));
         let rect = self.spot(cols * CELL_W, rows * CELL_H);
         let home = home().display().to_string();
-        let view = TermView::new(argv, &self.env(self.next_id), Some(cwd.unwrap_or(&home)), cols, rows);
+        let mut view = TermView::new(argv, &self.env(self.next_id), Some(cwd.unwrap_or(&home)), cols, rows);
+        view.seen = app == "Terminal" || !argv.iter().any(|a| a == "--app");
         let id = self.add(app, title.into(), rect, Body::Term(Box::new(view)));
         if cols == most.0 && rows == most.1 {
             self.maximise(id);
@@ -467,7 +519,7 @@ impl Desk {
         let again = self.windows.iter().find(|w| {
             w.app == id
                 && match &w.body {
-                    Body::Native(n) => !matches!(id, "mb:files" | "mb:view" | "mb:paint") || (path.is_some() && n.shows().as_deref() == path),
+                    Body::Native(n) => !matches!(id, "mb:files" | "mb:view" | "mb:paint" | "mb:edit") || (path.is_some() && n.shows().as_deref() == path),
                     _ => false,
                 }
         });
@@ -485,11 +537,24 @@ impl Desk {
         self.apps.iter().find(|a| a.id == id)
     }
 
+    /// The desktop's own program for it, if there is one and it may be used.
+    fn native_for(&self, id: &str) -> Option<String> {
+        let n = natives::instead(id).unwrap_or(id);
+        let theirs = natives::INSTEAD.iter().find(|(_, m)| *m == n).map(|(k, _)| *k);
+        // another editor and so on, chosen in Settings
+        let kind = match n { "mb:files" => "files", "mb:edit" => "editor", "mb:music" => "music", _ => "" };
+        let other = !kind.is_empty() && kilobyte_setting("defaults").is_some_and(|d| d.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k == kind && !v.is_empty() && v != "kilobyte"));
+        let off = theirs.is_some() && self.app(n).is_none();
+        (n.starts_with("mb:") && !other && !off).then(|| n.to_string())
+    }
+
     /// Start a program of the Programs menu.
     pub fn start(&mut self, id: &str) {
-        if id.starts_with("mb:") {
-            return self.open_native(id, None);
+        if let Some(n) = self.native_for(id) {
+            return self.open_native(&n, None);
         }
+        // (one that was turned off, by a parent for example: Kilobyte says so)
+        let id = natives::INSTEAD.iter().find(|(_, n)| *n == id).map_or(id, |(k, _)| *k);
         let (name, size) = self.app(id).map_or((id.to_string(), "M".to_string()), |a| (a.name.clone(), a.size.clone()));
         match id {
             "Shutdown" => return self.ask_power("poweroff"),
@@ -521,6 +586,15 @@ impl Desk {
             k => k,
         };
         self.open_term(app, &name, "L", &argv, None);
+    }
+
+    /// Close it, unless it has something that is not saved.
+    fn wish_close(&mut self, id: u32) {
+        if self.win(id).and_then(|w| w.native()).is_some_and(|n| !n.closing()) {
+            self.set_focus(Some(id));
+            return self.hurt_window(id);
+        }
+        self.close(id);
     }
 
     fn close(&mut self, id: u32) {
@@ -599,10 +673,10 @@ impl Desk {
         match d {
             Do::Start(a) => self.start(&a),
             Do::Focus(id) => self.set_focus(Some(id)),
-            Do::Close(id) => self.close(id),
+            Do::Close(id) => self.wish_close(id),
             Do::CloseAll(app) => {
                 for id in self.windows.iter().filter(|w| w.app == app).map(|w| w.id).collect::<Vec<_>>() {
-                    self.close(id);
+                    self.wish_close(id);
                 }
             }
             Do::Minimise(id) => {
@@ -643,12 +717,16 @@ impl Desk {
             Do::Copy(id) => self.copy_from(id),
             Do::Paste(id) => {
                 let t = self.clip.clone();
+                if let Some(n) = self.win(id).and_then(|w| w.native()) {
+                    n.paste(&t);
+                    return self.hurt_window(id);
+                }
                 if let Some(v) = self.win(id).and_then(|w| w.term()) {
                     v.paste(&t);
                 }
             }
             Do::Native(id, a) => {
-                if let Some(Body::Native(n)) = self.win(id).map(|w| &mut w.body) {
+                if let Some(n) = self.win(id).and_then(|w| w.native()) {
                     n.menu(&a);
                 }
                 self.hurt_window(id);
@@ -676,14 +754,30 @@ impl Desk {
     }
 
     fn native_asks(&mut self, id: u32) {
-        let Some(Body::Native(n)) = self.win(id).map(|w| &mut w.body) else { return };
+        self.answers_of(id);
+        let Some(n) = self.win(id).and_then(|w| w.native()) else { return };
         for a in n.asks() {
             match a {
                 Ask::Open(p, choose) => self.open(&p, choose),
                 Ask::Start(a) => self.start(&a),
                 Ask::Note(t, x) => self.note(&t, &x, 6),
                 Ask::Clip(t) => self.set_clip(t),
-                Ask::Close => self.close(id),
+                Ask::Paste => {
+                    let t = self.clip.clone();
+                    if let Some(n) = self.win(id).and_then(|w| w.native()) {
+                        n.paste(&t);
+                    }
+                }
+                Ask::Close => match self.win(id).and_then(|w| w.term()) {
+                    // only what lies over the terminal; its program goes on
+                    Some(t) => {
+                        if let Some(mut o) = t.over.take() {
+                            o.answer(0, "");
+                        }
+                        self.hurt_window(id);
+                    }
+                    None => self.close(id),
+                },
                 Ask::Menu(v) => {
                     let items = v.into_iter().map(|(t, a)| (t, Do::Native(id, a))).collect();
                     self.open_menu(items, self.pointer.0, self.pointer.1);
@@ -694,8 +788,15 @@ impl Desk {
                         "scale" => self.wants.push(Want::Rescale(v.parse().unwrap_or(0))),
                         "speed" => self.wants.push(Want::Speed(v.parse().unwrap_or(1))),
                         _ => {
-                            self.look = look(&self.settings.get("look", "dusk"));
-                            self.make_wall();
+                            self.look = chosen(&self.settings);
+                            crate::gfx::set_radius(self.settings.int("corners", 2));
+                            if self.side != side_of(&self.settings) {
+                                self.side = side_of(&self.settings);
+                                self.fit_windows();
+                            }
+                            if matches!(k, "look" | "wallpaper" | "picture") {
+                                self.make_wall();
+                            }
                             self.hurt_all();
                         }
                     }
@@ -706,6 +807,18 @@ impl Desk {
             if let Body::Native(n) = &w.body {
                 w.title = n.title();
             }
+        }
+    }
+
+    /// A form was answered: tell the program that asked.
+    fn answers_of(&mut self, id: u32) {
+        let Some(o) = self.win(id).and_then(|w| w.term()).and_then(|t| t.over.as_mut()) else { return };
+        if let Some((code, text)) = o.native.answer() {
+            if let Some(f) = o.native.as_form() {
+                f.wait();
+            }
+            o.answer(code, &text);
+            self.hurt_window(id);
         }
     }
 
@@ -815,11 +928,11 @@ impl Desk {
     }
 
     fn note_rects(&self) -> Vec<Rect> {
-        let mut y = 10;
+        let mut y = self.work().y + 10;
         self.notes
             .iter()
             .map(|n| {
-                let r = Rect::new(self.size.0 - NOTE_W - 14, y, NOTE_W, 34 + 17 * n.lines.len() as i32);
+                let r = Rect::new(self.work().right() - NOTE_W - 14, y, NOTE_W, 34 + 17 * n.lines.len() as i32);
                 y += r.h + 10;
                 r
             })
@@ -840,6 +953,12 @@ impl Desk {
     }
 
     fn copy_from(&mut self, id: u32) {
+        if let Some(n) = self.win(id).and_then(|w| w.native()) {
+            if let Some(t) = n.copy() {
+                self.set_clip(t);
+            }
+            return;
+        }
         if let Some(v) = self.win(id).and_then(|w| w.term()) {
             if let Some((a, b)) = v.sel {
                 let t = v.term.text_between(a, b, v.up);
@@ -862,14 +981,16 @@ impl Desk {
     }
 
     pub fn lock(&mut self, reply: Option<UnixStream>) {
-        if self.modal.as_ref().is_some_and(|m| !m.saver) {
-            return;
+        if self.lock.is_none() {
+            self.pop = None;
+            self.drag = None;
+            self.lock = Some(Lock::new(reply));
+            self.hurt_all();
         }
-        self.modal(&["python3".into(), format!("{}/py/lock.py", LIB)], reply, false);
     }
 
     fn idle(&mut self) {
-        if self.modal.is_some() || !self.kilobyte {
+        if self.modal.is_some() || self.lock.is_some() || !self.kilobyte {
             return;
         }
         let mode = kilobyte_setting("saver-mode").filter(|m| !m.is_empty()).unwrap_or("random".into());
@@ -922,12 +1043,51 @@ impl Desk {
                 if argv.is_empty() {
                     return Some("1".into());
                 }
-                let app = argv.iter().position(|a| a == "--app").and_then(|i| argv.get(i + 1)).cloned().unwrap_or_default();
+                let at = argv.iter().position(|a| a == "--app");
+                let app = at.and_then(|i| argv.get(i + 1)).cloned().unwrap_or_default();
                 let cwd = j.get("cwd").text();
+                let file = at.and_then(|i| argv.get(i + 2)).map(|f| Path::new(&cwd).join(f));
+                if let Some(n) = self.native_for(&app).filter(|n| natives::takes(n, file.as_deref())) {
+                    self.open_native(&n, file.as_deref());
+                    return Some("0".into());
+                }
                 let title = j.get("title").text();
                 let app = if app.is_empty() { title.clone() } else { app };
                 self.open_term(&app, &title, &j.get("size").text(), &argv, Some(&cwd));
             }
+            // forms and programs of the desktop's own in a terminal's window
+            "dialog" | "native" => {
+                let cwd = PathBuf::from(j.get("cwd").text());
+                let native: Box<dyn Native> = if j.get("run").text() == "dialog" {
+                    let Some(mut f) = Form::parse(&j.get("args").texts(), &cwd) else { return Some("125".into()) };
+                    if let Some(o) = self.win(id).and_then(|w| w.term()).and_then(|t| t.over.take()) {
+                        if let Some(old) = o.native.form() {
+                            f = f.over(old);
+                        }
+                    }
+                    Box::new(f)
+                } else {
+                    let path = j.get("path").text();
+                    let path = (!path.is_empty()).then(|| cwd.join(path));
+                    match self.native_for(&j.get("id").text()).filter(|n| natives::takes(n, path.as_deref())).and_then(|n| natives::make(&n, path.as_deref(), &self.settings)) {
+                        Some(n) => n,
+                        None => return Some("125".into()),
+                    }
+                };
+                let Some(t) = self.win(id).and_then(|w| w.term()) else { return Some("125".into()) };
+                t.over = Some(Over { native, reply: s.try_clone().ok(), pid: j.get("pid").int() as u32 });
+                t.pix = None;
+                self.answers_of(id);
+                self.hurt_window(id);
+                return None;
+            }
+            "feed" => {
+                if let Some(f) = self.win(id).and_then(|w| w.native()).and_then(|n| n.as_form()) {
+                    f.feed(j);
+                    self.hurt_window(id);
+                }
+            }
+            "start" => self.start(&j.get("id").text()),
             "open" => self.open(&PathBuf::from(j.get("path").text()), false),
             "notify" => self.note(&j.get("title").text(), &j.get("text").text(), 8),
             "clip" => self.set_clip(j.get("text").text()),
@@ -935,6 +1095,7 @@ impl Desk {
                 self.lock(s.try_clone().ok());
                 return None;
             }
+            "kb-play" if self.lock.is_some() => return Some("125".into()),
             "kb-play" => {
                 let mut argv = vec![format!("{}/kb-play", LIB)];
                 argv.extend(j.get("args").texts());
@@ -944,7 +1105,7 @@ impl Desk {
             }
             // Real pixels in a window: where it is, a file to draw into, the end.
             "where" => {
-                let seen = self.modal.is_none();
+                let seen = self.modal.is_none() && self.lock.is_none();
                 let space = self.space;
                 let a = self.work();
                 let most = (a.w - FRAME.0 - FRAME.2, a.h - FRAME.1 - FRAME.3);
@@ -1005,7 +1166,8 @@ impl Desk {
     /// How long to wait for something to happen, in milliseconds.
     pub fn patience(&self) -> i32 {
         let pixels = self.windows.iter().any(|w| matches!(&w.body, Body::Term(t) if t.pix.is_some()));
-        if pixels { 12 } else { 150 }
+        let lively = self.windows.iter().any(|w| matches!(&w.body, Body::Native(n) if n.lively() && !w.minimised));
+        if pixels { 12 } else if lively { 40 } else { 150 }
     }
 
     pub fn tick(&mut self) {
@@ -1024,6 +1186,20 @@ impl Desk {
                     t.flush();
                     t.read(1 << 18);
                     let rows = t.term.take_dirty();
+                    if !rows.is_empty() && !t.seen {
+                        t.seen = !t.term.blank();
+                    }
+                    if let Some(o) = &mut t.over {
+                        // answered, and the program shows something else now (or is gone)
+                        let gone = !Path::new(&format!("/proc/{}", o.pid)).exists();
+                        if o.reply.is_none() && !rows.is_empty() && !t.term.blank() || o.reply.is_some() && gone {
+                            t.over = None;
+                            hurt.push(inside);
+                        } else if o.native.tick() {
+                            hurt.push(inside);
+                        }
+                        native = t.over.is_some();
+                    }
                     if let (Some(a), Some(b)) = (rows.first(), rows.last()) {
                         // (scrolled back, the rows are elsewhere)
                         let (a, b) = if t.up > 0 { (0, t.term.rows - 1) } else { (*a, *b) };
@@ -1068,6 +1244,16 @@ impl Desk {
                 self.close(id);
             }
         }
+        if let Some(k) = &mut self.lock {
+            let again = k.tick();
+            if k.open {
+                self.lock = None;
+                self.last_input = Instant::now();
+            }
+            if again {
+                self.hurt_all();
+            }
+        }
         if let Some(m) = &mut self.modal {
             m.view.flush();
             m.view.read(1 << 18);
@@ -1099,13 +1285,14 @@ impl Desk {
         while let Ok(j) = self.jobs.1.try_recv() {
             match j {
                 Job::Apps(mut v) => {
-                    // (two programs called Files: the text-mode one says so)
+                    // Its own programs take the place of Kilobyte's; those that
+                    // are not in the list are turned off.
                     for a in &mut v {
-                        if a.id == "Files" || natives::TABLE.contains(&format!("|{}|", a.name)) {
-                            a.name = format!("{} (text)", a.name);
+                        if let Some(n) = natives::instead(&a.id) {
+                            a.id = n.into();
                         }
                     }
-                    v.extend(read_table(natives::TABLE));
+                    v.extend(read_table(natives::TABLE).into_iter().filter(|a| !natives::INSTEAD.iter().any(|(_, n)| *n == a.id)));
                     if v != self.apps {
                         self.apps = v;
                         self.hurt_rail();
@@ -1173,6 +1360,17 @@ impl Desk {
     // --- the mouse and the keys ---------------------------------------------------------------------
     pub fn input(&mut self, i: Input) {
         self.last_input = Instant::now();
+        if let Some(k) = &mut self.lock {
+            match i {
+                Input::Key(q) => match console_key(&q) {
+                    Some(n) => self.wants.push(Want::SwitchConsole(n)),
+                    None => k.key(&q),
+                },
+                Input::Move(x, y) => self.pointer = (x, y),
+                _ => {}
+            }
+            return self.hurt_all();
+        }
         if let Some(m) = &mut self.modal {
             match i {
                 Input::Key(k) if !matches!(k.sym, Sym::Super | Sym::Print) => {
@@ -1226,18 +1424,18 @@ impl Desk {
                     dx = dx * r.w / w.rect.w.max(1);
                     w.place(Rect::new(x - dx, y - dy, r.w, r.h));
                 }
-                w.rect.x = (x - dx).clamp(60 - w.rect.w, work.right() - 40);
-                w.rect.y = (y - dy).clamp(0, work.bottom() - 26);
+                w.rect.x = (x - dx).clamp(work.x + 60 - w.rect.w, work.right() - 40);
+                w.rect.y = (y - dy).clamp(work.y, work.bottom() - 26);
                 let after = w.with_shadow();
                 self.drag = Some(Drag::Move { id, dx, dy, from, started });
                 self.hurt(before);
                 self.hurt(after);
-                let snap = if y <= 1 {
+                let snap = if y <= work.y + 1 {
                     Some(work)
                 } else if x >= work.right() - 2 {
-                    Some(Rect::new(work.x + work.w / 2, 0, work.w / 2, work.h))
-                } else if x < RAIL {
-                    Some(Rect::new(work.x, 0, work.w / 2, work.h))
+                    Some(Rect::new(work.x + work.w / 2, work.y, work.w / 2, work.h))
+                } else if x < work.x.max(2) {
+                    Some(Rect::new(work.x, work.y, work.w / 2, work.h))
                 } else {
                     None
                 };
@@ -1267,7 +1465,7 @@ impl Desk {
                     r.x = start.right() - wide;
                 }
                 if edges & 4 != 0 {
-                    r.y = (start.bottom() - high).max(0);
+                    r.y = (start.bottom() - high).max(work.y);
                 }
                 (r.w, r.h) = (wide, high);
                 if r != w.rect {
@@ -1309,12 +1507,18 @@ impl Desk {
     }
 
     fn hover(&mut self, x: i32, y: i32) {
-        let rail = if x < RAIL { self.rail().into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h) } else { None };
+        let rail = if self.rail_box().contains(x, y) { self.rail().into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h) } else { None };
         if rail != self.hover_rail {
             self.hover_rail = rail;
-            self.hurt(Rect::new(0, 0, RAIL + 230, self.size.1));
+            let b = self.rail_box();
+            self.hurt(match self.side {
+                Side::Left => Rect::new(0, 0, RAIL + 230, b.h),
+                Side::Right => Rect::new(b.x - 230, 0, RAIL + 230, b.h),
+                Side::Top => Rect::new(0, 0, b.w, RAIL + 34),
+                Side::Bottom => Rect::new(0, b.y - 34, b.w, RAIL + 34),
+            });
         }
-        let part = if x >= RAIL && self.pop.is_none() { self.at(x, y).filter(|(_, p)| matches!(p, Part::Close | Part::Max | Part::Min)) } else { None };
+        let part = if !self.rail_box().contains(x, y) && self.pop.is_none() { self.at(x, y).filter(|(_, p)| matches!(p, Part::Close | Part::Max | Part::Min)) } else { None };
         if part != self.hover_part {
             for (id, _) in [self.hover_part, part].into_iter().flatten() {
                 if let Some(w) = self.win(id) {
@@ -1335,6 +1539,11 @@ impl Desk {
         let was = Desk::cell_at(w, old.0, old.1);
         let mut again = false;
         match &mut w.body {
+            Body::Term(t) if t.over.is_some() => {
+                if let Some(o) = &mut t.over {
+                    again = o.native.mouse(m, x - i.x, y - i.y, Rect::new(0, 0, i.w, i.h));
+                }
+            }
             Body::Term(t) => {
                 if let Some(p) = &mut t.pix {
                     p.pointer((x - i.x).max(0), (y - i.y).max(0));
@@ -1369,7 +1578,7 @@ impl Desk {
         if self.pop.is_some() && self.pop_pressed(x, y, b) {
             return;
         }
-        if x < RAIL {
+        if self.rail_box().contains(x, y) {
             return self.rail_pressed(b);
         }
         let Some((id, part)) = self.at(x, y) else { return self.desktop_pressed(b, twice) };
@@ -1380,7 +1589,7 @@ impl Desk {
         let Some(w) = self.win(id) else { return };
         let r = w.rect;
         match part {
-            Part::Close if b == 1 => self.close(id),
+            Part::Close if b == 1 => self.wish_close(id),
             Part::Max if b == 1 => self.maximise(id),
             Part::Min if b == 1 => self.act(Do::Minimise(id)),
             Part::Title if b == 1 && twice => self.maximise(id),
@@ -1392,7 +1601,7 @@ impl Desk {
                 let (c, row) = Desk::cell_at(w, x, y);
                 if let Some(v) = w.term() {
                     // (whole lines: a program that takes the mouse gets it, others are marked)
-                    if v.term.mouse == 0 {
+                    if v.term.mouse == 0 && v.over.is_none() {
                         match b {
                             1 => {
                                 v.sel = None;
@@ -1450,6 +1659,12 @@ impl Desk {
         let Some(w) = self.win(id) else { return };
         let i = w.inside();
         let (c, r) = Desk::cell_at(w, x, y);
+        if let Some(n2) = w.native() {
+            if n2.mouse(Mouse::Wheel(n), x - i.x, y - i.y, Rect::new(0, 0, i.w, i.h)) {
+                self.hurt(i);
+            }
+            return self.native_asks(id);
+        }
         match &mut w.body {
             Body::Term(t) => {
                 if t.term.mouse > 0 {
@@ -1467,12 +1682,7 @@ impl Desk {
                     self.hurt(i);
                 }
             }
-            Body::Native(v) => {
-                if v.mouse(Mouse::Wheel(n), x - i.x, y - i.y, Rect::new(0, 0, i.w, i.h)) {
-                    self.hurt(i);
-                }
-                self.native_asks(id);
-            }
+            Body::Native(_) => {}
         }
     }
 
@@ -1497,7 +1707,7 @@ impl Desk {
             Sym::Tab if k.mods & (ALT | SUPER) != 0 => return self.switch(if k.mods & SHIFT != 0 { -1 } else { 1 }),
             Sym::F(4) if k.mods & ALT != 0 => {
                 if let Some(id) = self.focus {
-                    self.close(id);
+                    self.wish_close(id);
                 }
                 return;
             }
@@ -1529,6 +1739,30 @@ impl Desk {
             }
         }
         let Some(w) = self.win(id) else { return };
+        if let Some(n) = w.native() {
+            // (copying and pasting are the same in all of them)
+            match (k.sym, k.mods) {
+                (Sym::Char('c'), CTRL) if n.copy().is_some() => return self.act(Do::Copy(id)),
+                (Sym::Char('x'), CTRL) if n.copy().is_some() => {
+                    self.act(Do::Copy(id));
+                    if let Some(n) = self.win(id).and_then(|w| w.native()) {
+                        n.key(&Key::plain(Sym::Delete));
+                    }
+                    return self.hurt_window(id);
+                }
+                (Sym::Char('v'), CTRL) => {
+                    let t = self.clip.clone();
+                    if self.win(id).and_then(|w| w.native()).is_some_and(|n| n.paste(&t)) {
+                        return self.hurt_window(id);
+                    }
+                }
+                _ => {}
+            }
+            if self.win(id).and_then(|w| w.native()).is_some_and(|n| n.key(k)) {
+                self.hurt_window(id);
+            }
+            return self.native_asks(id);
+        }
         match &mut w.body {
             Body::Term(t) => {
                 if k.mods & SHIFT != 0 && matches!(k.sym, Sym::PageUp | Sym::PageDown) && !t.term.alt {
@@ -1547,12 +1781,7 @@ impl Desk {
                     self.hurt_window(id);
                 }
             }
-            Body::Native(n) => {
-                if n.key(k) {
-                    self.hurt_window(id);
-                }
-                self.native_asks(id);
-            }
+            Body::Native(_) => {}
         }
     }
 
@@ -1569,7 +1798,7 @@ impl Desk {
             }
             (Sym::Enter, _) => self.start("Terminal"),
             (Sym::Char(c), _) => match (c.to_ascii_lowercase(), id) {
-                ('q', Some(id)) => self.close(id),
+                ('q', Some(id)) => self.wish_close(id),
                 ('m', Some(id)) => self.act(Do::Minimise(id)),
                 ('e', _) => self.start("mb:files"),
                 ('l', _) => self.lock(None),
@@ -1661,6 +1890,15 @@ impl Desk {
     fn volume_at(&mut self, x: i32) {
         let r = self.quick_rect();
         self.set_volume((x - r.x - 16) * 100 / (r.w - 32));
+    }
+}
+
+fn side_of(s: &Settings) -> Side {
+    match s.get("dock", "left").as_str() {
+        "top" => Side::Top,
+        "right" => Side::Right,
+        "bottom" => Side::Bottom,
+        _ => Side::Left,
     }
 }
 

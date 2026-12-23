@@ -1,4 +1,5 @@
 //! Pixels: rectangles, colours and the canvas everything is drawn on.
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use crate::font::{self, Vga};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -101,8 +102,7 @@ impl Canvas {
             self.px[(y * self.w + x) as usize] = c;
         }
     }
-    #[cfg(test)]
-    pub fn get(&self, x: i32, y: i32) -> Color {
+        pub fn get(&self, x: i32, y: i32) -> Color {
         if self.all().contains(x, y) { self.px[(y * self.w + x) as usize] } else { 0 }
     }
     pub fn fill(&mut self, r: Rect, c: Color) {
@@ -152,17 +152,65 @@ impl Canvas {
         self.fill(Rect::new(r.right() - n, r.y + n, n, r.h - 2 * n), c);
     }
     /// A filled box with its corners stepped off, two pixels at a time.
-    pub fn chip(&mut self, r: Rect, c: Color) {
-        self.fill(Rect::new(r.x + 2, r.y, r.w - 4, r.h), c);
-        self.fill(Rect::new(r.x, r.y + 2, 2, r.h - 4), c);
-        self.fill(Rect::new(r.right() - 2, r.y + 2, 2, r.h - 4), c);
+    pub fn round(&mut self, r: Rect, rad: i32, c: Color) {
+        let rad = rad.min(r.w / 2).min(r.h / 2).max(0);
+        for d in (0..rad).step_by(2) {
+            let (x, n) = (step(rad, d), 2.min(rad - d));
+            self.fill(Rect::new(r.x + x, r.y + d, r.w - 2 * x, n), c);
+            self.fill(Rect::new(r.x + x, r.bottom() - d - n, r.w - 2 * x, n), c);
+        }
+        self.fill(Rect::new(r.x, r.y + rad, r.w, r.h - 2 * rad), c);
     }
-    /// The same with an outline.
+    /// With the corners of Looks.
+    pub fn chip(&mut self, r: Rect, c: Color) {
+        self.round(r, radius(), c);
+    }
+    /// What is inside a chip's outline of `n` pixels.
+    pub fn chip_in(&mut self, r: Rect, n: i32, c: Color) {
+        self.round(r.inset(n), corner(r) - n, c);
+    }
     pub fn chip_line(&mut self, r: Rect, line: Color, c: Color) {
         self.chip(r, line);
-        self.chip(r.inset(2), c);
-        // (the inside's corners are square: the steps are the outline's)
-        self.fill(r.inset(2), c);
+        self.chip_in(r, 2, c);
+    }
+    /// The shadow of a box with such corners: what can be seen of it.
+    pub fn shadow(&mut self, r: Rect, rad: i32, by: i32, c: Color) {
+        let s = r.shift(by, by);
+        let side = |b: Rect, y: i32| {
+            let d = (y - b.y).min(b.bottom() - 1 - y);
+            let x = if d < 0 { return None } else { step(rad, d) };
+            Some((b.x + x, b.right() - x))
+        };
+        let v = s.and(self.clip);
+        for y in v.y..v.bottom() {
+            let (Some((a, b)), over) = (side(s, y), side(r, y)) else { continue };
+            for x in a.max(v.x)..b.min(v.right()) {
+                if (x + y) & 1 == 0 && over.is_none_or(|(a, b)| x < a || x >= b) {
+                    self.px[(y * self.w + x) as usize] = c;
+                }
+            }
+        }
+    }
+    /// What is under the corners, to put it back when square things were drawn
+    /// over them.
+    pub fn corners(&self, r: Rect, rad: i32) -> Corners {
+        let v = |x: i32, y: i32| Rect::new(x, y, rad, rad);
+        let at = [v(r.x, r.y), v(r.right() - rad, r.y), v(r.x, r.bottom() - rad), v(r.right() - rad, r.bottom() - rad)];
+        Corners { r, rad, px: if rad > 2 { at.iter().flat_map(|q| (0..rad * rad).map(|i| self.get(q.x + i % rad, q.y + i / rad))).collect() } else { vec![] }, at }
+    }
+    pub fn cut(&mut self, k: &Corners, line: Color) {
+        let (r, rad) = (k.r, k.rad);
+        for (i, p) in k.px.iter().enumerate() {
+            let n = (rad * rad) as usize;
+            let (q, i) = (k.at[i / n], (i % n) as i32);
+            let (x, y) = (q.x + i % rad, q.y + i / rad);
+            let (dx, dy) = ((x - r.x).min(r.right() - 1 - x), (y - r.y).min(r.bottom() - 1 - y));
+            if dx < step(rad, dy) {
+                self.put(x, y, *p);
+            } else if dx < 2 || dy < 2 || (dy - 2 < rad - 2 && dx - 2 < step(rad - 2, dy - 2)) {
+                self.put(x, y, line);
+            }
+        }
     }
     pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, c: Color) {
         let (dx, dy) = ((x1 - x0).abs(), -(y1 - y0).abs());
@@ -276,6 +324,40 @@ impl Canvas {
     }
 }
 
+pub struct Corners {
+    r: Rect,
+    rad: i32,
+    px: Vec<Color>,
+    at: [Rect; 4],
+}
+
+static RADIUS: AtomicI32 = AtomicI32::new(2);
+
+/// How round everything is, in pixels (Looks).
+pub fn radius() -> i32 {
+    RADIUS.load(Relaxed)
+}
+pub fn set_radius(n: i32) {
+    RADIUS.store(n.clamp(0, 24) & !1, Relaxed);
+}
+/// The same for a box, which may be too small for it.
+pub fn corner(r: Rect) -> i32 {
+    radius().min(r.w / 2).min(r.h / 2).max(0)
+}
+
+/// How far a round corner goes in, `d` pixels from the edge: in steps of two.
+fn step(rad: i32, d: i32) -> i32 {
+    if d < 0 || d >= rad {
+        return 0;
+    }
+    let (r, i) = (rad as f32 / 2.0, (d / 2) as f32);
+    if rad < 4 {
+        return rad;
+    }
+    let k = r - i - 0.5;
+    (((r - (r * r - k * k).max(0.0).sqrt() - 0.25).ceil() as i32) * 2).clamp(0, rad)
+}
+
 pub fn text_width(s: &str) -> i32 {
     let f = font::ui();
     s.chars().map(|c| f.glyph(c).w + 1).sum::<i32>() - if s.is_empty() { 0 } else { 1 }
@@ -358,5 +440,29 @@ mod tests {
             assert!(text_width(&l) <= 60);
         }
         assert_eq!(wrap("a\nb", 60), ["a", "b"]);
+    }
+
+    #[test]
+    fn corners_are_as_round_as_asked() {
+        let ins = |rad: i32| (0..rad).step_by(2).map(|d| step(rad, d)).collect::<Vec<_>>();
+        assert_eq!((ins(2), ins(6)), (vec![2], vec![4, 2, 0]));
+        assert!(ins(20).windows(2).all(|w| w[0] >= w[1]) && ins(20)[0] >= 10);
+        let r = Rect::new(4, 4, 40, 30);
+        for rad in [0, 2, 6, 14, 60] {
+            let mut c = Canvas::new(60, 50);
+            c.round(r, rad, 7);
+            assert_eq!((c.get(4, 4) == 7, c.get(24, 4), c.get(4, 19), c.get(24, 19)), (rad == 0, 7, 7, 7), "{}", rad);
+            // the shadow never falls on the box itself
+            c.shadow(r, rad.min(15), 6, 9);
+            assert!(c.get(24, 19) == 7 && c.px.contains(&9));
+        }
+        // square things drawn over the corners are cut off again
+        let mut c = Canvas::new(60, 50);
+        let k = c.corners(r, 10);
+        c.fill(r, 7);
+        c.cut(&k, 5);
+        let mut d = Canvas::new(60, 50);
+        d.round(r, 10, 7);
+        assert!(c.px.iter().zip(&d.px).all(|(a, b)| (*a == 0) == (*b == 0)));
     }
 }

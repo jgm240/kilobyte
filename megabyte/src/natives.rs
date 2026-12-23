@@ -1,15 +1,20 @@
 //! The desktop's own programs, drawn with pixels: Files, the picture viewer,
 //! Pixel Paint, the system monitor, Looks and About.
-use crate::gfx::{fit, mix, text_width, wrap, Canvas, Color, Rect};
+use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
+use crate::apps;
+use crate::form::Form;
+use crate::games;
 use crate::icons;
 use crate::keys::{Key, Sym, CTRL};
-use crate::look::{home, wallpaper, Look, Settings, LOOKS, WALLPAPERS};
+use crate::look::{home, wallpaper, Look, Settings, ACCENTS, LOOKS, WALLPAPERS};
 use crate::png;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
+
+pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /// What one of these programs wants from the desktop.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +29,8 @@ pub enum Ask {
     /// A menu at the pointer: what it says and what `menu` is then told.
     Menu(Vec<(String, String)>),
     Clip(String),
+    /// What was copied last, please.
+    Paste,
     Close,
 }
 
@@ -52,6 +59,34 @@ pub trait Native {
     fn asks(&mut self) -> Vec<Ask> {
         vec![]
     }
+    /// The answer for the program it is there for (once).
+    fn answer(&mut self) -> Option<(i32, String)> {
+        None
+    }
+    fn form(self: Box<Self>) -> Option<Form> {
+        None
+    }
+    fn as_form(&mut self) -> Option<&mut Form> {
+        None
+    }
+    fn paste(&mut self, _: &str) -> bool {
+        false
+    }
+    fn copy(&self) -> Option<String> {
+        None
+    }
+    /// May it be closed? If not, it asks what to do about it itself.
+    fn closing(&mut self) -> bool {
+        true
+    }
+    /// It moves: draw it as often as possible.
+    fn lively(&self) -> bool {
+        false
+    }
+    /// What it shows, as text (for the tests).
+    fn dump(&self) -> String {
+        String::new()
+    }
     /// The folder or file it shows, to find it again.
     fn shows(&self) -> Option<PathBuf> {
         None
@@ -63,10 +98,68 @@ pub const TABLE: &str = "\
 mb:files|native|Files|Your folders and files, with icons|Fi|M
 mb:paint|native|Pixel Paint|Draw pixel pictures and save them as PNG|Px|M
 mb:view|native|Picture Viewer|Look at the pictures in your Pictures folder|Pi|M
+mb:edit|native|Editor|Write and change text|Ed|L
+mb:calc|native|Calculator|Sums with buttons, or type them|+-|S
+mb:clock|native|Clock|The time, a stopwatch and a timer|Cl|S
+mb:calendar|native|Calendar|Months, appointments and what is to do|31|M
+mb:chars|native|Character Map|Letters and signs to copy|Ch|M
+mb:sound|native|Sound|How loud everything is|So|M
+mb:music|native|Music|Your songs, with dancing bars|Mu|M
+mb:mines|games|Mines|Games of old: find the mines|* |M
+mb:solitaire|games|Solitaire|Klondike patience with real cards|♠♥|M
+mb:reversi|games|Reversi|Turn the stones over|○◙|M
+mb:chess|games|Chess|Chess against the computer|Kq|M
+mb:sudoku|games|Sudoku|Every row, column and box has 1 to 9|#9|M
+mb:snake|games|Snake|Eat and grow|~~|M
+mb:robots|games|Robots|Let the robots run into each other|R |M
+mb:hangman|games|Hangman|Guess the word|_a|M
+mb:buggy|games|Moon Buggy|Drive across the moon|o=|M
+mb:rain|games|Rain|Rain to look at|' |M
+mb:worms|games|Worms|Worms to look at|~ |M
 mb:monitor|native|System Monitor|Processor, memory, network and the busiest programs|Mo|M
 mb:looks|native|Looks|Colours, wallpaper and the size of the pixels|Lk|M
 mb:about|native|About Megabyte|What this is|Mb|S
 ";
+
+/// Kilobyte's text-mode programs that have one of these instead.
+pub const INSTEAD: &[(&str, &str)] = &[
+    ("Files", "mb:files"),
+    ("Paint", "mb:paint"),
+    ("Pictures", "mb:view"),
+    ("Editor", "mb:edit"),
+    ("Calculator", "mb:calc"),
+    ("Clock", "mb:clock"),
+    ("Agenda", "mb:calendar"),
+    ("Month", "mb:calendar"),
+    ("Charmap", "mb:chars"),
+    ("Sound", "mb:sound"),
+    ("Music", "mb:music"),
+    ("Mines", "mb:mines"),
+    ("Solitaire", "mb:solitaire"),
+    ("Reversi", "mb:reversi"),
+    ("Chess", "mb:chess"),
+    ("Sudoku", "mb:sudoku"),
+    ("Snake", "mb:snake"),
+    ("Robots", "mb:robots"),
+    ("Hangman", "mb:hangman"),
+    ("MoonBuggy", "mb:buggy"),
+    ("Rain", "mb:rain"),
+    ("Worms", "mb:worms"),
+];
+
+pub fn instead(id: &str) -> Option<&'static str> {
+    INSTEAD.iter().find(|(k, _)| *k == id).map(|(_, n)| *n)
+}
+
+/// Whether it can open this file.
+pub fn takes(id: &str, path: Option<&Path>) -> bool {
+    match (id, path) {
+        (_, None) => true,
+        ("mb:edit", Some(p)) => !matches!(p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref(), Some("docx" | "odt" | "doc" | "rtf")),
+        ("mb:files" | "mb:view" | "mb:music" | "mb:paint", _) => true,
+        _ => false,
+    }
+}
 
 pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dyn Native>> {
     Some(match id {
@@ -76,6 +169,24 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:monitor" => Box::new(Monitor::new()),
         "mb:looks" => Box::new(Looks::new(settings)),
         "mb:about" => Box::new(About),
+        "mb:edit" => Box::new(apps::Editor::new(path)),
+        "mb:calc" => Box::new(apps::Calc::new()),
+        "mb:clock" => Box::new(apps::Clock::new()),
+        "mb:calendar" => Box::new(apps::Calendar::new()),
+        "mb:chars" => Box::new(apps::Chars::new()),
+        "mb:sound" => Box::new(apps::Sound::new()),
+        "mb:mines" => Box::new(games::Mines::new(0)),
+        "mb:solitaire" => Box::new(games::Solitaire::new()),
+        "mb:reversi" => Box::new(games::Reversi::new(1)),
+        "mb:chess" => Box::new(games::Chess::new(1)),
+        "mb:sudoku" => Box::new(games::Sudoku::new(0)),
+        "mb:snake" => Box::new(games::Snake::new()),
+        "mb:robots" => Box::new(games::Robots::new()),
+        "mb:hangman" => Box::new(games::Hangman::new()),
+        "mb:buggy" => Box::new(games::Buggy::new()),
+        "mb:rain" => Box::new(games::Toy::new(false)),
+        "mb:worms" => Box::new(games::Toy::new(true)),
+        "mb:music" => Box::new(apps::Music::new(path)),
         _ => return None,
     })
 }
@@ -84,15 +195,16 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
 pub fn button(c: &mut Canvas, r: Rect, label: &str, l: &Look, on: bool) {
     c.chip(r, l.line);
     let (face, ink) = if on { (l.accent, l.on_accent) } else { (l.panel, l.text) };
-    c.fill(r.inset(2), face);
-    c.fill(Rect::new(r.x + 2, r.y + 2, r.w - 4, 1), mix(face, 0xffffff, 90));
-    c.fill(Rect::new(r.x + 2, r.bottom() - 4, r.w - 4, 2), mix(face, l.line, 80));
+    c.chip_in(r, 2, face);
+    let k = corner(r).max(2);
+    c.fill(Rect::new(r.x + k, r.y + 2, r.w - 2 * k, 1), mix(face, 0xffffff, 90));
+    c.fill(Rect::new(r.x + k, r.bottom() - 4, r.w - 2 * k, 2), mix(face, l.line, 80));
     c.text_center(r.shift(0, -1), label, ink);
 }
 
 pub fn well(c: &mut Canvas, r: Rect, l: &Look) {
     c.chip(r, l.line);
-    c.fill(r.inset(2), l.well);
+    c.chip_in(r, 2, l.well);
 }
 
 pub fn meter(c: &mut Canvas, r: Rect, part: i32, of: i32, l: &Look) {
@@ -105,8 +217,8 @@ pub fn meter(c: &mut Canvas, r: Rect, part: i32, of: i32, l: &Look) {
     }
 }
 
-fn scroll_mark(c: &mut Canvas, r: Rect, top: i32, shown: i32, all: i32, l: &Look) {
-    if all > shown {
+pub fn scroll_mark(c: &mut Canvas, r: Rect, top: i32, shown: i32, all: i32, l: &Look) {
+    if all > shown.max(0) {
         let h = (r.h * shown / all).max(12);
         c.fill(r, mix(l.well, l.dim, 40));
         c.fill(Rect::new(r.x, r.y + (r.h - h) * top / (all - shown).max(1), r.w, h), l.dim);
@@ -1194,38 +1306,54 @@ impl Native for Monitor {
 
 // --- Looks ----------------------------------------------------------------------------------
 struct Looks {
-    look: String,
-    wall: String,
-    picture: String,
-    scale: i32,
-    speed: i32,
+    tab: usize,
+    s: HashMap<&'static str, String>,
     thumbs: Vec<(String, Canvas)>,
     asks: Vec<Ask>,
+    drag: bool,
 }
 
-const SCALES: [&str; 4] = ["Automatic", "1 x", "2 x", "3 x"];
-const SPEEDS: [&str; 4] = ["Slow", "Normal", "Fast", "Faster"];
+/// A row of choices: the setting, what it says, and each value with its name.
+type Choice = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+const CHOICES: [Choice; 5] = [
+    ("dock", "Dock", &[("left", "Left"), ("top", "Top"), ("right", "Right"), ("bottom", "Bottom")]),
+    ("corners", "Corners", &[("0", "Square"), ("2", "Small"), ("6", "Soft"), ("10", "Round"), ("14", "Rounder")]),
+    ("pointer", "Pointer size", &[("1", "Small"), ("2", "Medium"), ("3", "Large"), ("4", "Larger"), ("5", "Huge")]),
+    ("speed", "Pointer speed", &[("0", "Slow"), ("1", "Normal"), ("2", "Fast"), ("3", "Faster")]),
+    ("scale", "Size of the pixels", &[("0", "Auto"), ("1", "1 x"), ("2", "2 x"), ("3", "3 x")]),
+];
+const TABS: [&str; 3] = ["Colours", "Wallpaper", "Desktop"];
+const FIELD: Rect = Rect { x: 16, y: 262, w: 512, h: 96 };
 
 impl Looks {
     fn new(s: &Settings) -> Looks {
-        Looks {
-            look: s.get("look", "dusk"),
-            wall: s.get("wallpaper", "hills"),
-            picture: s.get("picture", ""),
-            scale: s.int("scale", 0),
-            speed: s.int("speed", 1),
-            thumbs: vec![],
-            asks: vec![],
+        let names = [("look", "dusk"), ("accent", ""), ("wallpaper", "hills"), ("picture", ""), ("dock", "left"), ("corners", "2"), ("pointer", "1"), ("speed", "1"), ("scale", "0")];
+        Looks { tab: 0, s: names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect(), thumbs: vec![], asks: vec![], drag: false }
+    }
+    fn set(&mut self, k: &'static str, v: String) {
+        if self.s[k] != v {
+            self.s.insert(k, v.clone());
+            self.asks.push(Ask::Set(k, v));
         }
     }
+    fn tab(i: i32) -> Rect {
+        Rect::new(16 + i * 112, 12, 106, 28)
+    }
     fn swatch(i: i32) -> Rect {
-        Rect::new(12 + i * 106, 30, 98, 62)
+        Rect::new(16 + i * 104, 82, 96, 66)
+    }
+    fn accent(i: i32) -> Rect {
+        if i == 0 { Rect::new(16, 192, 116, 28) } else { Rect::new(140 + (i - 1) * 32, 192, 28, 28) }
     }
     fn thumb(i: i32) -> Rect {
-        Rect::new(12 + i % 3 * 177, 124 + i / 3 * 94, 168, 88)
+        Rect::new(16 + i % 3 * 174, 56 + i / 3 * 104, 164, 96)
     }
     fn choice(row: i32, i: i32) -> Rect {
-        Rect::new(150 + i * 96, 344 + row * 32, 90, 26)
+        Rect::new(150 + i * 77, 60 + row * 48, 73, 28)
+    }
+    fn pick(&mut self, x: i32, y: i32) {
+        let (x, y) = ((x - FIELD.x).clamp(0, FIELD.w - 1) / 16, (y - FIELD.y).clamp(0, FIELD.h - 1) / 16);
+        self.set("accent", format!("{:06x}", crate::look::field_colour(x, FIELD.w / 16, y, FIELD.h / 16)));
     }
 }
 
@@ -1234,80 +1362,139 @@ impl Native for Looks {
         "Looks".into()
     }
     fn size(&self) -> (i32, i32) {
-        (545, 446)
+        (545, 372)
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
-        c.text(r.x + 12, r.y + 9, "Colours", l.text);
-        for (i, k) in LOOKS.iter().enumerate() {
-            let q = Looks::swatch(i as i32).shift(r.x, r.y);
-            c.chip(q, if k.id == self.look { l.accent } else { l.line });
-            let q = q.inset(3);
-            c.fill(q, k.sky[2]);
-            c.fill(Rect::new(q.x, q.y + 20, q.w, 14), k.sky[3]);
-            let w = Rect::new(q.x + 10, q.y + 8, 58, 30);
-            c.fill(w, k.line);
-            c.fill(w.inset(1), k.panel);
-            c.fill(Rect::new(w.x + 1, w.y + 1, w.w - 2, 8), k.accent);
-            c.fill(Rect::new(w.x + 6, w.y + 14, 30, 2), k.text);
-            c.fill(Rect::new(w.x + 6, w.y + 19, 40, 2), k.dim);
-            c.fill(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.panel);
-            c.text_center(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.name, k.text);
+        for (i, t) in TABS.iter().enumerate() {
+            button(c, Looks::tab(i as i32).shift(r.x, r.y), t, l, i == self.tab);
         }
-        c.text(r.x + 12, r.y + 103, "Wallpaper", l.text);
-        if self.thumbs.first().map(|t| t.0.as_str()) != Some(l.id) {
-            self.thumbs = WALLPAPERS.iter().map(|(id, _)| (l.id.to_string(), wallpaper(id, l, 324, 164))).collect();
-        }
-        for (i, (id, name)) in WALLPAPERS.iter().enumerate() {
-            let q = Looks::thumb(i as i32).shift(r.x, r.y);
-            c.chip(q, if *id == self.wall { l.accent } else { l.line });
-            c.stretch(&self.thumbs[i].1.px, 324, 164, q.inset(3));
-            let w = text_width(name) + 10;
-            c.fill(Rect::new(q.x + 3, q.bottom() - 20, w, 17), l.line);
-            c.text(q.x + 8, q.bottom() - 19, name, 0xffffff);
-        }
-        let t = if self.wall == "picture" { format!("Your picture: {}", self.picture) } else { "Your own: open a picture and press \"As wallpaper\".".into() };
-        c.text_fit(r.x + 12, r.y + 318, r.w - 24, &t, l.dim);
-        for (row, (label, names, on)) in [("Size of the pixels", SCALES, self.scale), ("Pointer speed", SPEEDS, self.speed)].iter().enumerate() {
-            c.text(r.x + 12, r.y + 349 + 32 * row as i32, label, l.text);
-            for (i, n) in names.iter().enumerate() {
-                button(c, Looks::choice(row as i32, i as i32).shift(r.x, r.y), n, l, i as i32 == *on);
+        c.fill(Rect::new(r.x + 16, r.y + 47, r.w - 32, 1), mix(l.panel, l.dim, 90));
+        match self.tab {
+            0 => {
+                c.text(r.x + 16, r.y + 60, "Colours", l.text);
+                for (i, k) in LOOKS.iter().enumerate() {
+                    let q = Looks::swatch(i as i32).shift(r.x, r.y);
+                    c.chip(q, if k.id == self.s["look"] { l.accent } else { l.line });
+                    let k2 = c.corners(q, corner(q));
+                    let q = q.inset(3);
+                    c.fill(q, k.sky[2]);
+                    c.fill(Rect::new(q.x, q.y + 20, q.w, 14), k.sky[3]);
+                    let w = Rect::new(q.x + 10, q.y + 8, 58, 30);
+                    c.fill(w, k.line);
+                    c.fill(w.inset(1), k.panel);
+                    c.fill(Rect::new(w.x + 1, w.y + 1, w.w - 2, 8), k.accent);
+                    c.fill(Rect::new(w.x + 6, w.y + 14, 30, 2), k.text);
+                    c.fill(Rect::new(w.x + 6, w.y + 19, 40, 2), k.dim);
+                    c.fill(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.panel);
+                    c.text_center(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.name, k.text);
+                    c.cut(&k2, if k.id == self.s["look"] { l.accent } else { l.line });
+                }
+                c.text(r.x + 16, r.y + 170, "Accent colour", l.text);
+                button(c, Looks::accent(0).shift(r.x, r.y), "From the look", l, self.s["accent"].is_empty());
+                for (i, a) in ACCENTS.iter().enumerate() {
+                    let q = Looks::accent(i as i32 + 1).shift(r.x, r.y);
+                    let on = self.s["accent"] == format!("{:06x}", a);
+                    c.chip(q, if on { l.text } else { l.line });
+                    c.chip_in(q, if on { 3 } else { 2 }, *a);
+                }
+                c.text(r.x + 16, r.y + 238, "Any other", l.dim);
+                let hex = format!("#{:06x}", l.accent);
+                c.text(r.x + FIELD.right() - text_width(&hex) - 26, r.y + 238, &hex, l.dim);
+                let q = Rect::new(r.x + FIELD.right() - 18, r.y + 236, 18, 18);
+                c.chip(q, l.line);
+                c.chip_in(q, 2, l.accent);
+                let f = FIELD.shift(r.x, r.y);
+                let on = f.inset(-2);
+                c.chip(on, l.line);
+                for y in 0..FIELD.h / 16 {
+                    for x in 0..FIELD.w / 16 {
+                        let col = crate::look::field_colour(x, FIELD.w / 16, y, FIELD.h / 16);
+                        let q = Rect::new(f.x + x * 16, f.y + y * 16, 16, 16);
+                        c.fill(q, col);
+                        if col == l.accent {
+                            c.frame(q, 2, 0xffffff);
+                            c.frame(q.inset(2), 1, 0);
+                        }
+                    }
+                }
+            }
+            1 => {
+                if self.thumbs.first().map(|t| t.0.as_str()) != Some(l.id) {
+                    self.thumbs = WALLPAPERS.iter().map(|(id, _)| (l.id.to_string(), wallpaper(id, l, 324, 188))).collect();
+                }
+                for (i, (id, name)) in WALLPAPERS.iter().enumerate() {
+                    let q = Looks::thumb(i as i32).shift(r.x, r.y);
+                    let ring = if *id == self.s["wallpaper"] { l.accent } else { l.line };
+                    c.chip(q, ring);
+                    let k = c.corners(q, corner(q));
+                    c.stretch(&self.thumbs[i].1.px, 324, 188, q.inset(3));
+                    let w = text_width(name) + 12;
+                    c.fill(Rect::new(q.x + 3, q.bottom() - 21, w + corner(q) / 2, 18), l.line);
+                    c.text(q.x + 9 + corner(q) / 3, q.bottom() - 20, name, 0xffffff);
+                    c.cut(&k, ring);
+                }
+                let t = if self.s["wallpaper"] == "picture" { format!("Your picture: {}", self.s["picture"]) } else { "Your own: open a picture and press \"As wallpaper\".".into() };
+                c.text_fit(r.x + 16, r.y + 274, r.w - 32, &t, l.dim);
+            }
+            _ => {
+                for (row, (k, label, v)) in CHOICES.iter().enumerate() {
+                    c.text(r.x + 16, r.y + 66 + 48 * row as i32, label, l.text);
+                    for (i, (id, name)) in v.iter().enumerate() {
+                        button(c, Looks::choice(row as i32, i as i32).shift(r.x, r.y), name, l, *id == self.s[k]);
+                    }
+                }
+                c.text_fit(r.x + 16, r.y + 312, r.w - 32, "The terminal and other text windows take their colours from Settings > Theme.", l.dim);
             }
         }
-        c.text_fit(r.x + 12, r.y + 416, 390, "Text-mode programs have themes of their own.", l.dim);
-        button(c, Rect::new(r.x + 438, r.y + 411, 90, 26), "Settings", l, false);
     }
-    fn key(&mut self, _: &Key) -> bool {
-        false
+    fn key(&mut self, k: &Key) -> bool {
+        match k.sym {
+            Sym::Tab | Sym::Right => self.tab = (self.tab + 1) % 3,
+            Sym::Left => self.tab = (self.tab + 2) % 3,
+            _ => return false,
+        }
+        true
     }
     fn mouse(&mut self, m: Mouse, x: i32, y: i32, _: Rect) -> bool {
-        if m != Mouse::Down(1) {
-            return false;
-        }
-        for (i, k) in LOOKS.iter().enumerate() {
-            if Looks::swatch(i as i32).contains(x, y) {
-                self.look = k.id.into();
-                self.asks.push(Ask::Set("look", k.id.into()));
+        match m {
+            Mouse::Up(_) => self.drag = false,
+            Mouse::Move if self.drag => self.pick(x, y),
+            Mouse::Down(1) | Mouse::Double => {
+                if let Some(i) = (0..3).find(|i| Looks::tab(*i).contains(x, y)) {
+                    self.tab = i as usize;
+                    return true;
+                }
+                match self.tab {
+                    0 => {
+                        if let Some(i) = (0..LOOKS.len()).find(|i| Looks::swatch(*i as i32).contains(x, y)) {
+                            self.set("look", LOOKS[i].id.into());
+                        }
+                        match (0..=ACCENTS.len()).find(|i| Looks::accent(*i as i32).contains(x, y)) {
+                            Some(0) => self.set("accent", String::new()),
+                            Some(i) => self.set("accent", format!("{:06x}", ACCENTS[i - 1])),
+                            None => {}
+                        }
+                        if FIELD.contains(x, y) {
+                            self.drag = true;
+                            self.pick(x, y);
+                        }
+                    }
+                    1 => {
+                        if let Some(i) = (0..WALLPAPERS.len()).find(|i| Looks::thumb(*i as i32).contains(x, y)) {
+                            self.set("wallpaper", WALLPAPERS[i].0.into());
+                        }
+                    }
+                    _ => {
+                        for (row, (k, _, v)) in CHOICES.iter().enumerate() {
+                            if let Some(i) = (0..v.len()).find(|i| Looks::choice(row as i32, *i as i32).contains(x, y)) {
+                                self.set(k, v[i].0.into());
+                            }
+                        }
+                    }
+                }
             }
-        }
-        for (i, (id, _)) in WALLPAPERS.iter().enumerate() {
-            if Looks::thumb(i as i32).contains(x, y) {
-                self.wall = id.to_string();
-                self.asks.push(Ask::Set("wallpaper", id.to_string()));
-            }
-        }
-        for i in 0..4 {
-            if Looks::choice(0, i).contains(x, y) {
-                self.scale = i;
-                self.asks.push(Ask::Set("scale", i.to_string()));
-            }
-            if Looks::choice(1, i).contains(x, y) {
-                self.speed = i;
-                self.asks.push(Ask::Set("speed", i.to_string()));
-            }
-        }
-        if Rect::new(438, 411, 90, 26).contains(x, y) {
-            self.asks.push(Ask::Start("Settings".into()));
+            _ => return false,
         }
         true
     }

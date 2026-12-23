@@ -145,6 +145,10 @@ impl Term {
     }
 
     /// The rows changed since the last call.
+    /// Nothing at all is on it.
+    pub fn blank(&self) -> bool {
+        (0..self.rows).all(|y| self.row(y, 0).iter().all(|c| matches!(c.ch, ' ' | '\0')))
+    }
     pub fn take_dirty(&mut self) -> Vec<usize> {
         let d = self.dirty.iter().enumerate().filter(|(_, d)| **d).map(|(i, _)| i).collect();
         self.dirty.fill(false);

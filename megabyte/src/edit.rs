@@ -180,7 +180,7 @@ impl Area {
                     end += 1;
                 }
                 let end = end.max(from + 1);
-                from = (from + 1..end).rev().find(|i| l[*i - 1] == ' ').unwrap_or(end);
+                from = (from + 1..=end).rev().find(|i| l[*i - 1] == ' ').unwrap_or(end);
             }
         }
     }
@@ -533,7 +533,7 @@ mod tests {
         let mut a = Area::new(&"word ".repeat(40));
         let mut c = Canvas::new(20 * 8 + 14, 80);
         a.draw(&mut c, Rect::new(0, 0, 20 * 8 + 14, 80), &crate::look::LOOKS[0], true);
-        assert_eq!(a.wrapped.len(), 11, "{:?}", a.wrapped);
+        assert_eq!(a.wrapped.len(), 10, "{:?}", a.wrapped);
         keys(&mut a, "down down down right");
         assert_eq!(a.cur, (0, 61));
         keys(&mut a, "pagedown pagedown pagedown pagedown");

@@ -1,15 +1,23 @@
 //! Megabyte: the desktop of Kilobyte with real pixels.
 //!   megabyte                      the desktop, on this text console
 //!   megabyte --restore-console    text again, after a crash
+//!   megabyte --dialog ...         dialog(1)'s boxes as forms, for the program in a window
+//!   megabyte --native ID [FILE]   one of its own programs in this window
 //!   megabyte --script FILE        without a screen: do what FILE says (tests)
+mod apps;
+mod ask;
 mod console;
 mod desk;
 mod drm;
+mod edit;
 mod font;
+mod form;
+mod games;
 mod gfx;
 mod icons;
 mod json;
 mod keys;
+mod lock;
 mod look;
 mod natives;
 mod png;
@@ -50,6 +58,9 @@ fn main() {
                 2
             }
         },
+        Some("--dialog") => ask::dialog(&args[1..]),
+        Some("--native") if args.len() > 1 => ask::native(&args[1], args.get(2).map(String::as_str)),
+        Some("--start") if args.len() == 2 => ask::start(&args[1]),
         _ => {
             eprintln!("usage: megabyte [--restore-console | --script FILE | --version]");
             2

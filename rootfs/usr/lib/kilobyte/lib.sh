@@ -312,6 +312,11 @@ kb_update_check_later() {
 # Run dialog with the common options; the selection is printed on stdout and
 # dialog's exit status is returned unchanged.
 kb_dialog() {
+    # In Megabyte these boxes are real forms in the program's window.
+    if [ -n "${KB_MEGABYTE:-}" ] && [ -x /usr/bin/megabyte ]; then
+        /usr/bin/megabyte --dialog --colors --cr-wrap "$@" 3>&1 1>&2 2>&3
+        return
+    fi
     dialog --backtitle "$(kb_backtitle)" --colors --cr-wrap "$@" 3>&1 1>&2 2>&3
 }
 
@@ -399,6 +404,10 @@ kb_run_pause() {
 # never lands in the middle of a drawn box.
 kb_sudo() {
     sudo -n true 2>/dev/null && return 0
+    if [ -n "${KB_MEGABYTE:-}" ] && [ -x "$KB_LIB/apps/askpass" ]; then
+        SUDO_ASKPASS="$KB_LIB/apps/askpass" sudo -A -v 2>/dev/null
+        return
+    fi
     clear
     printf '\n  \033[1mKilobyte needs administrator rights for this.\033[0m\n\n'
     sudo -v
