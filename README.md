@@ -315,6 +315,34 @@ European letters combined.
 **Mouse**: `gpm` provides a block pointer on the text console. Programs that
 run under `kb-guard` are on a pseudo terminal and get no mouse there.
 
+## Megabyte
+
+Megabyte is Kilobyte with a desktop of real pixels: its own window system,
+written in Rust without other libraries (`megabyte/`), with a pixel font of its
+own. It draws on the framebuffer or through the graphics driver (KMS) and needs
+no X or Wayland.
+
+- **Programs with windows of their own:** Files, Editor, Spreadsheet (CSV, SC,
+  XLSX, ODS), Web, Email, Chat, Messenger, Music, Pictures, Pixel Paint,
+  Calculator, Clock, Calendar (calcurse's appointments), Character Map, Sound,
+  Fan Control, Find, Typing Tutor, System Monitor, and the games.
+- **Everything else** that asks questions in Kilobyte (Settings, Notes, Backup,
+  Podcasts, the Store...) does it with real forms: `kb_dialog` hands dialog's
+  boxes to the desktop (`megabyte --dialog`). What is text by nature stays in a
+  terminal window: the Terminal, BBSes, text adventures.
+- **Web** shows text, links, pictures and forms, without scripts or styles;
+  ELinks is in its menu for pages that need more. **Email** uses the account of
+  the email setup; accounts that sign in with a web browser (Outlook) open in
+  Alpine.
+- **Looks** (also in Settings): colours, any accent colour, wallpaper, the dock
+  at any side of the screen, how round corners are, the pointer's size.
+- **Keys:** Super or F12 the programs, Alt+Tab windows, Super+arrows a side of
+  the screen, Super+1 to 4 workspaces, Super+L the lock screen, Super+Q close.
+
+Build it with `./build.sh --megabyte`. Where it cannot run (no graphics driver),
+Kilobyte's text-mode windows start instead. `megabyte --script FILE` runs it
+without a screen, for tests; `cargo test` in `megabyte/` has the others.
+
 ## Downloads and builds
 
 | Image | For | Build |

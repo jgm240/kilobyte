@@ -835,7 +835,12 @@ impl Desk {
         }
         if let Some(w) = self.win(id) {
             if let Body::Native(n) = &w.body {
-                w.title = n.title();
+                let t = n.title();
+                if t != w.title {
+                    w.title = t;
+                    let r = w.rect;
+                    self.hurt(Rect::new(r.x, r.y, r.w, FRAME.1));
+                }
             }
         }
     }

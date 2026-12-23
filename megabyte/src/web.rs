@@ -382,6 +382,10 @@ impl Reader {
             self.flush();
             self.p.bits.push(Bit::Anchor(id.clone()));
         }
+        if matches!(n, "main" | "article" | "h1") {
+            self.flush();
+            self.p.bits.push(Bit::Anchor(if n == "h1" { HEADING } else { CONTENT }.into()));
+        }
         match n {
             "title" => self.in_title = self.p.title.is_empty(),
             "base" if !get("href").is_empty() => self.base = join(&self.base, &get("href")),
@@ -681,7 +685,7 @@ fn lay(p: &Page, w: i32, pics: &HashMap<String, Option<Picture>>) -> Laid {
                 out.v.push(Put { r: Rect::new((left - 6 - tw).max(0), 0, tw, 19), s: Shape::Word(t.clone(), Style { dim: true, ..Default::default() }) });
             }
             Bit::Anchor(a) => {
-                out.anchors.insert(a.clone(), y);
+                out.anchors.entry(a.clone()).or_insert(y);
             }
             Bit::Text(t, s) => {
                 let mut run = String::new();
@@ -867,6 +871,9 @@ pub struct Web {
 }
 const WEB_TOOLS: [&str; 4] = ["←", "→", "Reload", "Home"];
 const TOP: i32 = 42;
+/// Where the page itself begins, after the menus of its site.
+const CONTENT: &str = "\u{1}main";
+const HEADING: &str = "\u{1}h1";
 
 fn marks_file() -> PathBuf {
     home().join(".config/megabyte/bookmarks")
@@ -1078,6 +1085,13 @@ impl Web {
                 if self.top == 0 && self.page.url.contains('#') {
                     let u = self.page.url.clone();
                     self.jump(&u);
+                } else if self.top == 0 {
+                    // a long menu first: begin below it (it is still there, further up)
+                    let at = self.laid.anchors.get(CONTENT).or(self.laid.anchors.get(HEADING)).copied().unwrap_or(0);
+                    if at > 260 {
+                        self.top = at;
+                        self.keep();
+                    }
                 }
             }
             News::Picture(src, p) => {
