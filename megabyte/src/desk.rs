@@ -241,6 +241,7 @@ impl Desk {
         let settings = Settings::load();
         let l = chosen(&settings);
         crate::gfx::set_radius(settings.int("corners", 2));
+        crate::xapp::set_most(w, h);
         let side = side_of(&settings);
         let _ = std::fs::remove_file(&sock_path);
         let sock = sys::private(|| UnixListener::bind(&sock_path)).ok();
@@ -357,6 +358,7 @@ impl Desk {
     pub fn resize(&mut self, w: i32, h: i32) {
         self.canvas = Canvas::new(w, h);
         self.size = (w, h);
+        crate::xapp::set_most(w, h);
         self.pointer = (self.pointer.0.min(w - 1), self.pointer.1.min(h - 1));
         self.make_wall();
         self.fit_windows();
@@ -524,6 +526,9 @@ impl Desk {
                 }
         });
         if let Some(w) = again.map(|w| w.id) {
+            if let (Some(n), Some(p)) = (self.win(w).and_then(|w| w.native()), path) {
+                n.open(p);
+            }
             return self.set_focus(Some(w));
         }
         if let Some(n) = natives::make(id, path, &self.settings) {
@@ -544,7 +549,7 @@ impl Desk {
         // another editor and so on, chosen in Settings
         let kind = match n { "mb:files" => "files", "mb:edit" => "editor", "mb:music" => "music", "mb:sheet" => "spreadsheet", "mb:web" => "web", "mb:mail" => "mail", _ => "" };
         let other = !kind.is_empty() && kilobyte_setting("defaults").is_some_and(|d| d.lines().filter_map(|l| l.split_once('=')).any(|(k, v)| k == kind && !v.is_empty() && v != "kilobyte"));
-        let off = theirs.is_some() && self.app(n).is_none();
+        let off = (theirs.is_some() || n == "mb:browser") && self.app(n).is_none();
         (n.starts_with("mb:") && !other && !off && natives::takes(n, None)).then(|| n.to_string())
     }
 
@@ -782,6 +787,7 @@ impl Desk {
             match a {
                 Ask::Open(p, choose) => self.open(&p, choose),
                 Ask::Start(a) => self.start(&a),
+                Ask::With(n, p) => self.open_native(n, Some(&p)),
                 Ask::Run(app, title, argv) => {
                     self.open_term(&app, &title, "M", &argv, None);
                 }
@@ -1193,6 +1199,10 @@ impl Desk {
             Body::Term(t) => t.fd(),
             _ => None,
         }).collect();
+        v.extend(self.windows.iter().filter_map(|w| match &w.body {
+            Body::Term(t) => t.over.as_ref().and_then(|o| o.native.fd()),
+            Body::Native(n) => n.fd(),
+        }));
         v.extend(self.modal.as_ref().and_then(|m| m.view.fd()));
         v.extend(self.sock.as_ref().map(|s| s.as_raw_fd()));
         v
@@ -1202,6 +1212,11 @@ impl Desk {
     pub fn patience(&self) -> i32 {
         let pixels = self.windows.iter().any(|w| matches!(&w.body, Body::Term(t) if t.pix.is_some()));
         let lively = self.windows.iter().any(|w| matches!(&w.body, Body::Native(n) if n.lively() && !w.minimised));
+        // (programs with pictures of their own: another one is waiting)
+        let pixels = pixels || self.windows.iter().any(|w| match &w.body {
+            Body::Native(n) => n.fd().is_some() && n.lively(),
+            Body::Term(t) => t.over.as_ref().is_some_and(|o| o.native.fd().is_some() && o.native.lively()),
+        });
         if pixels { 12 } else if lively { 40 } else { 150 }
     }
 
@@ -1342,6 +1357,10 @@ impl Desk {
                         new
                     });
                     v.extend(read_table(natives::TABLE).into_iter().filter(|a| !natives::INSTEAD.iter().any(|(_, n)| *n == a.id)));
+                    // (where the web is turned off, all of it is)
+                    if !v.iter().any(|a| a.id == "mb:web") {
+                        v.retain(|a| a.id != "mb:browser");
+                    }
                     if v != self.apps {
                         self.apps = v;
                         self.hurt_rail();

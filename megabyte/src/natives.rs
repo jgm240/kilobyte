@@ -11,6 +11,8 @@ use crate::look::{home, wallpaper, Look, Settings, ACCENTS, LOOKS, WALLPAPERS};
 use crate::png;
 use crate::talk;
 use crate::web;
+use crate::xapp::XApp;
+use std::os::fd::RawFd;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -26,6 +28,8 @@ pub enum Ask {
     Open(PathBuf, bool),
     /// Start a program of the Programs menu.
     Start(String),
+    /// Open this with one of the desktop's own programs.
+    With(&'static str, PathBuf),
     /// A command in a terminal window: which program it is, the title.
     Run(String, String, Vec<String>),
     Note(String, String),
@@ -90,6 +94,14 @@ pub trait Native {
     fn lively(&self) -> bool {
         false
     }
+    /// Something it waits for: the desktop looks after it at once.
+    fn fd(&self) -> Option<RawFd> {
+        None
+    }
+    /// Show this too, in the same window.
+    fn open(&mut self, _: &Path) -> bool {
+        false
+    }
     /// What it shows, as text (for the tests).
     fn dump(&self) -> String {
         String::new()
@@ -127,7 +139,8 @@ mb:sheet|main|Spreadsheet|Tables that calculate; also XLSX and ODS|##|M
 mb:find|system|Find|Programs, settings, files and what is in them|?f|M
 mb:fans|accessories|Fan Control|Temperatures and how fast the fans turn|F |M
 mb:typing|accessories|Typing Tutor|Learn to type with ten fingers|Ty|M
-mb:web|main|Web|Web pages with pictures and links|@ |M
+mb:browser|main|Browser|The whole web, with video and web apps (Firefox ESR)|@@|L
+mb:web|main|Web|Web pages with pictures and links, light and quick|@ |M
 mb:mail|main|Email|Read and write email|M@|M
 mb:rooms|internet|Chat|Talk in chat rooms (IRC)|☺☺|M
 mb:messenger|internet|Messenger|Talk to Kilobyte computers on this network, and send files|☺»|M
@@ -181,7 +194,7 @@ pub fn takes(id: &str, path: Option<&Path>) -> bool {
         ("mb:mail", _) => talk::has_account(),
         (_, None) => true,
         ("mb:edit", Some(p)) => !matches!(p.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref(), Some("docx" | "odt" | "doc" | "rtf")),
-        ("mb:files" | "mb:view" | "mb:music" | "mb:paint" | "mb:sheet" | "mb:web", _) => true,
+        ("mb:files" | "mb:view" | "mb:music" | "mb:paint" | "mb:sheet" | "mb:web" | "mb:browser" | "mb:x", _) => true,
         _ => false,
     }
 }
@@ -216,6 +229,8 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:fans" => Box::new(office::Fans::new()),
         "mb:typing" => Box::new(office::Typing::new()),
         "mb:web" => Box::new(web::Web::new(path)),
+        "mb:browser" => Box::new(XApp::browser(path)),
+        "mb:x" => Box::new(XApp::script(path)),
         "mb:mail" => Box::new(talk::Mail::new()),
         "mb:rooms" => Box::new(talk::Rooms::new()),
         "mb:messenger" => Box::new(talk::Messenger::new()),

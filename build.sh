@@ -78,7 +78,7 @@ for ARCH in $ARCHES; do
     echo "######## ${MEGA:+Megabyte, }Kilobyte for $ARCH"
     # A variant has a work area of its own (its base system differs); the
     # first time, it starts with the downloads and packages of the usual one.
-    VOL="kilobyte-work-$ARCH${CD:+-cd}${MAC:+-mac}${KINDLE:+-kindle}${WSL:+-wsl}"
+    VOL="kilobyte-work-$ARCH${CD:+-cd}${MAC:+-mac}${MEGA:+-megabyte}${KINDLE:+-kindle}${WSL:+-wsl}"
     if ! docker volume inspect "$VOL" >/dev/null 2>&1; then
         docker volume create "$VOL" >/dev/null
         if [ "$VOL" != "kilobyte-work-$ARCH" ] && docker volume inspect "kilobyte-work-$ARCH" >/dev/null 2>&1; then

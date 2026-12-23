@@ -338,6 +338,8 @@ krrk........krrk
 /// The others are made of boxes ("colour x y w h") and discs ("colour x y
 /// radius"), one on the other; a dot takes away. The outline comes by itself.
 const SHAPES: &[(&str, &str)] = &[
+    ("browser", "d1 1 14 13;l2 4 12 9;r2 2 1 1;y4 2 1 1;n6 2 1 1;b8 8.5 4;c5 6 3 2;n6 7 3 2;n9 9 2 2;c9 6 2 1"),
+    ("xwin", "d1 2 14 12;b2 3 12 2;w2 5 12 8;r12 3 1 1;m4 7 4 4;c9 7 3 1;c9 9 3 1"),
     ("feeds", "o2 2 12 12;w4 10 2 2;w4 7 2 1;w6 8 1 1;w7 9 1 1;w8 10 1 2;w4 4 3 1;w7 5 1 1;w8 6 1 1;w9 7 1 1;w10 8 1 1;w11 9 1 3"),
     ("bbs", "g2 2 12 9;k3 3 10 7;n4 4 4 1;n4 6 6 1;n4 8 3 1;y8 8 1 1;d6 11 4 2;g4 13 8 1"),
     ("server", "d3 1 10 14;g4 2 8 3;k5 3 4 1;g4 6 8 3;k5 7 4 1;n10 3 1 1;n10 7 1 1;g4 10 8 3;k5 11 4 1;y10 11 1 1"),
@@ -441,6 +443,8 @@ fn art_for(id: &str) -> Option<&'static str> {
         "Editor" | "file" => "page",
         "Spreadsheet" => "table",
         "Web" => "globe",
+        "mb:browser" => "browser",
+        "mb:x" => "xwin",
         "Mail" => "mail",
         "Terminal" => "terminal",
         "Settings" => "settings",

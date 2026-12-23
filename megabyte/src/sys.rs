@@ -36,6 +36,7 @@ extern "C" {
     fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
     fn getuid() -> u32;
     fn umask(m: u32) -> u32;
+    fn prctl(what: c_int, a: c_ulong, ...) -> c_int;
 }
 
 const O_RDWR: c_int = 2;
@@ -141,6 +142,13 @@ impl Map {
         }
         unsafe { std::ptr::copy_nonoverlapping(self.p.add(at), d.as_mut_ptr(), d.len()) }
         true
+    }
+    /// A row of pixels.
+    pub fn row(&self, at: usize, d: &mut [u32]) {
+        if at + d.len() * 4 <= self.len {
+            unsafe { std::ptr::copy_nonoverlapping(self.p.add(at), d.as_mut_ptr() as *mut u8, d.len() * 4) }
+            d.iter_mut().for_each(|p| *p &= 0xffffff);
+        }
     }
     pub fn u32(&self, at: usize) -> u32 {
         if at + 4 > self.len { 0 } else { unsafe { std::ptr::read_volatile(self.p.add(at) as *const u32) } }
@@ -262,6 +270,47 @@ pub fn quiet(argv: &[&str], env: &[(String, String)]) -> io::Result<Child> {
         });
     }
     c.spawn()
+}
+
+/// The same, but it ends when the desktop does, and what it says goes to `log`.
+pub fn tied(argv: &[String], env: &[(String, String)], drop: &[&str], log: &std::path::Path) -> io::Result<Child> {
+    let said = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    let mut c = Command::new(argv.first().ok_or(io::ErrorKind::InvalidInput)?);
+    c.args(&argv[1..]).envs(env.iter().map(|(k, v)| (k, v)));
+    for k in drop {
+        c.env_remove(k);
+    }
+    c.stdin(Stdio::null()).stdout(said.try_clone()?).stderr(said);
+    unsafe {
+        c.pre_exec(|| {
+            usual_signals();
+            setsid();
+            prctl(1, SIGTERM as c_ulong); // (when its parent dies)
+            Ok(())
+        });
+    }
+    c.spawn()
+}
+
+/// End a program of `tied` with all it started: kindly, then not. Beside.
+pub fn end_group(mut c: Child) {
+    let pid = c.id() as c_int;
+    unsafe { killpg(pid, SIGTERM) };
+    std::thread::spawn(move || {
+        for _ in 0..30 {
+            if c.try_wait().is_ok_and(|e| e.is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        unsafe { killpg(pid, SIGKILL) };
+        let _ = c.wait();
+    });
+}
+
+/// Nobody waits for it; it is still cleared away when it ends.
+pub fn forget(mut c: Child) {
+    std::thread::spawn(move || c.wait());
 }
 
 /// A program on this console itself (its signals are its own business).

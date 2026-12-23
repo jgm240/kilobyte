@@ -27,6 +27,8 @@ mod talk;
 mod term;
 mod web;
 mod window;
+mod x11;
+mod xapp;
 
 use console::{Console, Input, Inputs, Screen};
 use desk::{Desk, Want};

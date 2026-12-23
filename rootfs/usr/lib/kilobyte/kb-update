@@ -209,6 +209,7 @@ install_tree() {
     # their own lists and nothing else.
     case $variant in
         kindle | wsl) new_pkgs=$(package_list "$src/../image/packages-$variant.txt") ;;
+        megabyte)     new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt" "$src/../image/packages-megabyte.txt")" | sort -u) ;;
         cd)           ;;   # (the screen reader: "kbutils dl accessibility")
         mac)          new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt" "$src/../image/packages-mac.txt")" | sort -u) ;;
         *)            new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt")" | sort -u) ;;

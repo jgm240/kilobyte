@@ -1,0 +1,632 @@
+//! Graphical programs of the X kind in a window: the Browser (Firefox ESR) and
+//! whatever else is installed. Each gets an X server of its own that draws into
+//! memory (Xvfb); the desktop is its window manager, shows its picture and
+//! passes the mouse, the keys and what was copied on (x11.rs).
+use crate::gfx::{wrap, Canvas, Rect};
+use crate::keys::{Key, Sym, CTRL};
+use crate::look::{home, Look};
+use crate::natives::{button, Ask, Mouse, Native};
+use crate::sys::{self, Map};
+use crate::x11::{authority, Event, Id, ATOM, CARDINAL, WINDOW, X};
+use std::io::Read;
+use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+/// The size of the desktop: no window here gets bigger.
+static MOST: [AtomicI32; 2] = [AtomicI32::new(1280), AtomicI32::new(800)];
+pub fn set_most(w: i32, h: i32) {
+    MOST[0].store(w, Ordering::Relaxed);
+    MOST[1].store(h, Ordering::Relaxed);
+}
+
+const BROWSER: &str = "firefox-esr";
+const PACKAGES: &str = "firefox-esr xvfb fonts-dejavu-core";
+
+/// What a new browser profile starts with.
+const PROFILE: &str = r#"// Megabyte's settings for a new profile; Browser > Settings changes them.
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.tabs.inTitlebar", 0);
+user_pref("browser.newtabpage.activity-stream.showSponsored", false);
+user_pref("browser.newtabpage.activity-stream.showSponsoredTopSites", false);
+user_pref("datareporting.healthreport.uploadEnabled", false);
+user_pref("ui.prefersReducedMotion", 1);
+"#;
+
+struct Win {
+    id: Id,
+    /// It fills the window; the others are dialogs on top of it.
+    main: bool,
+    full: bool,
+    at: [i32; 4],
+    title: String,
+}
+
+enum State {
+    /// The X server is starting (since when).
+    Server(Instant),
+    /// So is the program.
+    Program,
+    Running,
+    /// It cannot: why, and whether installing packages would help.
+    Failed(String, bool),
+}
+
+pub struct XApp {
+    name: String,
+    argv: Vec<String>,
+    /// The browser's profile: more pages go to the one that runs.
+    profile: Option<PathBuf>,
+    state: State,
+    display: u32,
+    dir: PathBuf,
+    cookie: [u8; 16],
+    server: Option<Child>,
+    child: Option<Child>,
+    x: Option<X>,
+    picture: Option<Map>,
+    /// Where the pixels start in it, and how long a row is.
+    layout: (usize, usize),
+    most: (i32, i32),
+    view: (i32, i32),
+    want: (i32, i32),
+    wins: Vec<Win>,
+    px: Vec<u32>,
+    changed: bool,
+    last: Instant,
+    clip: String,
+    asks: Vec<Ask>,
+    closing: Option<Instant>,
+    alone: Option<Instant>,
+}
+
+fn has(program: &str) -> bool {
+    std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(program).is_file())
+}
+
+pub fn has_browser() -> bool {
+    has(BROWSER) && has("Xvfb")
+}
+
+/// An address as it is, a file as the browser wants it.
+fn address(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    for k in ["https:/", "http:/", "about:", "file:/"] {
+        // (a program's folder may have been put in front of it)
+        if let Some(i) = s.find(k) {
+            let rest = s[i + k.len()..].trim_start_matches('/');
+            return match k {
+                "about:" => format!("about:{}", rest),
+                "file:/" => format!("file:///{}", rest),
+                _ => format!("{}/{}", k, rest),
+            };
+        }
+    }
+    s.into_owned()
+}
+
+impl XApp {
+    pub fn browser(page: Option<&Path>) -> XApp {
+        let profile = home().join(".local/share/megabyte/browser");
+        if !profile.is_dir() && has(BROWSER) {
+            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&profile);
+            let _ = std::fs::write(profile.join("user.js"), PROFILE);
+        }
+        let mut argv = vec![BROWSER.into(), "--profile".into(), profile.display().to_string()];
+        argv.extend(page.map(address));
+        let mut a = XApp::new("Browser", argv);
+        a.profile = Some(profile);
+        if !has_browser() {
+            a.state = State::Failed("The Browser is not installed on this computer yet. It is Firefox ESR from Debian, with an X server that draws into memory: about 90 MB to download.".into(), true);
+        } else {
+            a.serve();
+        }
+        a
+    }
+
+    /// A shell script that starts the program; its first line may name it
+    /// ("# title").
+    pub fn script(path: Option<&Path>) -> XApp {
+        let p = path.map(|p| p.display().to_string()).unwrap_or_default();
+        let text = std::fs::read_to_string(&p).unwrap_or_default();
+        let name = text.lines().next().and_then(|l| l.strip_prefix("# ")).unwrap_or("Program").to_string();
+        let mut a = XApp::new(&name, vec!["bash".into(), p]);
+        if !has("Xvfb") {
+            a.state = State::Failed("Showing graphical programs needs an X server that draws into memory (Xvfb), which is not installed.".into(), false);
+        } else {
+            a.serve();
+        }
+        a
+    }
+
+    fn new(name: &str, argv: Vec<String>) -> XApp {
+        XApp {
+            name: name.into(),
+            argv,
+            profile: None,
+            state: State::Program,
+            display: 0,
+            dir: PathBuf::new(),
+            cookie: [0; 16],
+            server: None,
+            child: None,
+            x: None,
+            picture: None,
+            layout: (0, 0),
+            most: (MOST[0].load(Ordering::Relaxed), MOST[1].load(Ordering::Relaxed)),
+            view: (0, 0),
+            want: (0, 0),
+            wins: vec![],
+            px: vec![],
+            changed: false,
+            last: Instant::now(),
+            clip: String::new(),
+            asks: vec![],
+            closing: None,
+            alone: None,
+        }
+    }
+
+    fn log() -> PathBuf {
+        home().join(".cache/kilobyte-xwin.log")
+    }
+
+    /// Start the X server.
+    fn serve(&mut self) {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        self.dir = PathBuf::from(format!("/dev/shm/megabyte-{}-{}", std::process::id(), n));
+        let start = || -> std::io::Result<Child> {
+            std::fs::File::open("/dev/urandom")?.read_exact(&mut self.cookie)?;
+            std::fs::DirBuilder::new().mode(0o700).create(&self.dir)?;
+            std::fs::write(self.dir.join("auth"), authority(&self.cookie))?;
+            // (those of Kilobyte's own scripts count from 10)
+            self.display = (40 + n..).find(|d| !Path::new(&format!("/tmp/.X{}-lock", d)).exists() && !Path::new(&format!("/tmp/.X11-unix/X{}", d)).exists()).unwrap_or(40);
+            let _ = std::fs::create_dir_all(home().join(".cache"));
+            let _ = std::fs::write(XApp::log(), "");
+            let (d, dir) = (format!(":{}", self.display), self.dir.display().to_string());
+            let (size, auth) = (format!("{}x{}x24", self.most.0, self.most.1), format!("{}/auth", dir));
+            sys::tied(&["Xvfb", &d, "-screen", "0", &size, "-fbdir", &dir, "-auth", &auth, "-nolisten", "tcp", "-noreset"].map(String::from), &[], &[], &XApp::log())
+        }();
+        match start {
+            Ok(c) => {
+                self.server = Some(c);
+                self.state = State::Server(Instant::now());
+            }
+            Err(e) => self.state = State::Failed(format!("The X server did not start: {}", e), false),
+        }
+    }
+
+    /// The server listens: take its windows over and start the program.
+    fn begin(&mut self) -> std::io::Result<()> {
+        let mut x = X::connect(self.display, &self.cookie)?;
+        let f = sys::open_ro(&self.dir.join("Xvfb_screen0").display().to_string())?;
+        let len = std::fs::metadata(self.dir.join("Xvfb_screen0"))?.len() as usize;
+        let m = Map::new(f.as_raw_fd(), len, false)?;
+        // (an XWD file: big numbers first)
+        let v = |i: usize| m.u32(i * 4).swap_bytes() as usize;
+        if v(11) != 32 {
+            return Err(std::io::Error::other("its picture has another shape"));
+        }
+        self.layout = (v(0) + v(19) * 12, v(12));
+        self.picture = Some(m);
+        let (root, me) = (x.root, x.me);
+        for w in [root, me] {
+            x.set(w, "_NET_SUPPORTING_WM_CHECK", WINDOW, &[me])?;
+        }
+        let (utf8, name) = (x.atom("UTF8_STRING")?, x.atom("_NET_WM_NAME")?);
+        x.set_text(me, name, utf8, b"Megabyte");
+        let can = ["_NET_SUPPORTING_WM_CHECK", "_NET_WM_NAME", "_NET_WM_STATE", "_NET_WM_STATE_FULLSCREEN", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_MAXIMIZED_VERT",
+            "_NET_WORKAREA", "_NET_ACTIVE_WINDOW", "_NET_CURRENT_DESKTOP", "_NET_NUMBER_OF_DESKTOPS", "_NET_CLOSE_WINDOW"];
+        let can: Vec<u32> = can.iter().map(|n| x.atom(n)).collect::<Result<_, _>>()?;
+        x.set(root, "_NET_SUPPORTED", ATOM, &can)?;
+        x.set(root, "_NET_NUMBER_OF_DESKTOPS", CARDINAL, &[1])?;
+        x.set(root, "_NET_CURRENT_DESKTOP", CARDINAL, &[0])?;
+        self.x = Some(x);
+        self.resize()?;
+        self.child = Some(self.run(&self.argv)?);
+        self.state = State::Program;
+        Ok(())
+    }
+
+    fn run(&self, argv: &[String]) -> std::io::Result<Child> {
+        let env = [
+            ("DISPLAY", format!(":{}", self.display)),
+            ("XAUTHORITY", format!("{}/auth", self.dir.display())),
+            ("GDK_BACKEND", "x11".into()),
+            ("QT_QPA_PLATFORM", "xcb".into()),
+            ("SDL_VIDEODRIVER", "x11".into()),
+            ("NO_AT_BRIDGE", "1".into()),
+        ].map(|(k, v)| (k.to_string(), v));
+        sys::tied(argv, &env, &["WAYLAND_DISPLAY"], &XApp::log())
+    }
+
+    /// The window has another size: so have the program's.
+    fn resize(&mut self) -> std::io::Result<()> {
+        if self.want == (0, 0) {
+            return Ok(());
+        }
+        self.view = (self.want.0.clamp(1, self.most.0), self.want.1.clamp(1, self.most.1));
+        self.px = vec![0; (self.view.0 * self.view.1) as usize];
+        let (w, h) = self.view;
+        let Some(x) = &mut self.x else { return Ok(()) };
+        let root = x.root;
+        // (menus and dialogs keep to this part of the X screen)
+        x.set(root, "_NET_WORKAREA", CARDINAL, &[0, 0, w as u32, h as u32])?;
+        for q in &mut self.wins {
+            q.at = if q.main { [0, 0, w, h] } else { centred(q.at, (w, h)) };
+            x.put(q.id, q.at, false);
+        }
+        x.flush()?;
+        self.changed = true;
+        Ok(())
+    }
+
+    /// Copy what can be seen of the X screen.
+    fn copy_picture(&mut self) {
+        let Some(m) = &self.picture else { return };
+        let w = self.view.0 as usize;
+        for (y, row) in self.px.chunks_exact_mut(w.max(1)).enumerate() {
+            m.row(self.layout.0 + y * self.layout.1, row);
+        }
+    }
+
+    fn focus_top(&mut self) -> std::io::Result<()> {
+        let (Some(w), Some(x)) = (self.wins.last(), &mut self.x) else { return Ok(()) };
+        let (id, root) = (w.id, x.root);
+        x.focus(id);
+        x.set(root, "_NET_ACTIVE_WINDOW", WINDOW, &[id])?;
+        let take = x.atom("WM_TAKE_FOCUS")?;
+        if x.numbers(id, "WM_PROTOCOLS").contains(&take) {
+            x.tell(id, "WM_TAKE_FOCUS")?;
+        }
+        Ok(())
+    }
+
+    fn states(&mut self, i: usize) -> std::io::Result<()> {
+        let (Some(w), Some(x)) = (self.wins.get(i), &mut self.x) else { return Ok(()) };
+        let mut v = vec![];
+        if w.main {
+            v.extend([x.atom("_NET_WM_STATE_MAXIMIZED_HORZ")?, x.atom("_NET_WM_STATE_MAXIMIZED_VERT")?]);
+        }
+        if w.full {
+            v.push(x.atom("_NET_WM_STATE_FULLSCREEN")?);
+        }
+        x.set(w.id, "_NET_WM_STATE", ATOM, &v)
+    }
+
+    fn event(&mut self, e: Event) -> std::io::Result<()> {
+        let Some(x) = &mut self.x else { return Ok(()) };
+        match e {
+            Event::Map(id) => {
+                self.wins.retain(|w| w.id != id);
+                let owner = x.numbers(id, "WM_TRANSIENT_FOR").first().copied().unwrap_or(0);
+                let dialog = x.atom("_NET_WM_WINDOW_TYPE_DIALOG")?;
+                let small = x.numbers(id, "_NET_WM_WINDOW_TYPE").first() == Some(&dialog);
+                let main = !(owner != 0 || small);
+                let (w, h) = self.view;
+                let at = if main { [0, 0, w, h] } else { centred(x.place(id).unwrap_or([0, 0, 300, 200]), (w, h)) };
+                let title = title_of(x, id);
+                x.watch(id);
+                self.wins.push(Win { id, main, full: false, at, title });
+                self.states(self.wins.len() - 1)?;
+                if let Some(x) = &mut self.x {
+                    x.put(id, at, true);
+                    x.set(id, "WM_STATE", CARDINAL, &[1, 0])?;
+                    x.map(id);
+                }
+                self.focus_top()?;
+                self.state = State::Running;
+                self.changed = true;
+            }
+            Event::Place(id, mask, p) => {
+                let known = self.wins.iter_mut().find(|w| w.id == id);
+                let mut at = match &known {
+                    Some(w) => w.at,
+                    None => x.place(id).unwrap_or([0, 0, 1, 1]),
+                };
+                if !known.as_ref().is_some_and(|w| w.main) {
+                    (0..4).filter(|i| mask & [1, 2, 4, 8][*i] != 0).for_each(|i| at[i] = p[i]);
+                }
+                if let Some(w) = known {
+                    if !w.main {
+                        at = centred(at, self.view);
+                    }
+                    w.at = at;
+                }
+                x.put(id, at, false);
+            }
+            Event::Gone(id) => {
+                let n = self.wins.len();
+                self.wins.retain(|w| w.id != id);
+                if self.wins.len() != n {
+                    self.focus_top()?;
+                    self.changed = true;
+                }
+            }
+            Event::Property(id, _) => {
+                if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
+                    w.title = title_of(x, id);
+                }
+            }
+            Event::Message(id, what, v) => {
+                let (state, full, active) = (x.atom("_NET_WM_STATE")?, x.atom("_NET_WM_STATE_FULLSCREEN")?, x.atom("_NET_ACTIVE_WINDOW")?);
+                let Some(i) = self.wins.iter().position(|w| w.id == id) else { return Ok(()) };
+                if what == state && (v[1] == full || v[2] == full) {
+                    let w = &mut self.wins[i];
+                    w.full = match v[0] { 0 => false, 1 => true, _ => !w.full };
+                    self.states(i)?;
+                } else if what == active {
+                    let w = self.wins.remove(i);
+                    x.put(w.id, w.at, true);
+                    self.wins.push(w);
+                    self.focus_top()?;
+                }
+            }
+            Event::Damage => self.changed = true,
+            Event::Copied => x.ask_clip()?,
+            Event::Wanted(p) => x.give_clip(&p, &self.clip)?,
+            Event::Arrived(0) => {}
+            Event::Arrived(p) => {
+                let (me, utf8) = (x.me, x.atom("UTF8_STRING")?);
+                let (kind, b) = x.get(me, p, true)?;
+                if kind == utf8 && !b.is_empty() {
+                    self.clip = String::from_utf8_lossy(&b).into_owned();
+                    self.asks.push(Ask::Clip(self.clip.clone()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.x = None;
+        self.picture = None;
+        for c in [self.child.take(), self.server.take()].into_iter().flatten() {
+            sys::end_group(c);
+        }
+        if self.dir.starts_with("/dev/shm") {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn fail(&mut self, why: String) {
+        self.stop();
+        self.wins.clear();
+        self.state = State::Failed(why, false);
+    }
+
+    fn install_at(r: Rect) -> Rect {
+        Rect::new(r.x + r.w / 2 - 70, r.y + r.h / 2 + 50, 140, 30)
+    }
+}
+
+/// In the middle, and not bigger than what can be seen.
+fn centred(p: [i32; 4], (w, h): (i32, i32)) -> [i32; 4] {
+    let (pw, ph) = (p[2].clamp(1, w.max(1)), p[3].clamp(1, h.max(1)));
+    [(w - pw) / 2, (h - ph) / 2, pw, ph]
+}
+
+fn title_of(x: &mut X, id: Id) -> String {
+    let t = x.text(id, "_NET_WM_NAME");
+    if t.is_empty() { x.text(id, "WM_NAME") } else { t }
+}
+
+impl Drop for XApp {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Native for XApp {
+    fn title(&self) -> String {
+        let t = self.wins.iter().rev().find(|w| w.main).map_or("", |w| &w.title);
+        if t.is_empty() { self.name.clone() } else { t.into() }
+    }
+    fn size(&self) -> (i32, i32) {
+        (1000.min(self.most.0 * 9 / 10), 680.min(self.most.1 * 17 / 20))
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        self.want = (r.w, r.h);
+        if matches!(self.state, State::Running) && !self.px.is_empty() {
+            if self.view.0 < r.w || self.view.1 < r.h {
+                c.fill(r, l.panel);
+            }
+            return c.blit(&self.px, self.view.0, self.view.1, r.x, r.y);
+        }
+        c.fill(r, l.panel);
+        let (text, more) = match &self.state {
+            State::Failed(t, more) => (t.clone(), *more),
+            _ => (format!("Starting {} ...", self.name), false),
+        };
+        let lines = wrap(&text, (r.w - 40).min(520));
+        let top = r.y + r.h / 2 - lines.len() as i32 * 9;
+        for (i, t) in lines.iter().enumerate() {
+            c.text_center(Rect::new(r.x, top + i as i32 * 18, r.w, 18), t, l.text);
+        }
+        if more {
+            button(c, XApp::install_at(r), "Install it", l, true);
+        }
+    }
+    fn key(&mut self, k: &Key) -> bool {
+        if matches!(self.state, State::Failed(_, true)) && k.sym == Sym::Enter {
+            self.install();
+        }
+        if let Some(x) = &mut self.x {
+            x.key(k);
+            let _ = x.flush();
+        }
+        false
+    }
+    /// (Ctrl+V comes here: what was copied in another window comes along)
+    fn paste(&mut self, t: &str) -> bool {
+        if let Some(x) = &mut self.x {
+            if t != self.clip && !t.is_empty() {
+                self.clip = t.into();
+                let _ = x.own_clip();
+            }
+            x.key(&Key { sym: Sym::Char('v'), mods: CTRL, repeat: false });
+            let _ = x.flush();
+        }
+        true
+    }
+    fn mouse(&mut self, m: Mouse, px: i32, py: i32, r: Rect) -> bool {
+        if matches!(self.state, State::Failed(_, true)) && matches!(m, Mouse::Down(1)) && XApp::install_at(r).contains(px, py) {
+            self.install();
+        }
+        let (w, h) = self.view;
+        if let Some(x) = &mut self.x {
+            x.pointer(px.clamp(0, (w - 1).max(0)), py.clamp(0, (h - 1).max(0)));
+            match m {
+                Mouse::Move => {}
+                Mouse::Down(b) => x.button(b, true),
+                Mouse::Double => x.button(1, true),
+                Mouse::Up(b) => x.button(b, false),
+                Mouse::Wheel(n) => {
+                    for _ in 0..((n.abs() + 2) / 3).min(8) {
+                        x.button(if n < 0 { 4 } else { 5 }, true);
+                        x.button(if n < 0 { 4 } else { 5 }, false);
+                    }
+                }
+            }
+            let _ = x.flush();
+        }
+        false
+    }
+    fn tick(&mut self) -> bool {
+        match self.state {
+            State::Failed(..) => return false,
+            State::Server(since) => {
+                if self.server.as_mut().is_some_and(|s| s.try_wait().is_ok_and(|e| e.is_some())) || since.elapsed() > Duration::from_secs(15) {
+                    self.fail("The X server did not start (see ~/.cache/kilobyte-xwin.log).".into());
+                    return true;
+                }
+                // (its size is known when it has been drawn once)
+                if self.want != (0, 0) && Path::new(&format!("/tmp/.X11-unix/X{}", self.display)).exists() {
+                    if let Err(e) = self.begin() {
+                        if since.elapsed() > Duration::from_secs(5) {
+                            self.fail(format!("{} could not be started: {}", self.name, e));
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            _ => {}
+        }
+        let events = match self.x.as_mut().map(X::events) {
+            Some(Ok(v)) => v,
+            _ => {
+                // The X server is gone, so everything is.
+                self.asks.push(Ask::Close);
+                return false;
+            }
+        };
+        for e in events {
+            // (windows may go while they are asked about)
+            let _ = self.event(e);
+        }
+        if self.want != self.view && self.want != (0, 0) && self.last.elapsed() > Duration::from_millis(60) {
+            let _ = self.resize();
+        }
+        let over = self.child.as_mut().is_none_or(|c| c.try_wait().is_ok_and(|e| e.is_some()));
+        if over && self.wins.is_empty() {
+            let since = *self.alone.get_or_insert_with(Instant::now);
+            if matches!(self.state, State::Running) {
+                if since.elapsed() > Duration::from_millis(1500) || self.closing.is_some() {
+                    self.asks.push(Ask::Close);
+                }
+            } else if since.elapsed() > Duration::from_secs(4) {
+                let log = std::fs::read_to_string(XApp::log()).unwrap_or_default();
+                let why = log.lines().rev().find(|l| !l.trim().is_empty() && !l.contains("xkbcomp") && !l.contains("_XSERV")).unwrap_or("").to_string();
+                self.fail(format!("{} ended without showing a window. {}", self.name, why));
+                return true;
+            }
+        } else {
+            self.alone = None;
+        }
+        let again = self.changed && self.last.elapsed() >= Duration::from_millis(25);
+        if again {
+            self.changed = false;
+            self.last = Instant::now();
+            if let Some(x) = &mut self.x {
+                x.seen();
+                let _ = x.flush();
+            }
+            self.copy_picture();
+        }
+        again
+    }
+    fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asks)
+    }
+    fn closing(&mut self) -> bool {
+        // Its own windows are closed the kind way: it may ask about them.
+        let stuck = self.closing.is_some_and(|t| t.elapsed() > Duration::from_secs(4) && t.elapsed() < Duration::from_secs(60));
+        let (Some(x), false) = (&mut self.x, stuck || self.wins.is_empty()) else { return true };
+        self.closing = Some(Instant::now());
+        for w in self.wins.iter().rev() {
+            let del = x.atom("WM_DELETE_WINDOW").unwrap_or(0);
+            if x.numbers(w.id, "WM_PROTOCOLS").contains(&del) {
+                let _ = x.tell(w.id, "WM_DELETE_WINDOW");
+            } else {
+                x.kill(w.id);
+            }
+        }
+        let _ = x.flush();
+        false
+    }
+    fn lively(&self) -> bool {
+        self.changed || matches!(self.state, State::Server(_))
+    }
+    fn fd(&self) -> Option<RawFd> {
+        self.x.as_ref().map(X::fd)
+    }
+    fn open(&mut self, p: &Path) -> bool {
+        let Some(profile) = &self.profile else { return false };
+        let argv = [BROWSER.into(), "--profile".into(), profile.display().to_string(), "--new-tab".into(), address(p)];
+        // (it hands the page to the one that runs, and ends)
+        self.x.is_some() && self.run(&argv).map(sys::forget).is_ok()
+    }
+    fn dump(&self) -> String {
+        let state = match &self.state {
+            State::Server(_) => "server",
+            State::Program => "program",
+            State::Running => "running",
+            State::Failed(..) => "failed",
+        };
+        let wins: Vec<String> = self.wins.iter().map(|w| format!("[{} {:?}{}{}]", w.title, w.at, if w.main { "" } else { " dialog" }, if w.full { " full" } else { "" })).collect();
+        let lit = self.px.iter().filter(|p| **p != 0).count() * 100 / self.px.len().max(1);
+        format!("{} {} {} {}% lit", self.name, state, wins.join(" "), lit)
+    }
+}
+
+impl XApp {
+    fn install(&mut self) {
+        let sh = format!("echo 'Installing the Browser ...'; sudo apt-get update -q && sudo apt-get install -y --no-install-recommends {}; echo; read -r -n 1 -s -p 'Press any key.'", PACKAGES);
+        self.asks.push(Ask::Run("Terminal".into(), "Install the Browser".into(), vec!["bash".into(), "-c".into(), sh]));
+        self.asks.push(Ask::Close);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses() {
+        assert_eq!(address(Path::new("/home/ann/https:/debian.org/a")), "https://debian.org/a");
+        assert_eq!(address(Path::new("https://debian.org/a?b=c")), "https://debian.org/a?b=c");
+        assert_eq!(address(Path::new("/home/ann/a.html")), "/home/ann/a.html");
+        assert_eq!(address(Path::new("about:config")), "about:config");
+    }
+
+    #[test]
+    fn dialogs_stay_in_sight() {
+        assert_eq!(centred([0, 0, 200, 100], (1000, 500)), [400, 200, 200, 100]);
+        assert_eq!(centred([9, 9, 2000, 900], (1000, 500)), [0, 0, 1000, 500]);
+    }
+}

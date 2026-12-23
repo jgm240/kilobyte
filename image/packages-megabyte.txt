@@ -1,0 +1,4 @@
+# Only in Megabyte.
+# The Browser: Firefox ESR in a window of the desktop (megabyte/src/xapp.rs),
+# with letters, signs and pictures for pages in many languages.
+firefox-esr fonts-dejavu-core fonts-noto-color-emoji fonts-droid-fallback

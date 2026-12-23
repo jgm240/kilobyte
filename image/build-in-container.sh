@@ -230,6 +230,7 @@ stage_base() {
         lists+=("/src/image/packages-$ARCH.txt")
     fi
     [ -n "$MAC" ] && lists+=(/src/image/packages-mac.txt)
+    [ -n "$MEGA" ] && lists+=(/src/image/packages-megabyte.txt)
     # The screen reader: not on the CD version (no room), see packages-accessibility.txt.
     [ $KIND = wsl ] || [ $KIND = kindle ] || [ -n "${CD:-}" ] || lists+=(/src/image/packages-accessibility.txt)
     packages="$(pkgs "${lists[@]}")${KERNEL:+,$KERNEL}${EFI:+,$EFI}${EFI32:+,$EFI32}"

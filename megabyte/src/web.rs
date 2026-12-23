@@ -1131,6 +1131,7 @@ impl Web {
     }
     fn menu_items(&self) -> Vec<(String, String)> {
         let mut v: Vec<(String, String)> = self.marks.iter().rev().take(18).map(|(u, t)| (fit(t, 260), format!("go {}", u))).collect();
+        v.push(("Open in the Browser".into(), "browser".into()));
         v.push(("Open in the text browser".into(), "text".into()));
         v.push(("Copy this address".into(), "copy".into()));
         v
@@ -1432,6 +1433,7 @@ impl Native for Web {
         match what {
             "go" => self.go(rest, None),
             "text" => self.asks.push(Ask::Run("Web".into(), "Web (text)".into(), vec!["elinks".into(), self.page.url.clone()])),
+            "browser" => self.asks.push(Ask::With("mb:browser", self.page.url.clone().into())),
             "copy" => self.asks.push(Ask::Clip(self.page.url.clone())),
             "opt" => {
                 let n: Vec<usize> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();

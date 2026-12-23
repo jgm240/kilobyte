@@ -29,11 +29,27 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ $# -gt 0 ] || { echo "usage: kb-xwin [-s WIDTHxHEIGHT] [-t TITLE] PROGRAM [ARGUMENTS...]" >&2; exit 2; }
+title=${title:-$(basename "$1")}
+
+# Megabyte's desktop shows it itself, in this window, and faster.
+if [ -n "${KB_MEGABYTE:-}" ] && [ -n "${KB_WIN:-}" ] && [ -x /usr/bin/megabyte ]; then
+    how=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/kb-xwin.XXXXXX")
+    {
+        echo "# ${title//$'\n'/ }"
+        printf 'cd %q\n' "$PWD"
+        export -p | grep -Ev '^declare -x (DISPLAY|XAUTHORITY|WAYLAND_DISPLAY|GDK_BACKEND|QT_QPA_PLATFORM|SDL_VIDEODRIVER)='
+        printf 'exec'; printf ' %q' "$@"; echo
+    } > "$how"
+    /usr/bin/megabyte --native mb:x "$how"
+    rc=$?
+    rm -f "$how"
+    [ "$rc" = 125 ] || exit "$rc"
+fi
+
 for p in Xvfb xdotool ffmpeg; do
     command -v "$p" >/dev/null || { echo "kb-xwin: $p is missing (kbutils dl xwindows installs it)" >&2; exit 3; }
 done
 [[ $size =~ ^[0-9]+x[0-9]+$ ]] || size=$(default_size)
-title=${title:-$(basename "$1")}
 mkdir -p "$(dirname "$LOG")"
 
 # A free display number (kb-x's real X servers count from 0).

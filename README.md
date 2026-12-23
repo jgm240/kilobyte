@@ -330,8 +330,12 @@ no X or Wayland.
   Podcasts, the Store...) does it with real forms: `kb_dialog` hands dialog's
   boxes to the desktop (`megabyte --dialog`). What is text by nature stays in a
   terminal window: the Terminal, BBSes, text adventures.
-- **Web** shows text, links, pictures and forms, without scripts or styles;
-  ELinks is in its menu for pages that need more. **Email** uses the account of
+- **Browser** is Firefox ESR in a window of the desktop, for the whole web. It
+  runs in an X server that draws into memory (Xvfb); the desktop is its window
+  manager (`megabyte/src/x11.rs`), shows the picture and shares the clipboard.
+  Other X programs (Open Program in X, Wine) are shown the same way.
+- **Web** is small and quick: text, links, pictures and forms, without scripts
+  or styles; the Browser is in its menu for pages that need more. **Email** uses the account of
   the email setup; accounts that sign in with a web browser (Outlook) open in
   Alpine.
 - **Looks** (also in Settings): colours, any accent colour, wallpaper, the dock
