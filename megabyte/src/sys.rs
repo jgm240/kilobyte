@@ -1,0 +1,328 @@
+//! The few things the standard library has no words for: ioctls, pseudo
+//! terminals, memory maps, poll and signals.
+use std::ffi::{c_char, c_int, c_long, c_ulong, c_void, CStr, CString};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct PollFd {
+    pub fd: c_int,
+    pub events: i16,
+    pub revents: i16,
+}
+pub const POLLIN: i16 = 1;
+
+extern "C" {
+    fn ioctl(fd: c_int, req: c_ulong, ...) -> c_int;
+    fn posix_openpt(flags: c_int) -> c_int;
+    fn grantpt(fd: c_int) -> c_int;
+    fn unlockpt(fd: c_int) -> c_int;
+    fn ptsname_r(fd: c_int, buf: *mut c_char, n: usize) -> c_int;
+    fn open(path: *const c_char, flags: c_int, ...) -> c_int;
+    fn poll(fds: *mut PollFd, n: c_ulong, ms: c_int) -> c_int;
+    fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: c_long) -> *mut c_void;
+    fn munmap(addr: *mut c_void, len: usize) -> c_int;
+    fn setsid() -> c_int;
+    fn killpg(pg: c_int, sig: c_int) -> c_int;
+    fn tcgetpgrp(fd: c_int) -> c_int;
+    fn tcflush(fd: c_int, which: c_int) -> c_int;
+    fn signal(sig: c_int, handler: usize) -> usize;
+    fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
+    fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
+    fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
+    fn getuid() -> u32;
+    fn umask(m: u32) -> u32;
+}
+
+const O_RDWR: c_int = 2;
+const O_NOCTTY: c_int = 0o400;
+const O_NONBLOCK: c_int = 0o4000;
+const O_CLOEXEC: c_int = 0o2000000;
+
+pub const SIGHUP: i32 = 1;
+pub const SIGINT: i32 = 2;
+pub const SIGQUIT: i32 = 3;
+pub const SIGKILL: i32 = 9;
+pub const SIGUSR1: i32 = 10;
+pub const SIGUSR2: i32 = 12;
+pub const SIGPIPE: i32 = 13;
+pub const SIGTERM: i32 = 15;
+pub const SIGCHLD: i32 = 17;
+pub const SIGCONT: i32 = 18;
+/// (the kernel's signals for switching consoles: any two that are free)
+pub const SIG_LEAVE: i32 = 40;
+pub const SIG_ENTER: i32 = 41;
+
+fn check(r: c_int) -> io::Result<c_int> {
+    if r < 0 { Err(io::Error::last_os_error()) } else { Ok(r) }
+}
+
+pub fn uid() -> u32 {
+    unsafe { getuid() }
+}
+
+/// Files made by `f` are for this user only.
+pub fn private<T>(f: impl FnOnce() -> T) -> T {
+    let old = unsafe { umask(0o077) };
+    let r = f();
+    unsafe { umask(old) };
+    r
+}
+
+/// An ioctl whose argument is a structure.
+pub fn ioctl_ref<T>(fd: RawFd, req: u64, arg: &mut T) -> io::Result<i32> {
+    check(unsafe { ioctl(fd, req as c_ulong, arg as *mut T) })
+}
+
+pub fn ioctl_int(fd: RawFd, req: u64, arg: i32) -> io::Result<i32> {
+    check(unsafe { ioctl(fd, req as c_ulong, arg as c_long) })
+}
+
+pub fn wait_for(fds: &mut [PollFd], ms: i32) -> bool {
+    unsafe { poll(fds.as_mut_ptr(), fds.len() as c_ulong, ms) > 0 }
+}
+
+/// Read what is there; None at the end (or when the other side is gone).
+pub fn read_some(fd: RawFd, buf: &mut [u8]) -> Option<usize> {
+    let n = unsafe { read(fd, buf.as_mut_ptr() as *mut c_void, buf.len()) };
+    if n > 0 {
+        return Some(n as usize);
+    }
+    if n < 0 {
+        let e = io::Error::last_os_error();
+        if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) {
+            return Some(0);
+        }
+    }
+    None
+}
+
+/// As much of `buf` as fits now.
+pub fn write_some(fd: RawFd, buf: &[u8]) -> io::Result<usize> {
+    let n = unsafe { write(fd, buf.as_ptr() as *const c_void, buf.len()) };
+    if n >= 0 {
+        return Ok(n as usize);
+    }
+    let e = io::Error::last_os_error();
+    if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) { Ok(0) } else { Err(e) }
+}
+
+pub fn flush_input(fd: RawFd) {
+    unsafe { tcflush(fd, 0) };
+}
+
+// --- a file as memory ---------------------------------------------------------
+pub struct Map {
+    p: *mut u8,
+    pub len: usize,
+}
+
+impl Map {
+    pub fn new(fd: RawFd, len: usize, write: bool) -> io::Result<Map> {
+        Map::at(fd, len, write, 0)
+    }
+    pub fn at(fd: RawFd, len: usize, write: bool, offset: u64) -> io::Result<Map> {
+        let p = unsafe { mmap(std::ptr::null_mut(), len, if write { 3 } else { 1 }, 1, fd, offset as c_long) };
+        if p as isize == -1 { Err(io::Error::last_os_error()) } else { Ok(Map { p: p as *mut u8, len }) }
+    }
+    pub fn write(&mut self, at: usize, d: &[u8]) {
+        if at + d.len() <= self.len {
+            unsafe { std::ptr::copy_nonoverlapping(d.as_ptr(), self.p.add(at), d.len()) }
+        }
+    }
+    /// Copied out, as another program may change it at any time.
+    pub fn read(&self, at: usize, d: &mut [u8]) -> bool {
+        if at + d.len() > self.len {
+            return false;
+        }
+        unsafe { std::ptr::copy_nonoverlapping(self.p.add(at), d.as_mut_ptr(), d.len()) }
+        true
+    }
+    pub fn u32(&self, at: usize) -> u32 {
+        if at + 4 > self.len { 0 } else { unsafe { std::ptr::read_volatile(self.p.add(at) as *const u32) } }
+    }
+}
+
+impl Drop for Map {
+    fn drop(&mut self) {
+        unsafe { munmap(self.p as *mut c_void, self.len) };
+    }
+}
+
+// --- signals, as bytes in a pipe -------------------------------------------------
+static SIGNAL_PIPE: AtomicI32 = AtomicI32::new(-1);
+
+extern "C" fn on_signal(sig: c_int) {
+    let b = [sig as u8];
+    unsafe { write(SIGNAL_PIPE.load(Ordering::Relaxed), b.as_ptr() as *const c_void, 1) };
+}
+
+/// From now on these signals can be read (one byte each) from the result.
+pub fn catch(signals: &[i32]) -> io::Result<OwnedFd> {
+    let mut fds = [0; 2];
+    check(unsafe { pipe2(fds.as_mut_ptr(), O_CLOEXEC | O_NONBLOCK) })?;
+    SIGNAL_PIPE.store(fds[1], Ordering::Relaxed);
+    for s in signals {
+        unsafe { signal(*s, on_signal as extern "C" fn(c_int) as usize) };
+    }
+    unsafe { signal(SIGPIPE, 1) }; // ignored
+    Ok(unsafe { OwnedFd::from_raw_fd(fds[0]) })
+}
+
+// --- programs ------------------------------------------------------------------
+const TIOCSWINSZ: u64 = 0x5414;
+const TIOCSCTTY: u64 = 0x540E;
+
+/// A program with a terminal of its own.
+pub struct Pty {
+    pub fd: OwnedFd,
+    pub child: Child,
+}
+
+impl Pty {
+    pub fn spawn(argv: &[String], env: &[(String, String)], drop: &[&str], cwd: Option<&str>, cols: u16, rows: u16) -> io::Result<Pty> {
+        let prog = argv.first().ok_or(io::ErrorKind::InvalidInput)?;
+        let master = unsafe { OwnedFd::from_raw_fd(check(posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK))?) };
+        let fd = master.as_raw_fd();
+        let mut name = [0 as c_char; 64];
+        let slave = unsafe {
+            check(grantpt(fd))?;
+            check(unlockpt(fd))?;
+            if ptsname_r(fd, name.as_mut_ptr(), name.len()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            OwnedFd::from_raw_fd(check(open(CStr::from_ptr(name.as_ptr()).as_ptr(), O_RDWR | O_NOCTTY | O_CLOEXEC))?)
+        };
+        resize(fd, cols, rows);
+        let mut c = Command::new(prog);
+        c.args(&argv[1..]).envs(env.iter().map(|(k, v)| (k, v)));
+        for k in drop {
+            c.env_remove(k);
+        }
+        if let Some(d) = cwd.filter(|d| std::path::Path::new(d).is_dir()) {
+            c.current_dir(d);
+        }
+        c.stdin(Stdio::from(slave.try_clone()?)).stdout(Stdio::from(slave.try_clone()?)).stderr(Stdio::from(slave));
+        unsafe {
+            c.pre_exec(|| {
+                usual_signals();
+                check(setsid())?;
+                check(ioctl(0, TIOCSCTTY as c_ulong, 0 as c_long))?;
+                Ok(())
+            });
+        }
+        let child = c.spawn()?;
+        Ok(Pty { fd: master, child })
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) {
+        resize(self.fd.as_raw_fd(), cols, rows);
+    }
+
+    /// Send a signal to what runs in the foreground of the terminal and to
+    /// the program it was opened with.
+    pub fn signal(&self, sig: i32) {
+        let pid = self.child.id() as c_int;
+        unsafe {
+            let fg = tcgetpgrp(self.fd.as_raw_fd());
+            if fg > 1 && fg != pid {
+                killpg(fg, sig);
+            }
+            killpg(pid, sig);
+        }
+    }
+}
+
+fn resize(fd: RawFd, cols: u16, rows: u16) {
+    let mut ws = [rows, cols, cols * 8, rows * 16];
+    let _ = ioctl_ref(fd, TIOCSWINSZ, &mut ws);
+}
+
+/// Children get the signals as they were before we caught them.
+fn usual_signals() {
+    for s in [SIGHUP, SIGINT, SIGQUIT, SIGUSR1, SIGUSR2, SIGPIPE, SIGTERM, SIGCHLD, SIG_LEAVE, SIG_ENTER] {
+        unsafe { signal(s, 0) };
+    }
+}
+
+/// Run something in the background, with nothing to read or say.
+pub fn quiet(argv: &[&str], env: &[(String, String)]) -> io::Result<Child> {
+    let mut c = Command::new(argv[0]);
+    c.args(&argv[1..]).envs(env.iter().map(|(k, v)| (k, v)));
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    unsafe {
+        c.pre_exec(|| {
+            usual_signals();
+            setsid();
+            Ok(())
+        });
+    }
+    c.spawn()
+}
+
+/// A program on this console itself (its signals are its own business).
+pub fn on_console(argv: &[String], cwd: Option<&str>, env: &[(String, String)], drop: &[&str]) -> io::Result<i32> {
+    let mut c = Command::new(argv.first().ok_or(io::ErrorKind::InvalidInput)?);
+    c.args(&argv[1..]).envs(env.iter().map(|(k, v)| (k, v)));
+    for k in drop {
+        c.env_remove(k);
+    }
+    if let Some(d) = cwd.filter(|d| std::path::Path::new(d).is_dir()) {
+        c.current_dir(d);
+    }
+    unsafe {
+        c.pre_exec(|| {
+            usual_signals();
+            Ok(())
+        });
+    }
+    Ok(c.status()?.code().unwrap_or(1))
+}
+
+pub fn open_rw(path: &str) -> io::Result<OwnedFd> {
+    let p = CString::new(path)?;
+    Ok(unsafe { OwnedFd::from_raw_fd(check(open(p.as_ptr(), O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOCTTY))?) })
+}
+
+pub fn open_ro(path: &str) -> io::Result<OwnedFd> {
+    let p = CString::new(path)?;
+    Ok(unsafe { OwnedFd::from_raw_fd(check(open(p.as_ptr(), O_CLOEXEC | O_NONBLOCK | O_NOCTTY))?) })
+}
+
+// --- the time here ----------------------------------------------------------------
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Tm {
+    pub sec: c_int,
+    pub min: c_int,
+    pub hour: c_int,
+    pub day: c_int,
+    /// 0 is January.
+    pub month: c_int,
+    /// Since 1900.
+    pub year: c_int,
+    /// 0 is Sunday.
+    pub weekday: c_int,
+    yearday: c_int,
+    dst: c_int,
+    rest: [c_long; 4],
+}
+
+extern "C" {
+    fn tzset();
+    fn localtime_r(t: *const i64, tm: *mut Tm) -> *mut Tm;
+}
+
+pub fn now() -> Tm {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let mut tm = Tm::default();
+    unsafe {
+        tzset();
+        localtime_r(&t, &mut tm);
+    }
+    tm
+}

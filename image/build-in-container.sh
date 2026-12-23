@@ -7,6 +7,8 @@
 #   base     container of the target architecture: Debian and every package,
 #            with mmdebstrap. Kept and reused until the package lists change
 #            (or it is two weeks old), so most builds skip this long stage
+#   megabyte container of the target architecture: Megabyte's desktop (MEGA=1),
+#            compiled from ../megabyte with Debian's Rust
 #   rootfs   container of the target architecture: a copy of the base with
 #            Kilobyte's own files and settings (image/customize.sh)
 #   squash   any architecture: compress it for the live ISO
@@ -64,6 +66,8 @@ if [ -n "$MAC" ]; then
     [ "$ARCH" = amd64 ] || { echo "the Mac version is built for amd64" >&2; exit 2; }
     KERNEL="$KERNEL,linux-headers-amd64"
 fi
+# Megabyte (MEGA=1): the same system with the desktop of ../megabyte.
+MEGA=${MEGA:-}
 COMPONENTS="main${MAC:+ non-free} non-free-firmware"
 RPI_MIRROR=http://archive.raspberrypi.com/debian
 RPI_KEY=/usr/share/keyrings/raspberrypi-archive-keyring.pgp
@@ -72,9 +76,9 @@ if [ $KIND = kindle ]; then
 elif [ $KIND = wsl ]; then
     NAME="kilobyte-$VERSION-wsl-$ARCH"
 elif [ $KIND = pc ]; then
-    NAME="kilobyte-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}"
+    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}"
 else
-    NAME="kilobyte-$VERSION-raspberrypi-$ARCH${LITE:+-lite}"
+    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-raspberrypi-$ARCH${LITE:+-lite}"
 fi
 
 tools() {
@@ -322,6 +326,18 @@ stage_base() {
     echo "base system: $(cat "$WORK/base.size")"
 }
 
+# Megabyte's desktop: one program, without any libraries but libc.
+stage_megabyte() {
+    local d="$WORK/megabyte"
+    echo "==> Compiling Megabyte's desktop for $ARCH"
+    tools rustc cargo gcc libc6-dev
+    mkdir -p "$d"
+    rm -rf "$d/src" "$d/font"
+    cp -r /src/megabyte/Cargo.toml /src/megabyte/src /src/megabyte/font "$d/"
+    (cd "$d" && cargo build --release --offline --quiet)
+    ls -lh "$d/target/release/megabyte"
+}
+
 # Kilobyte itself on a copy of the base system: its files, the newest
 # yt-dlp, and the settings of image/customize.sh. A few minutes.
 stage_rootfs() {
@@ -334,6 +350,10 @@ stage_rootfs() {
     tar -C /src/rootfs --owner=0 --group=0 -cf - . | tar -C "$r" -xf -
     # The Mac version's own settings (image/mac).
     [ -z "$MAC" ] || tar -C /src/image/mac --owner=0 --group=0 -cf - . | tar -C "$r" -xf -
+    if [ -n "$MEGA" ]; then
+        install -m 755 "$WORK/megabyte/target/release/megabyte" "$r/usr/bin/megabyte"
+        [ ! -f "$r/etc/hostname" ] || sed -i 's/kilobyte/megabyte/' "$r/etc/hostname" "$r/etc/hosts"
+    fi
     curl -fsSL --retry 5 --retry-all-errors -o "$r/usr/local/bin/yt-dlp" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp
     chmod 755 "$r/usr/local/bin/yt-dlp"
     echo "${KB_COMMIT:-unknown}" > "$r/usr/share/kilobyte/commit"
@@ -344,6 +364,7 @@ stage_rootfs() {
     elif [ $KIND = kindle ]; then echo kindle > "$r/etc/kilobyte/variant"
     elif [ $KIND = wsl ]; then echo wsl > "$r/etc/kilobyte/variant"
     elif [ -n "$MAC" ]; then echo mac > "$r/etc/kilobyte/variant"
+    elif [ -n "$MEGA" ]; then echo megabyte > "$r/etc/kilobyte/variant"
     else rm -f "$r/etc/kilobyte/variant"; fi
     cp /src/image/customize.sh "$r/tmp/customize.sh"
     # customize.sh runs in the system: it needs /proc, /sys and /dev there,
@@ -377,8 +398,8 @@ stage_squash() {
 
 # The boot menu; the Mac version's has more (image/grub-mac.cfg).
 grub_cfg() {
-    cat /src/image/grub.cfg
-    [ -z "$MAC" ] || cat /src/image/grub-mac.cfg
+    { cat /src/image/grub.cfg; [ -z "$MAC" ] || cat /src/image/grub-mac.cfg; } |
+        if [ -n "$MEGA" ]; then sed '/^ *menuentry/s/Kilobyte/Megabyte/'; else cat; fi
 }
 
 stage_iso() {
@@ -533,6 +554,7 @@ case "${1:-}" in
     debs)    stage_debs ;;
     box86)   stage_box86 ;;
     base)    stage_base ;;
+    megabyte) stage_megabyte ;;
     rootfs)  stage_rootfs ;;
     squash)  stage_squash ;;
     iso)     stage_iso ;;
@@ -541,5 +563,5 @@ case "${1:-}" in
     clean)   stage_clean ;;
     kindlezip) stage_kindlezip ;;
     wsltar)  stage_wsltar ;;
-    *) echo "usage: $0 debs|box86|base|rootfs|squash|iso|usbimg|piimage|kindlezip|wsltar|clean" >&2; exit 2 ;;
+    *) echo "usage: $0 debs|box86|base|megabyte|rootfs|squash|iso|usbimg|piimage|kindlezip|wsltar|clean" >&2; exit 2 ;;
 esac

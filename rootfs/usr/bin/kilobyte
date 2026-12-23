@@ -694,6 +694,22 @@ fi
 # carry on without.
 kb_speech_boot=""
 grep -qw 'kilobyte.speech=1' /proc/cmdline 2>/dev/null && kb_speech_boot=1
+# Megabyte: the same programs on a desktop of real pixels (megabyte/). Where
+# it cannot run (no framebuffer, not a console: status 3), or if it fails, the
+# windows below are there.
+if [ -z "${KILOBYTE_DESK:-}" ] && [ ! -e "$KB_CONF/windows-off" ] && [ ! -e "$KB_CONF/megabyte-off" ] &&
+   [ -z "$kb_speech_boot" ] && [ -t 0 ] && command -v megabyte >/dev/null; then
+    case $(tty) in
+        /dev/tty[0-9]*)
+            kb_sound startup
+            if "$KB_LIB/apps/megabyte"; then
+                [ -e "$KB_CONF/windows-off" ] || [ -e "$KB_CONF/megabyte-off" ] || { clear; kb_palette ""; exit 0; }
+            else
+                echo "Megabyte's desktop stopped (see ~/.cache/megabyte.log); going on in text mode." >&2
+                sleep 2
+            fi ;;
+    esac
+fi
 if [ -z "${KILOBYTE_DESK:-}" ] && [ ! -e "$KB_CONF/windows-off" ] && [ -z "$kb_speech_boot" ] && [ -t 0 ] &&
    python3 -c 'import pyte' 2>/dev/null; then
     kb_sound startup

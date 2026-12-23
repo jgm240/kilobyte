@@ -1,0 +1,284 @@
+//! Megabyte: the desktop of Kilobyte with real pixels.
+//!   megabyte                      the desktop, on this text console
+//!   megabyte --restore-console    text again, after a crash
+//!   megabyte --script FILE        without a screen: do what FILE says (tests)
+mod console;
+mod desk;
+mod drm;
+mod font;
+mod gfx;
+mod icons;
+mod json;
+mod keys;
+mod look;
+mod natives;
+mod png;
+mod sys;
+mod term;
+mod window;
+
+use console::{Console, Input, Inputs, Screen};
+use desk::{Desk, Want};
+use keys::Key;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use sys::{PollFd, POLLIN};
+
+/// The desktop cannot run here; Kilobyte shows its text-mode one instead.
+const NOT_HERE: i32 = 3;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let rc = match args.first().map(String::as_str) {
+        None => session(),
+        Some("--version") => {
+            println!("Megabyte Desktop {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        Some("--restore-console") => match Console::open() {
+            Ok(c) => {
+                c.text();
+                0
+            }
+            Err(_) => 1,
+        },
+        Some("--script") if args.len() == 2 => match std::fs::read_to_string(&args[1]) {
+            Ok(t) => script(&t),
+            Err(e) => {
+                eprintln!("megabyte: {}: {}", args[1], e);
+                2
+            }
+        },
+        _ => {
+            eprintln!("usage: megabyte [--restore-console | --script FILE | --version]");
+            2
+        }
+    };
+    std::process::exit(rc);
+}
+
+fn socket_path() -> PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(std::env::temp_dir);
+    dir.join(format!("megabyte-{}-{}", sys::uid(), std::process::id()))
+}
+
+fn speed(n: i32) -> f32 {
+    [0.6, 1.0, 1.6, 2.4][n.clamp(0, 3) as usize]
+}
+
+fn session() -> i32 {
+    let opened = Console::open().and_then(|c| Screen::open().map(|s| (c, s)));
+    let (mut con, mut screen) = match opened {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("megabyte: no screen for pixels here: {}", e);
+            return NOT_HERE;
+        }
+    };
+    let set = look::Settings::load();
+    screen.set_scale(set.int("scale", 0));
+    let (w, h) = screen.size();
+    let mut inputs = Inputs::new(con.keymap(), w, h);
+    inputs.speed = speed(set.int("speed", 1));
+    inputs.look();
+    if !inputs.any() {
+        con.text();
+        eprintln!("megabyte: no access to the keyboard and mouse (/dev/input): is this user in the group \"input\"?");
+        return NOT_HERE;
+    }
+    let caught = sys::catch(&[sys::SIGUSR1, sys::SIGTERM, sys::SIGHUP, sys::SIGINT, sys::SIGQUIT, sys::SIG_LEAVE, sys::SIG_ENTER]);
+    let Ok(signals) = caught else { return NOT_HERE };
+    if let Err(e) = con.graphics() {
+        con.text();
+        eprintln!("megabyte: {}", e);
+        return NOT_HERE;
+    }
+    // Whatever goes wrong, the console comes back as text.
+    let run = std::panic::AssertUnwindSafe(|| run(&mut con, &mut screen, &mut inputs, signals.as_raw_fd()));
+    let rc = std::panic::catch_unwind(run).unwrap_or(4);
+    inputs.grab(false);
+    con.text();
+    print!("\x1b[0m\x1b[2J\x1b[H");
+    rc
+}
+
+fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32) -> i32 {
+    let (w, h) = screen.size();
+    let mut desk = Desk::new(w, h, socket_path());
+    loop {
+        desk.tick();
+        for want in std::mem::take(&mut desk.wants) {
+            match want {
+                Want::Logout => return 0,
+                Want::SwitchConsole(n) => con.switch(n),
+                Want::Speed(n) => inputs.speed = speed(n),
+                Want::Rescale(n) => {
+                    screen.set_scale(n);
+                    let (w, h) = screen.size();
+                    inputs.resize(w, h);
+                    desk.resize(w, h);
+                }
+                Want::Console(argv, cwd) => {
+                    inputs.grab(false);
+                    screen.ours(false);
+                    con.text();
+                    print!("\x1b[0m\x1b[2J\x1b[H");
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                    let env = [("KB_FULL_SCREEN".to_string(), "1".to_string())];
+                    let rc = sys::on_console(&argv, Some(&cwd), &env, &["KILOBYTE_DESK", "KB_MEGABYTE", "KB_DESK_SOCK", "KB_WIN"]).unwrap_or(127);
+                    let _ = con.graphics();
+                    screen.ours(true);
+                    inputs.map = con.keymap();
+                    discard(inputs);
+                    inputs.grab(true);
+                    desk.console_done(rc);
+                }
+            }
+        }
+        if con.active {
+            desk.render(|c, r| screen.show(c, r));
+            screen.flush();
+        }
+        inputs.look();
+        let mut fds: Vec<PollFd> = vec![PollFd { fd: signals, events: POLLIN, revents: 0 }];
+        fds.extend(inputs.fds().into_iter().chain(desk.fds()).map(|fd| PollFd { fd, events: POLLIN, revents: 0 }));
+        sys::wait_for(&mut fds, if con.active { desk.patience() } else { 250 });
+        if fds[0].revents != 0 {
+            let mut b = [0u8; 32];
+            let n = sys::read_some(signals, &mut b).unwrap_or(0);
+            for s in &b[..n] {
+                match *s as i32 {
+                    sys::SIG_LEAVE => {
+                        inputs.grab(false);
+                        screen.ours(false);
+                        con.leave();
+                    }
+                    sys::SIG_ENTER => {
+                        con.enter();
+                        screen.ours(true);
+                        discard(inputs);
+                        inputs.grab(true);
+                        desk.hurt_all();
+                    }
+                    sys::SIGINT | sys::SIGQUIT => {}
+                    _ => return 0,
+                }
+            }
+        }
+        let ready: Vec<i32> = fds[1..].iter().filter(|f| f.revents != 0).map(|f| f.fd).collect();
+        let events = inputs.read(&ready);
+        // (what is typed on another console is not ours)
+        if con.active {
+            events.into_iter().for_each(|e| desk.input(e));
+        }
+    }
+}
+
+/// Forget what was typed for somebody else.
+fn discard(inputs: &mut Inputs) {
+    for _ in 0..200 {
+        let fds = inputs.fds();
+        if inputs.read(&fds).is_empty() {
+            break;
+        }
+    }
+    inputs.mods = 0;
+}
+
+/// Without a screen: one command a line.
+fn script(text: &str) -> i32 {
+    let mut desk = Desk::new(1280, 800, socket_path());
+    let pass = |desk: &mut Desk, ms: u64| {
+        let end = Instant::now() + Duration::from_millis(ms);
+        loop {
+            desk.tick();
+            if Instant::now() >= end {
+                break;
+            }
+            let mut fds: Vec<PollFd> = desk.fds().into_iter().map(|fd| PollFd { fd, events: POLLIN, revents: 0 }).collect();
+            sys::wait_for(&mut fds, 20);
+        }
+    };
+    for (n, line) in text.lines().enumerate() {
+        let (cmd, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+        let rest = rest.trim();
+        let num: Vec<i32> = rest.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let bad = |why: &str| {
+            eprintln!("megabyte: line {}: {}: {}", n + 1, line, why);
+            1
+        };
+        match (cmd, &num[..]) {
+            ("" | "#", _) => {}
+            ("size", [w, h]) => desk.resize(*w, *h),
+            ("move", [x, y]) => desk.input(Input::Move(*x, *y)),
+            ("click" | "double" | "right", [x, y]) => {
+                let b = if cmd == "right" { 3 } else { 1 };
+                desk.input(Input::Move(*x, *y));
+                for _ in 0..if cmd == "double" { 2 } else { 1 } {
+                    desk.input(Input::Button(b, true));
+                    desk.input(Input::Button(b, false));
+                }
+            }
+            ("press", _) => desk.input(Input::Button(1, true)),
+            ("release", _) => desk.input(Input::Button(1, false)),
+            ("wheel", [k]) => desk.input(Input::Wheel(*k)),
+            ("key", _) => {
+                for k in rest.split_whitespace() {
+                    let Some(k) = Key::parse(k) else { return bad("no such key") };
+                    desk.input(Input::Key(k));
+                    if k.sym == keys::Sym::Super {
+                        desk.input(Input::Released(k.sym));
+                    }
+                    pass(&mut desk, 30);
+                }
+            }
+            ("type", _) => {
+                for c in rest.chars() {
+                    desk.input(Input::Key(Key::plain(keys::Sym::Char(c))));
+                }
+            }
+            ("start", _) => desk.start(rest),
+            ("sh", _) => {
+                desk.open_term("Terminal", rest, "M", &["bash".into(), "-c".into(), rest.into()], None);
+            }
+            ("wait", [ms]) => pass(&mut desk, *ms as u64),
+            ("until", _) => {
+                let end = Instant::now() + Duration::from_secs(20);
+                while !desk.dump().contains(rest) {
+                    if Instant::now() > end {
+                        return bad(&format!("not seen; the window shows:\n{}", desk.dump()));
+                    }
+                    pass(&mut desk, 50);
+                }
+            }
+            ("dump", _) => println!("{}", desk.dump()),
+            ("shot", _) => {
+                pass(&mut desk, 1);
+                desk.hurt_all();
+                let mut saved = Ok(());
+                desk.render(|c, r| {
+                    if r == c.all() {
+                        saved = png::save(Path::new(rest), &c.px, c.w, c.h);
+                    }
+                });
+                if let Err(e) = saved {
+                    return bad(&e.to_string());
+                }
+            }
+            _ => return bad("not understood"),
+        }
+        pass(&mut desk, 5);
+        if desk.wants.contains(&Want::Logout) {
+            println!("logged out");
+            return 0;
+        }
+        for w in std::mem::take(&mut desk.wants) {
+            println!("wants {:?}", w);
+            if matches!(w, Want::Console(..)) {
+                desk.console_done(125);
+            }
+        }
+    }
+    0
+}

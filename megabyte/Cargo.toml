@@ -1,0 +1,16 @@
+[package]
+name = "megabyte"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "The desktop of Megabyte: Kilobyte with real pixels"
+
+# No dependencies, so it builds offline with nothing but Debian's rustc.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

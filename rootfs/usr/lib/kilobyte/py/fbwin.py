@@ -18,6 +18,10 @@ over the window (another window, a menu, a note) it draws nothing, and the
 window shows its text. The mouse pointer's cells are left free. Without
 windows, the whole screen is the window.
 
+On Megabyte's desktop (KB_MEGABYTE) the pixels go into memory shared with the
+desktop, which draws them with the window: they can be covered, moved and cut
+like everything else.
+
 Keys while playing: Space pause, arrows seek, 9/0 volume, q or Esc stop.
 """
 import ctypes
@@ -29,6 +33,7 @@ import re
 import socket
 import struct
 import sys
+import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,6 +42,30 @@ from kbui import BLACK, BLUE, LIGHTGREY, WHITE, YELLOW  # noqa: E402
 
 FB = "/dev/fb0"
 FBIOGET_VSCREENINFO = 0x4600
+
+
+def megabyte():
+    """On Megabyte's desktop, in a window of it?"""
+    return bool(os.environ.get("KB_MEGABYTE") and os.environ.get("KB_DESK_SOCK") and os.environ.get("KB_WIN"))
+
+
+def ask_desk(request, sock=None):
+    """Send the desktop a request; its answer (text), or None."""
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(0.3)                          # (busy with the screen saver: nothing to draw)
+        s.connect(sock or os.environ["KB_DESK_SOCK"])
+        s.sendall(json.dumps(request).encode() + b"\n")
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        s.close()
+        return data.decode()
+    except (OSError, KeyError, ValueError):
+        return None
 
 
 def console_tty():
@@ -98,6 +127,72 @@ class Framebuffer:
             mm[dst + cx0 * 4:dst + cx1 * 4] = buf[src + cx0 * 4:src + cx1 * 4]
 
 
+class SharedPixels:
+    """The pixels of this window on Megabyte's desktop, with the Framebuffer's
+    methods: a file in memory that the desktop reads (megabyte/src/window.rs).
+    16 numbers: "MBPX", a count that goes up with every picture, x, y, w, h of
+    the picture, the pixels in a row, the rows, the pointer's x and y (written
+    by the desktop); then the pixels."""
+    HEAD = 64
+
+    def __init__(self):
+        self.win = int(os.environ["KB_WIN"])
+        try:
+            info = json.loads(ask_desk({"run": "where", "win": self.win}) or "{}")
+        except ValueError:
+            info = {}
+        if not info.get("ok") or not info.get("most"):
+            raise OSError("the desktop does not answer")
+        # As large as the window can get: the file never changes its size.
+        self.xres, self.yres = info["most"]
+        self.stride = self.xres * 4
+        size = self.HEAD + self.stride * self.yres
+        import mmap
+        fd, path = tempfile.mkstemp(prefix="megabyte-", dir="/dev/shm" if os.access("/dev/shm", os.W_OK) else None)
+        try:
+            os.ftruncate(fd, size)
+            self.mm = mmap.mmap(fd, size)
+            self.mm[:self.HEAD] = struct.pack("<16I", 0x5850424D, 0, 0, 0, 0, 0, self.xres, self.yres, *[0] * 8)
+            if (ask_desk({"run": "pixels", "win": self.win, "path": path, "pid": os.getpid()}) or "").strip() != "0":
+                raise OSError("the desktop does not take the pixels")
+        finally:
+            os.close(fd)
+            os.unlink(path)
+        self.count = 0
+
+    def picture(self, x, y, w, h):
+        self.count += 1
+        struct.pack_into("<4I", self.mm, 8, x, y, w, h)
+        struct.pack_into("<I", self.mm, 4, self.count & 0xffffffff)
+
+    def blit(self, buf, w, h, x, y, hole=None):
+        cx0, cy0 = max(0, -x), max(0, -y)
+        cx1, cy1 = min(w, self.xres - x), min(h, self.yres - y)
+        if cx0 >= cx1 or cy0 >= cy1:
+            return
+        mm, stride, row = self.mm, self.stride, w * 4
+        if row == stride and x == 0:
+            at = self.HEAD + (y + cy0) * stride
+            mm[at:at + (cy1 - cy0) * stride] = buf[cy0 * row:cy1 * row]
+        else:
+            for r in range(cy0, cy1):
+                at = self.HEAD + (y + r) * stride + x * 4
+                mm[at + cx0 * 4:at + cx1 * 4] = buf[r * row + cx0 * 4:r * row + cx1 * 4]
+        self.picture(x + cx0, y + cy0, cx1 - cx0, cy1 - cy0)
+
+    def clear(self):
+        """Nothing to see any more: the window shows its text."""
+        self.picture(0, 0, 0, 0)
+
+    def pointer(self):
+        """Where the mouse was last seen in the window."""
+        return struct.unpack_from("<2I", self.mm, 32)
+
+
+def screen_pixels():
+    return SharedPixels() if megabyte() else Framebuffer()
+
+
 class Place:
     """Where this program's window is, in pixels, and whether it can be drawn
     into now: asked from Kilobyte Desktop (desk.py's where) ten times a
@@ -121,19 +216,8 @@ class Place:
             return {"ok": True, "x": 0, "y": 0, "cols": cols, "rows": rows, "W": cols, "H": rows,
                     "visible": True, "pointer": None}
         try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(0.3)                      # (busy with the screen saver: nothing to draw)
-            s.connect(self.sock)
-            s.sendall(json.dumps({"run": "where", "win": self.win}).encode() + b"\n")
-            data = b""
-            while not data.endswith(b"\n"):
-                chunk = s.recv(4096)
-                if not chunk:
-                    break
-                data += chunk
-            s.close()
-            return json.loads(data.decode())
-        except (OSError, ValueError):
+            return json.loads(ask_desk({"run": "where", "win": self.win}, self.sock) or "")
+        except ValueError:
             return None
 
     def repaint(self):
@@ -141,15 +225,9 @@ class Place:
         behind)."""
         if not self.sock:
             return
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(0.3)
-            s.connect(self.sock)
-            s.sendall(b'{"run": "repaint"}\n')
-            s.recv(16)
-            s.close()
-        except OSError:
-            pass
+        if megabyte():
+            self.fb.clear()
+        ask_desk({"run": "repaint", "win": self.win}, self.sock)
 
     def update(self):
         """(x, y, w, h, hole) in pixels to draw at, or None (not now)."""
@@ -158,9 +236,14 @@ class Place:
             self.asked = now
             self.info = self.ask()
         i = self.info
-        if not i or not i.get("ok") or not i.get("visible") or active_tty() != self.tty:
+        if not i or not i.get("ok") or not i.get("visible"):
             return None
-        cw, ch = self.fb.xres // max(1, i["W"]), self.fb.yres // max(1, i["H"])
+        if megabyte():
+            cw, ch = 8, 16
+        elif active_tty() != self.tty:
+            return None
+        else:
+            cw, ch = self.fb.xres // max(1, i["W"]), self.fb.yres // max(1, i["H"])
         self.cell = (cw, ch)
         rows = i["rows"] - self.bottom
         if rows < 1 or i["cols"] < 1:
@@ -174,6 +257,12 @@ class Place:
 
 def check():
     """Why the real picture cannot be shown in this window, or None."""
+    if megabyte():
+        try:
+            ok = json.loads(ask_desk({"run": "where", "win": os.environ["KB_WIN"]}) or "{}").get("ok")
+        except ValueError:
+            ok = False
+        return None if ok else "The desktop cannot be asked where the window is."
     tty = console_tty()
     if not tty:
         return "This is not the text console of a computer."
@@ -303,7 +392,7 @@ def clock(t):
 
 
 def play(s, src, args):
-    fb = Framebuffer()
+    fb = screen_pixels()
     place = Place(fb)
     player = Mpv(mpv_options(args))
     player.command("loadfile", src)
@@ -366,6 +455,10 @@ def main(argv):
     if argv[0] == "xsize":
         if check():
             return 1
+        if megabyte():
+            w, h = json.loads(ask_desk({"run": "where", "win": os.environ["KB_WIN"]}))["most"]
+            print("%dx%d" % (w // 2 * 2, (h - 16) // 2 * 2))
+            return 0
         fb = Framebuffer()
         i = Place(fb).ask()
         if not i or not i.get("ok"):

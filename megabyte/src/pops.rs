@@ -1,0 +1,1274 @@
+// (Part of desk.rs.) What is drawn, and what lies over the windows: the rail,
+// the Programs panel, menus, the quick panel, the calendar, questions, notes.
+
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const TILE: (i32, i32) = (92, 78);
+const ROW: i32 = 24;
+const POWER: [(&str, Do); 4] = [("Lock", Do::Lock), ("Log out", Do::Logout), ("Restart", Do::Nothing), ("Shut down", Do::Nothing)];
+
+/// Pointer shapes: '#' the outline, '+' the inside.
+const ARROW: &str = "\
+#
+##
+#+#
+#++#
+#+++#
+#++++#
+#+++++#
+#++++++#
+#+++++++#
+#++++++++#
+#+++++++++#
+#++++++#####
+#+++#++#
+#++##++#
+#+#  #++#
+##   #++#
+#     #++#
+      #++#
+       ##";
+const WIDE: &str = "\
+    #         #
+   ##         ##
+  #+#         #+#
+ #++###########++#
+#+++++++++++++++++#
+ #++###########++#
+  #+#         #+#
+   ##         ##
+    #         #";
+const SLOPE: &str = "\
+#########
+#++++++#
+#+++++#
+#++++#
+#+++++#
+#++#+++#
+#+# #+++#   #
+##   #+++# ##
+#     #+++#+#
+       #++++#
+      #+++++#
+     #++++++#
+    #########";
+
+fn month_days(year: i32, month: i32) -> i32 {
+    match month {
+        1 => 28 + (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) as i32,
+        3 | 5 | 8 | 10 => 30,
+        _ => 31,
+    }
+}
+/// Which day of the week (0 is Monday) a month begins with.
+fn first_weekday(year: i32, month: i32) -> i32 {
+    let (y, m) = if month < 2 { (year - 1, month + 13) } else { (year, month + 1) };
+    let h = (1 + 13 * (m + 1) / 5 + y + y / 4 - y / 100 + y / 400) % 7; // (Zeller: 0 is Saturday)
+    (h + 5) % 7
+}
+
+impl Desk {
+    // --- the rail ----------------------------------------------------------------------
+    /// The programs in the rail: the pinned ones, then the others that run.
+    fn rail_apps(&self) -> Vec<String> {
+        let mut v = self.pins.clone();
+        for w in &self.windows {
+            if !v.contains(&w.app) {
+                v.push(w.app.clone());
+            }
+        }
+        let most = ((self.size.1 - 168 - 54) / PIN).max(1) as usize;
+        while v.len() > most {
+            // No room: pinned programs that do not run go first.
+            let i = v.iter().rposition(|a| !self.windows.iter().any(|w| w.app == *a)).unwrap_or(v.len() - 1);
+            v.remove(i);
+        }
+        v
+    }
+
+    fn rail(&self) -> Vec<(Rect, Hit)> {
+        let h = self.size.1;
+        let mut v = vec![(Rect::new(0, 0, RAIL, 48), Hit::Programs)];
+        for (i, a) in self.rail_apps().into_iter().enumerate() {
+            v.push((Rect::new(0, 54 + i as i32 * PIN, RAIL, PIN), Hit::App(a)));
+        }
+        for i in 0..SPACES as i32 {
+            v.push((Rect::new(10 + i % 2 * 19, h - 164 + i / 2 * 19, 17, 17), Hit::Space(i as usize)));
+        }
+        v.push((Rect::new(0, h - 122, RAIL, 32), Hit::Status));
+        v.push((Rect::new(0, h - 88, RAIL, 88), Hit::Clock));
+        v
+    }
+
+    fn rail_pressed(&mut self, b: u8) {
+        let (x, y) = self.pointer;
+        let Some((r, hit)) = self.rail().into_iter().find(|(r, _)| r.contains(x, y)) else { return };
+        match hit {
+            Hit::Programs => self.toggle_launcher(),
+            Hit::Space(n) => self.go_space(n),
+            Hit::Status => self.show_pop(Pop::Quick),
+            Hit::Clock => self.show_pop(Pop::Calendar(0)),
+            Hit::App(a) => {
+                let runs: Vec<(u32, String)> = self.windows.iter().filter(|w| w.app == a).map(|w| (w.id, w.title.clone())).collect();
+                match (b, &runs[..]) {
+                    (3, _) => {
+                        let mut v: Vec<(String, Do)> = runs.iter().map(|(id, t)| (t.clone(), Do::Focus(*id))).collect();
+                        if self.app(&a).is_some() {
+                            v.push(("New window".into(), Do::Start(a.clone())));
+                            v.push(if self.pins.contains(&a) { ("Take out of the rail".into(), Do::Unpin(a.clone())) } else { ("Keep in the rail".into(), Do::Pin(a.clone())) });
+                        } else if self.pins.contains(&a) {
+                            v.push(("Take out of the rail".into(), Do::Unpin(a.clone())));
+                        }
+                        if !runs.is_empty() {
+                            v.push(("Close".into(), Do::CloseAll(a)));
+                        }
+                        self.open_menu(v, RAIL + 4, r.y);
+                    }
+                    (2, _) | (_, []) => self.start(&a),
+                    (_, [(id, _)]) => self.act(if self.focus == Some(*id) { Do::Minimise(*id) } else { Do::Focus(*id) }),
+                    _ => self.open_menu(runs.into_iter().map(|(id, t)| (t, Do::Focus(id))).collect(), RAIL + 4, r.y),
+                }
+            }
+        }
+    }
+
+    // --- opening and closing them ---------------------------------------------------------
+    fn show_pop(&mut self, p: Pop) {
+        self.end_pop();
+        self.pop = Some(p);
+        self.hover(self.pointer.0, self.pointer.1);
+        self.hurt_pop();
+    }
+
+    fn end_pop(&mut self) {
+        self.hurt_pop();
+        self.pop = None;
+    }
+
+    fn hurt_pop(&mut self) {
+        if let Some(r) = self.pop_rect() {
+            self.hurt(Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW));
+        }
+    }
+
+    fn pop_rect(&self) -> Option<Rect> {
+        let (w, h) = self.size;
+        Some(match self.pop.as_ref()? {
+            Pop::Launcher(_) => Rect::new(RAIL + 6, 6, 640.min(w - RAIL - 18), 520.min(h - 18)),
+            Pop::Menu(m) => m.rect,
+            Pop::Quick => self.quick_rect(),
+            Pop::Calendar(_) => Rect::new(RAIL + 6, h - 262, 262, 252),
+            Pop::Question(q) => {
+                let n = wrap(&q.text, 340).len() as i32;
+                Rect::new((w - 380) / 2, h / 3 - 50, 380, 96 + 17 * n)
+            }
+            Pop::Switcher(v, _) => {
+                let n = (v.len() as i32).min((h - 60) / 40);
+                Rect::new((w - 400) / 2, (h - n * 40 - 16) / 2, 400, n * 40 + 16)
+            }
+        })
+    }
+
+    fn quick_rect(&self) -> Rect {
+        Rect::new(RAIL + 6, (self.size.1 - 330).max(4), 300, 262)
+    }
+
+    fn open_menu(&mut self, items: Vec<(String, Do)>, x: i32, y: i32) {
+        if items.is_empty() {
+            return;
+        }
+        let w = items.iter().map(|(t, _)| text_width(t)).max().unwrap_or(0).clamp(120, 320) + 28;
+        let h = items.len() as i32 * ROW + 10;
+        let rect = Rect::new(x.min(self.size.0 - w - SHADOW).max(0), y.min(self.size.1 - h - SHADOW).max(0), w, h);
+        self.show_pop(Pop::Menu(Menu { items, rect, sel: None }));
+    }
+
+    fn window_menu(&mut self, id: u32) {
+        let space = self.space;
+        let Some(w) = self.win(id) else { return };
+        let mut v = vec![("Minimise".to_string(), Do::Minimise(id)), (if w.restore.is_some() { "Old size" } else { "Maximise" }.to_string(), Do::Maximise(id))];
+        for n in (0..SPACES).filter(|n| *n != space) {
+            v.push((format!("To workspace {}", n + 1), Do::ToSpace(id, n)));
+        }
+        v.push(("Close".into(), Do::Close(id)));
+        self.open_menu(v, self.pointer.0, self.pointer.1);
+    }
+
+    fn ask(&mut self, title: &str, text: &str, yes: &str, act: Do) {
+        self.show_pop(Pop::Question(Question { title: title.into(), text: text.into(), yes: yes.into(), act, sel: true }));
+    }
+
+    fn ask_power(&mut self, what: &'static str) {
+        let n = self.windows.len();
+        let open = match n {
+            0 => String::new(),
+            1 => " One window is still open; save your work first.".into(),
+            n => format!(" {} windows are still open; save your work first.", n),
+        };
+        if what == "reboot" {
+            self.ask("Restart", &format!("Restart the computer?{}", open), "Restart", Do::Power("reboot"));
+        } else {
+            self.ask("Shut down", &format!("Turn the computer off?{}", open), "Shut down", Do::Power("poweroff"));
+        }
+    }
+
+    fn power_button(&mut self, i: usize) {
+        match i {
+            0 => {
+                self.end_pop();
+                self.lock(None);
+            }
+            1 if self.windows.is_empty() => self.wants.push(Want::Logout),
+            1 => self.ask("Log out", "Log out and close all windows? Save your work first.", "Log out", Do::Logout),
+            2 => self.ask_power("reboot"),
+            _ => self.ask_power("poweroff"),
+        }
+    }
+
+    fn toggle_launcher(&mut self) {
+        if matches!(self.pop, Some(Pop::Launcher(_))) {
+            return self.end_pop();
+        }
+        self.show_pop(Pop::Launcher(Launcher { cat: 0, query: String::new(), sel: 0, top: 0 }));
+        if self.apps_read.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
+            self.read_apps();
+        }
+    }
+
+    // --- the Programs panel -------------------------------------------------------------------
+    /// Some programs are in two categories: is this the first time it is listed?
+    fn first(&self, i: usize) -> bool {
+        !self.apps[..i].iter().any(|a| a.name == self.apps[i].name)
+    }
+
+    /// The programs to show for what is typed or the chosen category.
+    fn found(&self, l: &Launcher) -> Vec<&App> {
+        let q = l.query.trim().to_lowercase();
+        if q.is_empty() {
+            let cat = CATEGORIES[l.cat].0;
+            return self.apps.iter().enumerate().filter(|(i, a)| (cat.is_empty() && self.first(*i)) || a.cat == cat || (cat == "more" && !CATEGORIES.iter().any(|c| c.0 == a.cat))).map(|(_, a)| a).collect();
+        }
+        let mut v: Vec<(i32, &App)> = self
+            .apps
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.first(*i))
+            .filter_map(|(_, a)| {
+                let name = a.name.to_lowercase();
+                let rank = if name.starts_with(&q) {
+                    0
+                } else if name.split([' ', '-', '(']).any(|w| w.starts_with(&q)) {
+                    1
+                } else if name.contains(&q) {
+                    2
+                } else if a.help.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) || a.id.to_lowercase().starts_with(&q) {
+                    3
+                } else {
+                    return None;
+                };
+                Some((rank, a))
+            })
+            .collect();
+        v.sort_by_key(|(r, _)| *r);
+        v.into_iter().map(|(_, a)| a).collect()
+    }
+
+    /// Where the programs are drawn, and how many columns and rows there are.
+    fn launcher_grid(&self) -> (Rect, usize, usize) {
+        let r = self.pop_rect().unwrap_or_default();
+        let g = Rect::new(r.x + 140, r.y + 46, r.w - 152, r.h - 46 - 66);
+        (g, (g.w / TILE.0).max(1) as usize, (g.h / TILE.1).max(1) as usize)
+    }
+
+    fn launcher_scroll(&mut self, n: i32) {
+        let (_, cols, rows) = self.launcher_grid();
+        let Some(Pop::Launcher(l)) = &self.pop else { return };
+        let all = self.found(l).len().div_ceil(cols);
+        if let Some(Pop::Launcher(l)) = &mut self.pop {
+            l.top = (l.top as i32 + n).clamp(0, all.saturating_sub(rows) as i32) as usize;
+        }
+        self.hurt_pop();
+        self.pop_moved(self.pointer.0, self.pointer.1);
+    }
+
+    fn launcher_sel(&mut self, to: i32) {
+        let (_, cols, rows) = self.launcher_grid();
+        let Some(Pop::Launcher(l)) = &self.pop else { return };
+        let n = self.found(l).len();
+        if let Some(Pop::Launcher(l)) = &mut self.pop {
+            l.sel = to.clamp(0, n.max(1) as i32 - 1) as usize;
+            l.top = l.top.min(l.sel / cols).max((l.sel / cols + 1).saturating_sub(rows));
+        }
+        self.hurt_pop();
+    }
+
+    fn launcher_start(&mut self) {
+        let Some(Pop::Launcher(l)) = &self.pop else { return };
+        if let Some(id) = self.found(l).get(l.sel).map(|a| a.id.clone()) {
+            self.end_pop();
+            self.start(&id);
+        }
+    }
+
+    // --- the mouse and keys in them ----------------------------------------------------------------
+    fn power_rects(r: Rect) -> [Rect; 4] {
+        let w = (r.w - 24 - 18) / 4;
+        std::array::from_fn(|i| Rect::new(r.x + 12 + i as i32 * (w + 6), r.bottom() - 36, w, 26))
+    }
+
+    fn quick_buttons(r: Rect) -> [(Rect, &'static str); 3] {
+        let w = (r.w - 24 - 12) / 3;
+        std::array::from_fn(|i| (Rect::new(r.x + 12 + i as i32 * (w + 6), r.bottom() - 100, w, 26), ["Mute", "Looks", "Settings"][i]))
+    }
+
+    fn pop_moved(&mut self, x: i32, y: i32) {
+        let grid = self.launcher_grid();
+        let n = if let Some(Pop::Launcher(l)) = &self.pop { self.found(l).len() } else { 0 };
+        let again = match &mut self.pop {
+            Some(Pop::Launcher(l)) => {
+                let (g, cols, rows) = grid;
+                let (c, r) = ((x - g.x).div_euclid(TILE.0), (y - g.y).div_euclid(TILE.1));
+                let i = (l.top + r.max(0) as usize) * cols + c.max(0) as usize;
+                let on = c >= 0 && r >= 0 && c < cols as i32 && r < rows as i32 && i < n && i != l.sel;
+                if on {
+                    l.sel = i;
+                }
+                on
+            }
+            Some(Pop::Menu(m)) => {
+                let i = if m.rect.contains(x, y) { ((y - m.rect.y - 5).div_euclid(ROW)).try_into().ok().filter(|i: &usize| *i < m.items.len()) } else { m.sel };
+                std::mem::replace(&mut m.sel, i) != i
+            }
+            _ => false,
+        };
+        if again {
+            self.hurt_pop();
+        }
+    }
+
+    /// A click while something is open; true when the click is used up.
+    fn pop_pressed(&mut self, x: i32, y: i32, b: u8) -> bool {
+        let Some(r) = self.pop_rect() else { return false };
+        if !r.contains(x, y) {
+            if matches!(self.pop, Some(Pop::Question(_))) {
+                return true;
+            }
+            let hit = self.rail().into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h);
+            // A second click on what opened it only closes it.
+            let same = matches!((&self.pop, hit), (Some(Pop::Launcher(_)), Some(Hit::Programs)) | (Some(Pop::Quick), Some(Hit::Status)) | (Some(Pop::Calendar(_)), Some(Hit::Clock)));
+            self.end_pop();
+            return same;
+        }
+        let grid = self.launcher_grid();
+        match &mut self.pop {
+            Some(Pop::Launcher(l)) => {
+                if let Some(i) = Desk::power_rects(r).iter().position(|q| q.contains(x, y)) {
+                    self.power_button(i);
+                    return true;
+                }
+                let (g, cols, rows) = grid;
+                if x < g.x {
+                    let i = (y - r.y - 46).div_euclid(30);
+                    if (0..CATEGORIES.len() as i32).contains(&i) {
+                        *l = Launcher { cat: i as usize, query: String::new(), sel: 0, top: 0 };
+                        self.hurt_pop();
+                    }
+                } else if g.contains(x, y) {
+                    let (c, q) = ((x - g.x) / TILE.0, (y - g.y) / TILE.1);
+                    let i = (l.top + q as usize) * cols + c as usize;
+                    if c < cols as i32 && q < rows as i32 {
+                        if let Some(Pop::Launcher(l)) = &self.pop {
+                            if let Some(id) = self.found(l).get(i).map(|a| a.id.clone()) {
+                                if b == 3 {
+                                    let pin = if self.pins.contains(&id) { ("Take out of the rail".into(), Do::Unpin(id.clone())) } else { ("Keep in the rail".into(), Do::Pin(id.clone())) };
+                                    self.open_menu(vec![("Open".into(), Do::Start(id)), pin], x, y);
+                                } else {
+                                    self.end_pop();
+                                    self.start(&id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Some(Pop::Menu(m)) => {
+                let i = (y - m.rect.y - 5).div_euclid(ROW);
+                if i >= 0 && (i as usize) < m.items.len() {
+                    let act = m.items[i as usize].1.clone();
+                    self.end_pop();
+                    self.act(act);
+                }
+            }
+            Some(Pop::Quick) => {
+                if let Some(i) = Desk::power_rects(r).iter().position(|q| q.contains(x, y)) {
+                    self.power_button(i);
+                } else if let Some((_, what)) = Desk::quick_buttons(r).into_iter().find(|(q, _)| q.contains(x, y)) {
+                    match what {
+                        "Mute" => self.volume("mute"),
+                        "Looks" => {
+                            self.end_pop();
+                            self.start("mb:looks");
+                        }
+                        _ => {
+                            self.end_pop();
+                            self.start("Settings");
+                        }
+                    }
+                } else if (r.y + 118..r.y + 154).contains(&y) {
+                    self.drag = Some(Drag::Volume);
+                    self.volume_at(x);
+                }
+            }
+            Some(Pop::Calendar(m)) => {
+                if y < r.y + 36 {
+                    *m = if x < r.x + 40 { *m - 1 } else if x > r.right() - 40 { *m + 1 } else { 0 };
+                    self.hurt_pop();
+                }
+            }
+            Some(Pop::Question(q)) => {
+                let (yes, no) = Desk::answers(r);
+                if yes.contains(x, y) {
+                    let act = q.act.clone();
+                    self.end_pop();
+                    self.act(act);
+                } else if no.contains(x, y) {
+                    self.end_pop();
+                }
+            }
+            Some(Pop::Switcher(v, i)) => {
+                *i = (((y - r.y - 8) / 40).max(0) as usize).min(v.len() - 1);
+                self.finish_switch();
+            }
+            None => {}
+        }
+        true
+    }
+
+    fn answers(r: Rect) -> (Rect, Rect) {
+        (Rect::new(r.right() - 232, r.bottom() - 38, 106, 28), Rect::new(r.right() - 118, r.bottom() - 38, 106, 28))
+    }
+
+    fn pop_key(&mut self, k: &Key) {
+        if k.sym == Sym::Esc {
+            if let Some(Pop::Launcher(l)) = &mut self.pop {
+                if !l.query.is_empty() {
+                    l.query.clear();
+                    return self.launcher_sel(0);
+                }
+            }
+            return self.end_pop();
+        }
+        let cols = self.launcher_grid().1 as i32;
+        match &mut self.pop {
+            Some(Pop::Launcher(l)) => {
+                let i = l.sel as i32;
+                match k.sym {
+                    Sym::Char(c) if k.mods & (CTRL | ALT) == 0 => {
+                        if l.query.chars().count() < 40 {
+                            l.query.push(c);
+                        }
+                        (l.sel, l.top) = (0, 0);
+                    }
+                    Sym::Backspace => {
+                        l.query.pop();
+                        (l.sel, l.top) = (0, 0);
+                    }
+                    Sym::Tab => {
+                        let n = CATEGORIES.len();
+                        let cat = (l.cat + if k.mods & SHIFT != 0 { n - 1 } else { 1 }) % n;
+                        *l = Launcher { cat, query: String::new(), sel: 0, top: 0 };
+                    }
+                    Sym::Enter => return self.launcher_start(),
+                    Sym::Left => return self.launcher_sel(i - 1),
+                    Sym::Right => return self.launcher_sel(i + 1),
+                    Sym::Up => return self.launcher_sel(if i >= cols { i - cols } else { i }),
+                    Sym::Down => return self.launcher_sel(i + cols),
+                    Sym::PageUp => return self.launcher_sel(i - 3 * cols),
+                    Sym::PageDown => return self.launcher_sel(i + 3 * cols),
+                    _ => {}
+                }
+                self.hurt_pop();
+            }
+            Some(Pop::Menu(m)) => {
+                let n = m.items.len();
+                match k.sym {
+                    Sym::Down | Sym::Tab => m.sel = Some(m.sel.map_or(0, |i| (i + 1) % n)),
+                    Sym::Up => m.sel = Some(m.sel.map_or(n - 1, |i| (i + n - 1) % n)),
+                    Sym::Enter => {
+                        if let Some(act) = m.sel.map(|i| m.items[i].1.clone()) {
+                            self.end_pop();
+                            self.act(act);
+                        }
+                    }
+                    _ => {}
+                }
+                self.hurt_pop();
+            }
+            Some(Pop::Question(q)) => {
+                match k.sym {
+                    Sym::Left | Sym::Right | Sym::Tab => q.sel = !q.sel,
+                    Sym::Enter => {
+                        let act = if q.sel { q.act.clone() } else { Do::Nothing };
+                        self.end_pop();
+                        self.act(act);
+                    }
+                    _ => {}
+                }
+                self.hurt_pop();
+            }
+            Some(Pop::Calendar(m)) => {
+                match k.sym {
+                    Sym::Left | Sym::PageUp => *m -= 1,
+                    Sym::Right | Sym::PageDown => *m += 1,
+                    Sym::Home => *m = 0,
+                    _ => {}
+                }
+                self.hurt_pop();
+            }
+            Some(Pop::Quick) => match k.sym {
+                Sym::Left => self.volume_step(-5),
+                Sym::Right => self.volume_step(5),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    // --- the desktop itself -----------------------------------------------------------------------
+    fn icon_rect(&self, i: usize) -> Rect {
+        let rows = ((self.size.1 - 20) / 84).max(1);
+        let i = i as i32;
+        Rect::new(RAIL + 12 + i / rows * 96, 12 + i % rows * 84, 88, 76)
+    }
+
+    fn desktop_pressed(&mut self, b: u8, twice: bool) {
+        let (x, y) = self.pointer;
+        let i = (0..self.icons.len()).find(|i| self.icon_rect(*i).contains(x, y));
+        for k in [self.icon_sel, i].into_iter().flatten() {
+            self.hurt(self.icon_rect(k));
+        }
+        self.icon_sel = i;
+        let path = i.map(|i| self.icons[i].path.clone());
+        match (b, path) {
+            (1, Some(p)) if twice => self.open(&p, false),
+            (3, Some(p)) => {
+                self.open_menu(vec![("Open".into(), Do::Open(p.clone(), false)), ("Open with…".into(), Do::Open(p.clone(), true)), ("Throw away".into(), Do::Trash(p))], x, y);
+            }
+            (3, None) => {
+                let start = |t: &str, id: &str| (t.to_string(), Do::Start(id.to_string()));
+                self.open_menu(vec![start("Terminal", "Terminal"), ("New folder".into(), Do::NewFolder), start("Looks…", "mb:looks"), start("Settings", "Settings"), start("About Megabyte", "mb:about")], x, y);
+            }
+            _ => {}
+        }
+    }
+
+    // --- drawing --------------------------------------------------------------------------------------
+    /// Bring `canvas` up to date; gives the places that changed.
+    pub fn compose(&mut self) -> Vec<Rect> {
+        let todo = std::mem::take(&mut self.damage);
+        let mut c = std::mem::replace(&mut self.canvas, Canvas::new(1, 1));
+        for r in &todo {
+            c.set_clip(*r);
+            self.draw(&mut c);
+        }
+        c.set_clip(c.all());
+        self.canvas = c;
+        todo
+    }
+
+    fn draw(&mut self, c: &mut Canvas) {
+        let l = self.look;
+        if let Some(m) = &self.modal {
+            let t = &m.view;
+            let (w, h) = (t.term.cols as i32 * CELL_W, t.term.rows as i32 * CELL_H);
+            c.fill(self.all(), 0);
+            t.draw(c, Rect::new((self.size.0 - w) / 2, (self.size.1 - h) / 2, w, h), &self.theme, true);
+            return;
+        }
+        // What lies wholly under a window is not drawn.
+        let space = self.space;
+        let clip = c.clip();
+        let bottom = self.windows.iter().rposition(|w| !w.minimised && w.space == space && w.rect.inset(2).and(clip) == clip);
+        if bottom.is_none() {
+            c.blit(&self.wall.px, self.wall.w, self.wall.h, 0, 0);
+            self.draw_desktop(c, &l);
+        }
+        let hover = self.hover_part;
+        for w in self.windows.iter_mut().skip(bottom.unwrap_or(0)).filter(|w| !w.minimised && w.space == space) {
+            let on = Some(w.id) == self.focus;
+            w.draw(c, &l, &self.theme, on, hover.filter(|(id, _)| *id == w.id).map(|(_, p)| p));
+        }
+        if let Some(r) = self.snap {
+            let r = r.inset(8);
+            c.dither(r, l.accent, 5);
+            c.frame(r, 3, l.accent);
+        }
+        if clip.x < RAIL + 2 {
+            self.draw_rail(c, &l);
+        }
+        if let Some(r) = self.pop_rect() {
+            if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
+                self.raised(c, r, &l);
+                self.draw_pop(c, r, &l);
+            }
+        } else {
+            self.draw_tip(c, &l);
+        }
+        for (n, r) in self.notes.iter().zip(self.note_rects()) {
+            self.raised(c, r, &l);
+            c.fill(Rect::new(r.x + 2, r.y + 2, 5, r.h - 4), l.accent);
+            c.text(r.x + 15, r.y + 6, &n.title, l.accent);
+            for (i, t) in n.lines.iter().enumerate() {
+                c.text(r.x + 15, r.y + 25 + 17 * i as i32, t, l.text);
+            }
+        }
+    }
+
+    /// A panel with its outline, light edge and shadow.
+    fn raised(&self, c: &mut Canvas, r: Rect, l: &Look) {
+        c.checker(Rect::new(r.right(), r.y + SHADOW, SHADOW, r.h), l.line);
+        c.checker(Rect::new(r.x + SHADOW, r.bottom(), r.w - SHADOW, SHADOW), l.line);
+        c.chip_line(r, l.line, l.panel);
+        c.fill(Rect::new(r.x + 2, r.y + 2, r.w - 4, 1), l.edge);
+    }
+
+    fn draw_desktop(&self, c: &mut Canvas, l: &Look) {
+        for (i, k) in self.icons.iter().enumerate() {
+            let r = self.icon_rect(i);
+            if !r.hits(c.clip()) || r.right() > self.size.0 {
+                continue;
+            }
+            let on = self.icon_sel == Some(i);
+            if on {
+                c.chip(r, l.accent);
+            }
+            icons::draw(c, r.x + (r.w - 32) / 2, r.y + 3, 2, icons::file_kind(&k.name, k.dir), "", "");
+            for (n, t) in name_lines(&k.name, r.w - 6).iter().enumerate() {
+                let w = text_width(t);
+                let (x, y) = (r.x + (r.w - w) / 2, r.y + 38 + 17 * n as i32);
+                if !on {
+                    c.fill(Rect::new(x - 3, y, w + 6, 17), l.line);
+                }
+                c.text(x, y, t, if on { l.on_accent } else { 0xffffff });
+            }
+        }
+        // the weather and the news
+        let mut y = 14;
+        for (title, lines) in &self.tiles {
+            let w = 280;
+            let text: Vec<String> = lines.iter().flat_map(|t| { let mut v = wrap(t, w - 28); v.truncate(2); v }).take(14).collect();
+            let r = Rect::new(self.size.0 - w - 16, y, w, 34 + 17 * text.len() as i32);
+            if r.bottom() > self.size.1 - 10 {
+                break;
+            }
+            if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(c.clip()) {
+                self.raised(c, r, l);
+                c.text(r.x + 14, r.y + 7, title, l.accent);
+                for (i, t) in text.iter().enumerate() {
+                    c.text(r.x + 14, r.y + 26 + 17 * i as i32, t, l.text);
+                }
+            }
+            y = r.bottom() + 14;
+        }
+    }
+
+    fn draw_rail(&self, c: &mut Canvas, l: &Look) {
+        let h = self.size.1;
+        c.fill(Rect::new(0, 0, RAIL - 2, h), l.panel);
+        c.fill(Rect::new(RAIL - 3, 0, 1, h), l.edge);
+        c.fill(Rect::new(RAIL - 2, 0, 2, h), l.line);
+        let front = self.windows.iter().find(|w| Some(w.id) == self.focus).map(|w| w.app.clone());
+        for (r, hit) in self.rail() {
+            let over = self.hover_rail.as_ref() == Some(&hit);
+            match hit {
+                Hit::Programs => {
+                    let open = matches!(self.pop, Some(Pop::Launcher(_)));
+                    if open || over {
+                        c.chip(Rect::new(6, 6, 41, 38), if open { l.well } else { mix(l.panel, l.edge, 200) });
+                    }
+                    icons::logo(c, 13, 13, 4, [l.accent, l.glow]);
+                    c.fill(Rect::new(8, 49, 37, 2), l.line);
+                }
+                Hit::App(a) => {
+                    let runs = self.windows.iter().filter(|w| w.app == a).count() as i32;
+                    let is = front.as_ref() == Some(&a);
+                    let b = Rect::new(r.x + 6, r.y + 1, 41, 40);
+                    if is || over {
+                        c.chip(b, if is { l.well } else { mix(l.panel, l.edge, 200) });
+                    }
+                    let (sign, cat) = self.app(&a).map(|k| (k.sign.clone(), k.cat.clone())).or_else(|| self.windows.iter().find(|w| w.app == a).map(|w| (w.sign.clone(), w.cat.clone())))
+                        .unwrap_or_else(|| (a.chars().take(2).collect(), "more".into()));
+                    icons::draw(c, r.x + 11, r.y + 5, 2, &a, &sign, &cat);
+                    // one mark at the edge for every window
+                    let n = runs.min(4);
+                    for i in 0..n {
+                        c.fill(Rect::new(0, r.y + PIN / 2 - n * 4 + 1 + i * 8, 4, 6), if is { l.accent } else { l.dim });
+                    }
+                }
+                Hit::Space(n) => {
+                    let used = self.windows.iter().any(|w| w.space == n);
+                    c.fill(r, l.line);
+                    c.fill(r.inset(2), if n == self.space { l.accent } else if over { l.edge } else { l.well });
+                    if used {
+                        c.fill(Rect::new(r.x + 6, r.y + 6, 5, 5), if n == self.space { l.on_accent } else { l.dim });
+                    }
+                }
+                Hit::Status => {
+                    if over {
+                        c.chip(Rect::new(3, r.y, RAIL - 8, r.h), mix(l.panel, l.edge, 200));
+                    }
+                    self.draw_status(c, 6, r.y + 9, l);
+                }
+                Hit::Clock => {
+                    if over {
+                        c.chip(Rect::new(3, r.y, RAIL - 8, r.h - 3), mix(l.panel, l.edge, 200));
+                    }
+                    let t = sys::now();
+                    for (i, n) in [t.hour, t.min].into_iter().enumerate() {
+                        let s = format!("{:02}", n);
+                        c.text_big((RAIL - 2 - 2 * text_width(&s)) / 2, r.y + 2 + 28 * i as i32, &s, if i == 0 { l.text } else { l.accent }, 2);
+                    }
+                    let s = format!("{} {}", &DAYS[t.weekday.clamp(0, 6) as usize][..2], t.day);
+                    c.text_center(Rect::new(0, h - 24, RAIL - 2, 16), &s, l.dim);
+                }
+            }
+        }
+    }
+
+    /// Network, battery and loudness, 14 pixels each.
+    fn draw_status(&self, c: &mut Canvas, x: i32, y: i32, l: &Look) {
+        let [net, bat, _, vol, _] = &self.status;
+        let on = !net.is_empty() && !net.to_lowercase().contains("offline") && !net.to_lowercase().starts_with("no ");
+        for i in 0..4 {
+            c.fill(Rect::new(x + i * 3, y + 9 - i * 3, 2, 3 + i * 3), if on { l.text } else { mix(l.panel, l.dim, 120) });
+        }
+        let v = vol.parse::<i32>().ok();
+        let s = x + 29;
+        c.fill(Rect::new(s, y + 4, 3, 4), l.text);
+        for i in 0..3 {
+            c.fill(Rect::new(s + 3 + i, y + 3 - i, 1, 6 + 2 * i), l.text);
+        }
+        for (i, least) in [1, 34, 67].into_iter().enumerate() {
+            if v.is_some_and(|v| v >= least) {
+                let i = i as i32;
+                c.fill(Rect::new(s + 7 + i * 3, y + 4 - i, 1, 4 + 2 * i), l.text);
+            }
+        }
+        if v.is_none() {
+            c.line(s + 8, y + 3, s + 13, y + 8, 0xe0455a);
+            c.line(s + 13, y + 3, s + 8, y + 8, 0xe0455a);
+        }
+        let charging = bat.ends_with('+');
+        if let Ok(p) = bat.trim_end_matches('+').trim_end_matches('%').parse::<i32>() {
+            let b = Rect::new(x + 14, y + 1, 11, 11);
+            c.frame(b, 1, l.text);
+            c.fill(Rect::new(b.x + 3, b.y - 2, 5, 2), l.text);
+            let n = (p.clamp(0, 100) * 7 + 50) / 100;
+            c.fill(Rect::new(b.x + 2, b.bottom() - 2 - n, 7, n), if charging { 0x5cb85c } else if p <= 15 { 0xe0455a } else { l.accent });
+        }
+    }
+
+    /// What the thing under the pointer in the rail is called.
+    fn draw_tip(&self, c: &mut Canvas, l: &Look) {
+        let Some(hit) = &self.hover_rail else { return };
+        let Some((r, _)) = self.rail().into_iter().find(|(_, h)| h == hit) else { return };
+        let t = match hit {
+            Hit::Programs => "Programs".to_string(),
+            Hit::App(a) => self.app(a).map(|k| k.name.clone()).or_else(|| self.windows.iter().find(|w| w.app == *a).map(|w| w.title.clone())).unwrap_or(a.clone()),
+            Hit::Space(n) => format!("Workspace {}", n + 1),
+            Hit::Status => if self.status[0].is_empty() { "Network and sound".into() } else { self.status[0].clone() },
+            Hit::Clock => {
+                let t = sys::now();
+                format!("{}, {} {}", DAYS[t.weekday.clamp(0, 6) as usize], t.day, MONTHS[t.month.clamp(0, 11) as usize])
+            }
+        };
+        let t = fit(&t, 200);
+        let b = Rect::new(RAIL + 5, r.y + (r.h - 24) / 2, text_width(&t) + 18, 24);
+        c.chip_line(b, l.line, l.accent);
+        c.text(b.x + 9, b.y + 4, &t, l.on_accent);
+    }
+
+    fn draw_pop(&self, c: &mut Canvas, r: Rect, l: &Look) {
+        match &self.pop {
+            Some(Pop::Launcher(p)) => self.draw_launcher(c, r, p, l),
+            Some(Pop::Menu(m)) => {
+                for (i, (t, _)) in m.items.iter().enumerate() {
+                    let q = Rect::new(r.x + 5, r.y + 5 + i as i32 * ROW, r.w - 10, ROW);
+                    let on = m.sel == Some(i);
+                    if on {
+                        c.chip(q, l.accent);
+                    }
+                    c.text_fit(q.x + 9, q.y + 4, q.w - 18, t, if on { l.on_accent } else { l.text });
+                }
+            }
+            Some(Pop::Quick) => {
+                let [net, bat, up, vol, usb] = &self.status;
+                let say = |s: &str, or: &str| if s.is_empty() { or.to_string() } else { s.to_string() };
+                let mut y = r.y + 12;
+                for (name, v) in [("Network", say(net, "Not connected")), ("Battery", say(bat.trim_end_matches('+'), "None") + if bat.ends_with('+') { ", charging" } else { "" }), ("USB sticks", say(&usb.replace(';', ", "), "None"))] {
+                    c.text(r.x + 14, y, name, l.dim);
+                    c.text_fit(r.x + 104, y, r.w - 118, &v, l.text);
+                    y += 22;
+                }
+                let v = vol.parse::<i32>().ok();
+                c.text(r.x + 14, r.y + 98, "Volume", l.dim);
+                c.text(r.x + 104, r.y + 98, &if vol.is_empty() { "No sound card".into() } else { v.map_or("Mute".into(), |v| format!("{}%", v)) }, l.text);
+                meter(c, Rect::new(r.x + 12, r.y + 120, r.w - 24, 22), v.unwrap_or(0), 100, l);
+                if !up.is_empty() {
+                    c.text(r.right() - 14 - text_width("Update ready"), r.y + 98, "Update ready", l.accent);
+                }
+                for (q, t) in Desk::quick_buttons(r) {
+                    button(c, q, t, l, false);
+                }
+                c.fill(Rect::new(r.x + 12, r.bottom() - 58, r.w - 24, 2), l.line);
+                for (q, (t, _)) in Desk::power_rects(r).into_iter().zip(&POWER) {
+                    button(c, q, t, l, false);
+                }
+            }
+            Some(Pop::Calendar(m)) => {
+                let t = sys::now();
+                let n = (t.year + 1900) * 12 + t.month + m;
+                let (year, month) = (n.div_euclid(12), n.rem_euclid(12));
+                c.text_center(Rect::new(r.x, r.y + 10, r.w, 16), &format!("{} {}", MONTHS[month as usize], year), l.text);
+                c.text(r.x + 14, r.y + 10, "←", l.accent);
+                c.text(r.right() - 14 - text_width("→"), r.y + 10, "→", l.accent);
+                let cell = |i: i32| Rect::new(r.x + 12 + i % 7 * 34, r.y + 58 + i / 7 * 30, 34, 28);
+                for i in 0..7 {
+                    c.text_center(Rect::new(cell(i).x, r.y + 36, 34, 16), &DAYS[(i as usize + 1) % 7][..2], l.dim);
+                }
+                let first = first_weekday(year, month);
+                for d in 1..=month_days(year, month) {
+                    let q = cell(first + d - 1);
+                    let today = *m == 0 && d == t.day;
+                    if today {
+                        c.chip(q.inset(1), l.accent);
+                    }
+                    c.text_center(q, &d.to_string(), if today { l.on_accent } else if (first + d - 1) % 7 > 4 { l.accent } else { l.text });
+                }
+            }
+            Some(Pop::Question(q)) => {
+                c.fill(Rect::new(r.x + 2, r.y + 2, r.w - 4, 26), l.accent);
+                c.text(r.x + 14, r.y + 7, &q.title, l.on_accent);
+                for (i, t) in wrap(&q.text, 340).iter().enumerate() {
+                    c.text(r.x + 18, r.y + 40 + 17 * i as i32, t, l.text);
+                }
+                let (yes, no) = Desk::answers(r);
+                button(c, yes, &q.yes, l, q.sel);
+                button(c, no, "Cancel", l, !q.sel);
+            }
+            Some(Pop::Switcher(v, on)) => {
+                let shown = ((r.h - 16) / 40) as usize;
+                let top = (on + 1).saturating_sub(shown);
+                for (i, id) in v.iter().enumerate().skip(top).take(shown) {
+                    let Some(w) = self.windows.iter().find(|w| w.id == *id) else { continue };
+                    let q = Rect::new(r.x + 8, r.y + 8 + (i - top) as i32 * 40, r.w - 16, 38);
+                    if i == *on {
+                        c.chip(q, l.accent);
+                    }
+                    icons::draw(c, q.x + 6, q.y + 3, 2, &w.app, &w.sign, &w.cat);
+                    c.text_fit(q.x + 48, q.y + 11, q.w - 60, &w.title, if i == *on { l.on_accent } else { l.text });
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn draw_launcher(&self, c: &mut Canvas, r: Rect, p: &Launcher, l: &Look) {
+        let found = self.found(p);
+        let f = Rect::new(r.x + 12, r.y + 11, r.w - 24, 28);
+        well(c, f, l);
+        icons::draw(c, f.x + 7, f.y + 6, 1, "Find", "", "");
+        let x = if p.query.is_empty() { f.x + 30 } else { c.text(f.x + 30, f.y + 6, &p.query, l.text) };
+        c.fill(Rect::new(x + 1, f.y + 6, 2, 16), l.accent);
+        if p.query.is_empty() {
+            c.text(f.x + 38, f.y + 6, "Type to find a program", l.dim);
+        }
+        for (i, (_, name, icon)) in CATEGORIES.iter().enumerate() {
+            let q = Rect::new(r.x + 10, r.y + 46 + i as i32 * 30, 122, 28);
+            if q.bottom() > r.bottom() - 60 {
+                break;
+            }
+            let on = i == p.cat && p.query.is_empty();
+            if on {
+                c.chip(q, l.accent);
+            }
+            icons::draw(c, q.x + 6, q.y + 6, 1, icon, if *icon == "Store" { "+" } else { "+-" }, CATEGORIES[i].0);
+            c.text(q.x + 29, q.y + 6, name, if on { l.on_accent } else { l.text });
+        }
+        let (g, cols, rows) = self.launcher_grid();
+        let old = c.push_clip(g);
+        for (i, a) in found.iter().enumerate().skip(p.top * cols).take(cols * rows) {
+            let k = (i - p.top * cols) as i32;
+            let q = Rect::new(g.x + k % cols as i32 * TILE.0, g.y + k / cols as i32 * TILE.1, TILE.0 - 4, TILE.1 - 4);
+            let on = i == p.sel;
+            if on {
+                c.chip(q, l.accent);
+            }
+            icons::draw(c, q.x + (q.w - 32) / 2, q.y + 4, 2, &a.id, &a.sign, &a.cat);
+            for (n, t) in name_lines(&a.name, q.w - 4).iter().enumerate() {
+                c.text(q.x + (q.w - text_width(t)) / 2, q.y + 39 + 15 * n as i32, t, if on { l.on_accent } else { l.text });
+            }
+        }
+        c.set_clip(old);
+        if found.is_empty() {
+            c.text_center(g, "Nothing is called that", l.dim);
+        }
+        let lines = found.len().div_ceil(cols) as i32;
+        if lines > rows as i32 {
+            let b = Rect::new(g.right() + 2, g.y, 5, rows as i32 * TILE.1);
+            let h = b.h * rows as i32 / lines;
+            c.fill(b, l.well);
+            c.fill(Rect::new(b.x, b.y + (b.h - h) * p.top as i32 / (lines - rows as i32), b.w, h), l.dim);
+        }
+        let b = Rect::new(r.x + 12, r.bottom() - 62, r.w - 24, 20);
+        c.fill(Rect::new(b.x, b.y - 2, b.w, 2), l.line);
+        if let Some(a) = found.get(p.sel) {
+            c.text_fit(b.x + 2, b.y + 3, b.w - 4, &a.help, l.dim);
+        }
+        for (q, (t, _)) in Desk::power_rects(r).into_iter().zip(&POWER) {
+            button(c, q, t, l, false);
+        }
+    }
+
+    // --- the pointer -------------------------------------------------------------------------------------
+    /// 0 the arrow; 1 to 4 for edges that can be pulled: ↔, ↕ and the two slopes.
+    fn shape(&self) -> u8 {
+        let e = match self.drag {
+            Some(Drag::Size { edges, .. }) => edges,
+            Some(_) => return 0,
+            None if self.pop.is_some() || self.pointer.0 < RAIL => return 0,
+            None => match self.at(self.pointer.0, self.pointer.1) {
+                Some((_, Part::Edge(e))) => e,
+                _ => return 0,
+            },
+        };
+        match e {
+            1 | 2 => 1,
+            4 | 8 => 2,
+            5 | 10 => 3,
+            _ => 4,
+        }
+    }
+
+    /// Draw the pointer on `c`; gives the place it takes.
+    fn draw_pointer(&self, c: &mut Canvas, shape: u8) -> Rect {
+        let art = [ARROW, WIDE, WIDE, SLOPE, SLOPE][shape as usize];
+        let (w, h) = (art.lines().map(str::len).max().unwrap_or(1) as i32, art.lines().count() as i32);
+        let n = if self.settings.get("pointer", "") == "large" { 2 } else { 1 };
+        let (x, y) = self.pointer;
+        let (tw, th) = if shape == 2 { (h, w) } else { (w, h) };
+        let o = if shape == 0 { (x, y) } else { (x - tw * n / 2, y - th * n / 2) };
+        for (j, row) in art.lines().enumerate() {
+            for (i, ch) in row.bytes().enumerate().filter(|(_, b)| *b != b' ') {
+                let (i, j) = (i as i32, j as i32);
+                let (i, j) = match shape { 2 => (j, i), 4 => (w - 1 - i, j), _ => (i, j) };
+                c.fill(Rect::new(o.0 + i * n, o.1 + j * n, n, n), if ch == b'#' { 0x0f0d1c } else { 0xffffff });
+            }
+        }
+        Rect::new(o.0, o.1, tw * n, th * n).and(self.all())
+    }
+
+    /// Everything new on the screen: `show` gets the picture with the pointer
+    /// in it, and each place that changed.
+    pub fn render(&mut self, mut show: impl FnMut(&Canvas, Rect)) {
+        let mut todo = self.compose();
+        let shape = self.shape();
+        let mut c = std::mem::replace(&mut self.canvas, Canvas::new(1, 1));
+        let hide = self.modal.as_ref().is_some();
+        // The screen keeps no pointer of its own: put back what is under it after.
+        let near = Rect::new(self.pointer.0 - 40, self.pointer.1 - 40, 80, 80).and(self.all());
+        let under: Vec<Color> = (near.y..near.bottom()).flat_map(|y| (y * c.w + near.x) as usize..(y * c.w + near.right()) as usize).map(|i| c.px[i]).collect();
+        let now = if hide { Rect::default() } else { self.draw_pointer(&mut c, shape) };
+        if (now, shape) != self.shown {
+            todo.push(self.shown.0);
+            todo.push(now);
+            self.shown = (now, shape);
+        }
+        for r in todo.into_iter().filter(|r| !r.empty()) {
+            show(&c, r);
+        }
+        c.blit(&under, near.w, near.h, near.x, near.y);
+        self.canvas = c;
+    }
+
+    /// The text of the window in front (for the tests).
+    pub fn dump(&mut self) -> String {
+        if let Some(m) = &self.modal {
+            return m.view.term.dump();
+        }
+        self.focused().and_then(|w| w.term()).map_or(String::new(), |t| t.term.dump())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// (HOME is one for the whole process.)
+    static ONE: Mutex<()> = Mutex::new(());
+
+    fn desk(w: i32, h: i32) -> (Desk, std::sync::MutexGuard<'static, ()>) {
+        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let home = std::env::temp_dir().join(format!("mb-home-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("Desktop/Folder")).unwrap();
+        std::env::set_var("HOME", &home);
+        std::env::remove_var("XDG_CONFIG_HOME");
+        let mut d = Desk::new(w, h, home.join("sock"));
+        d.kilobyte = false;
+        d.tick();
+        d.compose();
+        (d, one)
+    }
+
+    fn click(d: &mut Desk, x: i32, y: i32, b: u8) {
+        d.input(Input::Move(x, y));
+        d.input(Input::Button(b, true));
+        d.input(Input::Button(b, false));
+    }
+
+    fn key(d: &mut Desk, s: &str) {
+        d.input(Input::Key(Key::parse(s).unwrap()));
+    }
+
+    fn until(d: &mut Desk, done: impl Fn(&mut Desk) -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(8);
+        while Instant::now() < end {
+            d.tick();
+            if done(d) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    fn sh(d: &mut Desk, cmd: &str) -> u32 {
+        d.open_term("Test", "Test", "S", &["sh".into(), "-c".into(), cmd.into()], None)
+    }
+
+    #[test]
+    fn a_program_types_shows_and_ends() {
+        let (mut d, _one) = desk(1024, 768);
+        sh(&mut d, "read a; echo got $a; read b");
+        for k in ["h", "i", "enter"] {
+            key(&mut d, k);
+        }
+        assert!(until(&mut d, |d| d.dump().contains("got hi")), "{}", d.dump());
+        key(&mut d, "enter");
+        assert!(until(&mut d, |d| d.windows.is_empty()));
+        assert_eq!(d.focus, None);
+    }
+
+    #[test]
+    fn windows_move_dock_and_go_to_other_workspaces() {
+        let (mut d, _one) = desk(1280, 800);
+        let a = sh(&mut d, "sleep 9");
+        let b = sh(&mut d, "sleep 9");
+        assert_eq!(d.focus, Some(b));
+        key(&mut d, "super+left");
+        let r = d.win(b).unwrap().rect;
+        assert_eq!((r.x, r.y, r.w, r.h), (RAIL, 0, (1280 - RAIL) / 2, 800));
+        key(&mut d, "super+down");
+        assert!(d.win(b).unwrap().rect != r);
+        // drag it by its title to the top: maximised
+        let r = d.win(b).unwrap().rect;
+        d.input(Input::Move(r.x + 200, r.y + 10));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(r.x + 230, r.y + 60));
+        assert_eq!(d.win(b).unwrap().rect.x, r.x + 30);
+        d.input(Input::Move(600, 0));
+        d.input(Input::Button(1, false));
+        let work = d.work();
+        assert_eq!(d.win(b).unwrap().rect, work);
+        key(&mut d, "super+shift+2");
+        assert_eq!((d.space, d.focus), (0, Some(a)));
+        key(&mut d, "super+2");
+        assert_eq!((d.space, d.focus), (1, Some(b)));
+        key(&mut d, "super+q");
+        assert_eq!(d.focus, None);
+        d.compose();
+    }
+
+    #[test]
+    fn alt_tab_goes_back_and_forth() {
+        let (mut d, _one) = desk(1024, 768);
+        let a = sh(&mut d, "sleep 9");
+        let b = sh(&mut d, "sleep 9");
+        key(&mut d, "alt+tab");
+        d.compose();
+        d.input(Input::Released(Sym::Alt));
+        assert_eq!(d.focus, Some(a));
+        key(&mut d, "alt+tab");
+        d.input(Input::Released(Sym::Alt));
+        assert_eq!(d.focus, Some(b));
+    }
+
+    #[test]
+    fn the_programs_panel_finds_and_starts() {
+        let (mut d, _one) = desk(1024, 768);
+        key(&mut d, "super");
+        d.input(Input::Released(Sym::Super));
+        for k in ["m", "o", "n"] {
+            key(&mut d, k);
+        }
+        d.compose();
+        key(&mut d, "enter");
+        assert_eq!(d.windows[0].app, "mb:monitor");
+        // Super with another key does not open the panel
+        key(&mut d, "super");
+        key(&mut d, "super+m");
+        d.input(Input::Released(Sym::Super));
+        assert!(d.pop.is_none() && d.windows[0].minimised);
+        // a click on its icon in the rail brings it back
+        let r = d.rail().into_iter().find(|(_, h)| *h == Hit::App("mb:monitor".into())).unwrap().0;
+        click(&mut d, r.x + 20, r.y + 20, 1);
+        assert!(!d.windows[0].minimised);
+        click(&mut d, r.x + 20, r.y + 20, 3);
+        assert!(matches!(&d.pop, Some(Pop::Menu(m)) if m.items.len() == 4));
+        key(&mut d, "up");
+        key(&mut d, "enter");
+        assert!(d.windows.is_empty());
+    }
+
+    #[test]
+    fn everything_open_draws_on_every_screen() {
+        for (w, h) in [(640, 400), (800, 600), (1920, 1080)] {
+            let (mut d, _one) = desk(w, h);
+            for a in natives::TABLE.lines().map(|l| l.split('|').next().unwrap()) {
+                d.start(a);
+                d.compose();
+            }
+            for p in [Hit::Programs, Hit::Status, Hit::Clock] {
+                let r = d.rail().into_iter().find(|(_, q)| *q == p).unwrap().0;
+                click(&mut d, r.x + 9, r.y + 9, 1);
+                assert!(d.pop.is_some(), "{:?}", p);
+                d.compose();
+                click(&mut d, r.x + 9, r.y + 9, 1);
+                assert!(d.pop.is_none(), "{:?}", p);
+            }
+            d.ask_power("reboot");
+            d.compose();
+            // what one part shows is what drawing it all at once shows
+            key(&mut d, "esc");
+            d.compose();
+            let before = d.canvas.px.clone();
+            d.hurt(Rect::new(w / 3, h / 3, 97, 55));
+            d.hurt(Rect::new(0, h / 2, 60, 99));
+            d.compose();
+            assert!(d.canvas.px == before);
+            d.resize(700, 500);
+            d.compose();
+        }
+    }
+
+    #[test]
+    fn programs_ask_for_things() {
+        let (mut d, _one) = desk(1024, 768);
+        let path = d.sock_path.clone();
+        let ask = |d: &mut Desk, line: &str| {
+            let mut s = UnixStream::connect(&path).unwrap();
+            writeln!(s, "{}", line).unwrap();
+            d.tick();
+            s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut t = String::new();
+            let _ = s.read_to_string(&mut t);
+            t.trim().to_string()
+        };
+        assert_eq!(ask(&mut d, r#"{"run": "window", "title": "Clock", "size": "S", "argv": ["sleep", "9"], "cwd": "/"}"#), "0");
+        let id = d.windows[0].id;
+        assert_eq!(d.windows[0].title, "Clock");
+        assert_eq!(ask(&mut d, r#"{"run": "notify", "title": "Mail", "text": "You have mail"}"#), "0");
+        assert_eq!(d.notes.len(), 1);
+        assert_eq!(ask(&mut d, r#"{"run": "clip", "text": "copied"}"#), "0");
+        assert_eq!(d.clip, "copied");
+        assert!(ask(&mut d, &format!(r#"{{"run": "where", "win": {}}}"#, id)).starts_with(r#"{"ok": true, "x": 0"#));
+        assert!(ask(&mut d, r#"{"run": "where", "win": 99}"#).contains("false"));
+        assert_eq!(ask(&mut d, "nonsense"), "1");
+
+        // pixels in a window
+        let f = home().join("pixels");
+        let mut b = vec![0u8; 64 + 40 * 30 * 4];
+        for (i, v) in [u32::from_le_bytes(*b"MBPX"), 1, 10, 8, 30, 20, 40, 30].iter().enumerate() {
+            b[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for p in b[64..].chunks_exact_mut(4) {
+            p.copy_from_slice(&[0x33, 0x22, 0x11, 0]);
+        }
+        std::fs::write(&f, &b).unwrap();
+        assert_eq!(ask(&mut d, &format!(r#"{{"run": "pixels", "win": {}, "path": "{}", "pid": {}}}"#, id, f.display(), std::process::id())), "0");
+        d.tick();
+        d.compose();
+        let i = d.windows[0].inside();
+        assert_eq!(d.canvas.get(i.x + 10, i.y + 8), 0x112233);
+        assert_ne!(d.canvas.get(i.x + 9, i.y + 8), 0x112233);
+        assert_ne!(d.canvas.get(i.x + 40, i.y + 8), 0x112233);
+        assert_eq!(ask(&mut d, &format!(r#"{{"run": "repaint", "win": {}, "end": true}}"#, id)), "0");
+        d.compose();
+        assert_ne!(d.canvas.get(i.x + 10, i.y + 8), 0x112233);
+    }
+
+    #[test]
+    fn a_folder_on_the_desktop_opens() {
+        let (mut d, _one) = desk(1024, 768);
+        assert_eq!(d.icons.len(), 1);
+        let r = d.icon_rect(0);
+        click(&mut d, r.x + 20, r.y + 20, 1);
+        click(&mut d, r.x + 20, r.y + 20, 1);
+        assert_eq!(d.windows[0].title, "Folder");
+        // a window can be made larger at its corner
+        let r = d.windows[0].rect;
+        d.input(Input::Move(r.right() - 1, r.bottom() - 1));
+        assert_eq!(d.shape(), 3);
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(r.right() + 40, r.bottom() + 25));
+        d.input(Input::Button(1, false));
+        assert_eq!((d.windows[0].rect.w, d.windows[0].rect.h), (r.w + 41, r.h + 26));
+    }
+
+    #[test]
+    fn text_can_be_marked_and_pasted() {
+        let (mut d, _one) = desk(1024, 768);
+        let id = sh(&mut d, "printf 'some words here\\n'; cat");
+        assert!(until(&mut d, |d| d.dump().contains("here")));
+        let i = d.win(id).unwrap().inside();
+        d.input(Input::Move(i.x + 5 * CELL_W + 2, i.y + 4));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(i.x + 9 * CELL_W + 2, i.y + 4));
+        d.input(Input::Button(1, false));
+        assert_eq!(d.clip, "words");
+        key(&mut d, "ctrl+shift+v");
+        key(&mut d, "enter");
+        assert!(until(&mut d, |d| d.dump().matches("words").count() == 3), "{}", d.dump());
+    }
+
+    #[test]
+    fn the_calendar_knows_its_days() {
+        assert_eq!(first_weekday(2026, 11), 1); // 1 December 2026 is a Tuesday
+        assert_eq!(first_weekday(2024, 1), 3); // 1 February 2024 is a Thursday
+        assert_eq!((month_days(2024, 1), month_days(2100, 1), month_days(2026, 11)), (29, 28, 31));
+    }
+
+    #[test]
+    fn the_pointer_leaves_no_trace() {
+        let (mut d, _one) = desk(800, 600);
+        let clean = d.canvas.px.clone();
+        let mut screen = Canvas::new(800, 600);
+        for (x, y) in [(400, 300), (799, 599), (1, 1), (500, 20)] {
+            d.input(Input::Move(x, y));
+            d.render(|c, r| {
+                for yy in r.y..r.bottom() {
+                    for xx in r.x..r.right() {
+                        screen.put(xx, yy, c.get(xx, yy));
+                    }
+                }
+            });
+            assert!(screen.get(x, y) == 0x0f0d1c);
+        }
+        d.hurt_all();
+        d.input(Input::Move(400, 300));
+        d.render(|_, _| {});
+        assert!(d.canvas.px == clean);
+    }
+}

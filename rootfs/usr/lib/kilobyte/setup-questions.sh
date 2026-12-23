@@ -88,7 +88,8 @@ This can be changed later in Settings > Login and startup." 12 64 && AUTOLOGIN=y
 # The groups a Kilobyte user belongs to, as far as they exist in GROUP_FILE.
 user_groups() {
     local g out=""
-    for g in sudo users netdev audio video plugdev cdrom lpadmin bluetooth; do
+    # (Megabyte's desktop reads the keyboard and mouse itself: group input)
+    for g in sudo users netdev audio video plugdev cdrom lpadmin bluetooth $([ -e /usr/bin/megabyte ] && echo input); do
         grep -q "^$g:" "${1:-/etc/group}" && out+="$g,"
     done
     printf '%s' "${out%,}"

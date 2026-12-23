@@ -97,7 +97,7 @@ class View:
         self.real = False
         if not fbwin.check():
             try:
-                self.fb = fbwin.Framebuffer()
+                self.fb = fbwin.screen_pixels()
                 self.place = fbwin.Place(self.fb)
                 self.real = True
             except OSError:
@@ -112,6 +112,7 @@ class View:
         self.menu = None
         self.typed = ""
         self.mouse_at = None
+        self.pointer_at = (0, 0)
         self.buttons = 0
         self.gone_since = None
         self.message = ""
@@ -226,6 +227,9 @@ class View:
         region, out, offset, _ = self.layout
         if self.real:
             cw, ch = getattr(self.place, "cell", (8, 16))
+            if fbwin.megabyte():                    # (the very pixel, not only the cell)
+                px, py = self.fb.pointer()
+                mx, my = (px + 0.5) / cw - 0.5, (py + 0.5) / ch - 0.5
             u, v = (mx + 0.5) * cw - offset[0], (my + 0.5) * ch - offset[1]
         else:
             u, v = mx - offset[0] + 0.5, my * 2 + 1 - offset[1]
@@ -279,6 +283,15 @@ class View:
             xdo(d, "click", "4")
         if b & getattr(curses, "BUTTON5_PRESSED", 0x200000):
             xdo(d, "click", "5")
+
+    def follow(self):
+        """On Megabyte's desktop: the mouse moved within a cell."""
+        if self.real and not self.menu and fbwin.megabyte() and self.fb.pointer() != self.pointer_at:
+            self.pointer_at = self.fb.pointer()
+            at = self.to_x(0, 0)
+            if at and at != self.mouse_at:
+                xdo(self.display, "mousemove", str(at[0]), str(at[1]))
+                self.mouse_at = at
 
     def key(self, k):
         if k == curses.KEY_F9:
@@ -426,6 +439,7 @@ class View:
                 continue
             s.scr.timeout(30)
             self.flush_typed()
+            self.follow()
             now = time.time()
             if now - last_check > 0.5:
                 last_check = now

@@ -1,0 +1,13 @@
+#!/bin/sh
+# Megabyte's desktop (/usr/bin/megabyte, source in megabyte/). Its status: 0
+# log out, 3 it cannot run on this console. If it stops with an error, the
+# reason is in ~/.cache/megabyte.log, and the console is made usable again.
+log="${XDG_CACHE_HOME:-$HOME/.cache}/megabyte.log"
+mkdir -p "${log%/*}" 2>/dev/null
+megabyte 2>"$log"
+rc=$?
+case $rc in
+    0 | 3) ;;
+    *) megabyte --restore-console; stty sane 2>/dev/null ;;
+esac
+exit $rc

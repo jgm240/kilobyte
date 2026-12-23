@@ -1,0 +1,1440 @@
+//! The desktop's own programs, drawn with pixels: Files, the picture viewer,
+//! Pixel Paint, the system monitor, Looks and About.
+use crate::gfx::{fit, mix, text_width, wrap, Canvas, Color, Rect};
+use crate::icons;
+use crate::keys::{Key, Sym, CTRL};
+use crate::look::{home, wallpaper, Look, Settings, LOOKS, WALLPAPERS};
+use crate::png;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+
+/// What one of these programs wants from the desktop.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// Open a file or folder with the program for it (true: ask which one).
+    Open(PathBuf, bool),
+    /// Start a program of the Programs menu.
+    Start(String),
+    Note(String, String),
+    /// Change a setting of the desktop.
+    Set(&'static str, String),
+    /// A menu at the pointer: what it says and what `menu` is then told.
+    Menu(Vec<(String, String)>),
+    Clip(String),
+    Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mouse {
+    Move,
+    Down(u8),
+    Double,
+    Up(u8),
+    Wheel(i32),
+}
+
+pub trait Native {
+    fn title(&self) -> String;
+    /// The size its inside would like.
+    fn size(&self) -> (i32, i32);
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look);
+    /// These say whether it has to be drawn again.
+    fn key(&mut self, k: &Key) -> bool;
+    /// `x`, `y` from its top left corner; `r` is its size.
+    fn mouse(&mut self, m: Mouse, x: i32, y: i32, r: Rect) -> bool;
+    fn tick(&mut self) -> bool {
+        false
+    }
+    fn menu(&mut self, _action: &str) {}
+    fn asks(&mut self) -> Vec<Ask> {
+        vec![]
+    }
+    /// The folder or file it shows, to find it again.
+    fn shows(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// The programs here, as lines of Kilobyte's table: ID|category|name|help|sign|size.
+pub const TABLE: &str = "\
+mb:files|native|Files|Your folders and files, with icons|Fi|M
+mb:paint|native|Pixel Paint|Draw pixel pictures and save them as PNG|Px|M
+mb:view|native|Picture Viewer|Look at the pictures in your Pictures folder|Pi|M
+mb:monitor|native|System Monitor|Processor, memory, network and the busiest programs|Mo|M
+mb:looks|native|Looks|Colours, wallpaper and the size of the pixels|Lk|M
+mb:about|native|About Megabyte|What this is|Mb|S
+";
+
+pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dyn Native>> {
+    Some(match id {
+        "mb:files" => Box::new(Files::new(path.map_or_else(home, Path::to_path_buf))),
+        "mb:view" => Box::new(View::new(path)),
+        "mb:paint" => Box::new(Paint::new()),
+        "mb:monitor" => Box::new(Monitor::new()),
+        "mb:looks" => Box::new(Looks::new(settings)),
+        "mb:about" => Box::new(About),
+        _ => return None,
+    })
+}
+
+// --- pieces they share --------------------------------------------------------------
+pub fn button(c: &mut Canvas, r: Rect, label: &str, l: &Look, on: bool) {
+    c.chip(r, l.line);
+    let (face, ink) = if on { (l.accent, l.on_accent) } else { (l.panel, l.text) };
+    c.fill(r.inset(2), face);
+    c.fill(Rect::new(r.x + 2, r.y + 2, r.w - 4, 1), mix(face, 0xffffff, 90));
+    c.fill(Rect::new(r.x + 2, r.bottom() - 4, r.w - 4, 2), mix(face, l.line, 80));
+    c.text_center(r.shift(0, -1), label, ink);
+}
+
+pub fn well(c: &mut Canvas, r: Rect, l: &Look) {
+    c.chip(r, l.line);
+    c.fill(r.inset(2), l.well);
+}
+
+pub fn meter(c: &mut Canvas, r: Rect, part: i32, of: i32, l: &Look) {
+    well(c, r, l);
+    let i = r.inset(4);
+    let n = i.w / 6;
+    let on = part.clamp(0, of) * n / of.max(1);
+    for k in 0..n {
+        c.fill(Rect::new(i.x + k * 6, i.y, 4, i.h), if k < on { l.accent } else { mix(l.well, l.dim, 60) });
+    }
+}
+
+fn scroll_mark(c: &mut Canvas, r: Rect, top: i32, shown: i32, all: i32, l: &Look) {
+    if all > shown {
+        let h = (r.h * shown / all).max(12);
+        c.fill(r, mix(l.well, l.dim, 40));
+        c.fill(Rect::new(r.x, r.y + (r.h - h) * top / (all - shown).max(1), r.w, h), l.dim);
+    }
+}
+
+// --- Files --------------------------------------------------------------------------
+struct Entry {
+    name: String,
+    dir: bool,
+    size: u64,
+}
+
+struct Files {
+    dir: PathBuf,
+    past: Vec<PathBuf>,
+    list: Vec<Entry>,
+    error: String,
+    sel: Vec<usize>,
+    top: i32,
+    shown: Rect,
+    seen: Option<std::time::SystemTime>,
+    looked: Instant,
+    /// Copied or cut (true) files, for Paste.
+    held: Option<(Vec<PathBuf>, bool)>,
+    /// A name being typed: what for, and the text.
+    prompt: Option<(&'static str, String)>,
+    typed: (String, Instant),
+    asks: Vec<Ask>,
+    work: Option<std::process::Child>,
+    hidden: bool,
+}
+
+const SIDE: i32 = 124;
+const TOOLS: i32 = 34;
+const BOX: (i32, i32) = (92, 78);
+
+fn plural(n: usize) -> String {
+    if n == 1 { "1 item".into() } else { format!("{} items", n) }
+}
+
+pub fn size_text(n: u64) -> String {
+    match n {
+        0..=1023 => format!("{} bytes", n),
+        1024..=1048575 => format!("{} KB", n / 1024),
+        1048576..=1073741823 => format!("{:.1} MB", n as f64 / 1048576.0),
+        _ => format!("{:.1} GB", n as f64 / 1073741824.0),
+    }
+}
+
+impl Files {
+    fn new(dir: PathBuf) -> Files {
+        let mut f = Files {
+            dir,
+            past: vec![],
+            list: vec![],
+            error: String::new(),
+            sel: vec![],
+            top: 0,
+            shown: Rect::new(0, 0, 500, 300),
+            seen: None,
+            looked: Instant::now(),
+            held: None,
+            prompt: None,
+            typed: (String::new(), Instant::now()),
+            asks: vec![],
+            work: None,
+            hidden: false,
+        };
+        f.read();
+        f
+    }
+
+    fn places() -> Vec<(String, PathBuf, &'static str)> {
+        let h = home();
+        let mut v = vec![("Home".to_string(), h.clone(), "dir")];
+        for (n, k) in [("Desktop", "dir"), ("Documents", "file"), ("Pictures", "image"), ("Music", "audio"), ("Videos", "video"), ("Downloads", "dir")] {
+            if h.join(n).is_dir() {
+                v.push((n.into(), h.join(n), k));
+            }
+        }
+        for d in ["/media", "/mnt"] {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let full = std::fs::read_dir(e.path()).is_ok_and(|mut r| r.next().is_some());
+                if full {
+                    v.push((e.file_name().to_string_lossy().into_owned(), e.path(), "dir"));
+                }
+            }
+        }
+        v.push(("Computer".into(), "/".into(), "dir"));
+        v
+    }
+
+    fn read(&mut self) {
+        let keep: Vec<String> = self.sel.iter().filter_map(|i| self.list.get(*i)).map(|e| e.name.clone()).collect();
+        self.list.clear();
+        self.error.clear();
+        self.seen = std::fs::metadata(&self.dir).and_then(|m| m.modified()).ok();
+        match std::fs::read_dir(&self.dir) {
+            Err(e) => self.error = format!("This folder cannot be opened: {}", e),
+            Ok(d) => {
+                for e in d.flatten() {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    if self.hidden || !name.starts_with('.') {
+                        let m = std::fs::metadata(e.path());
+                        self.list.push(Entry { name, dir: m.as_ref().is_ok_and(|m| m.is_dir()), size: m.map_or(0, |m| m.len()) });
+                    }
+                }
+            }
+        }
+        self.list.sort_by_key(|e| (!e.dir, e.name.to_lowercase()));
+        self.sel = (0..self.list.len()).filter(|i| keep.contains(&self.list[*i].name)).collect();
+    }
+
+    fn go(&mut self, d: PathBuf) {
+        if d != self.dir {
+            self.past.push(std::mem::replace(&mut self.dir, d));
+            self.sel.clear();
+            self.list.clear();
+            self.top = 0;
+            self.read();
+        }
+    }
+
+    fn up(&mut self) {
+        if let Some(p) = self.dir.parent().map(Path::to_path_buf) {
+            let from = self.dir.file_name().map(|n| n.to_string_lossy().into_owned());
+            self.go(p);
+            self.sel = self.list.iter().position(|e| Some(&e.name) == from.as_ref()).into_iter().collect();
+            self.show_sel();
+        }
+    }
+
+    fn back(&mut self) {
+        if let Some(p) = self.past.pop() {
+            self.go(p);
+            self.past.pop();
+        }
+    }
+
+    fn columns(&self) -> i32 {
+        ((self.shown.w - 14) / BOX.0).max(1)
+    }
+
+    fn chosen(&self) -> Vec<PathBuf> {
+        self.sel.iter().filter_map(|i| self.list.get(*i)).map(|e| self.dir.join(&e.name)).collect()
+    }
+
+    fn open(&mut self) {
+        for p in self.chosen() {
+            if p.is_dir() {
+                return self.go(p);
+            }
+            self.asks.push(Ask::Open(p, false));
+        }
+    }
+
+    fn select(&mut self, i: usize) {
+        self.sel = if self.list.is_empty() { vec![] } else { vec![i.min(self.list.len() - 1)] };
+        self.show_sel();
+    }
+
+    fn show_sel(&mut self) {
+        if let Some(i) = self.sel.last() {
+            let y = *i as i32 / self.columns() * BOX.1;
+            self.top = self.top.min(y).max(y + BOX.1 + 8 - self.shown.h).max(0);
+        }
+    }
+
+    fn scroll(&mut self, n: i32) {
+        let rows = (self.list.len() as i32 + self.columns() - 1) / self.columns();
+        self.top = (self.top + n).min(rows * BOX.1 + 12 - self.shown.h).max(0);
+    }
+
+    /// Copy, move or throw away in the background; the folder is read again after.
+    fn run(&mut self, argv: &[&str], files: &[PathBuf], to: Option<&Path>) {
+        let mut c = Command::new(argv[0]);
+        c.args(&argv[1..]).args(files).args(to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        match c.spawn() {
+            Ok(p) => self.work = Some(p),
+            Err(e) => self.asks.push(Ask::Note("Files".into(), format!("{}: {}", argv[0], e))),
+        }
+    }
+
+    fn act(&mut self, what: &str) {
+        let files = self.chosen();
+        match what {
+            "open" => self.open(),
+            "with" => self.asks.extend(files.into_iter().take(1).map(|f| Ask::Open(f, true))),
+            "copy" | "cut" if !files.is_empty() => {
+                self.asks.push(Ask::Clip(files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join("\n")));
+                self.held = Some((files, what == "cut"));
+            }
+            "paste" => {
+                if let Some((files, cut)) = self.held.clone() {
+                    let here = self.dir.clone();
+                    if cut {
+                        self.held = None;
+                        self.run(&["mv", "-n", "--"], &files, Some(&here));
+                    } else {
+                        self.run(&["cp", "-a", "--backup=numbered", "--"], &files, Some(&here));
+                    }
+                }
+            }
+            "trash" if !files.is_empty() => self.run(&["/usr/lib/kilobyte/kb-trash", "put"], &files, None),
+            "rename" => {
+                if let Some(e) = self.sel.first().and_then(|i| self.list.get(*i)) {
+                    self.prompt = Some(("Rename to", e.name.clone()));
+                }
+            }
+            "folder" => self.prompt = Some(("New folder", String::new())),
+            "hidden" => {
+                self.hidden = !self.hidden;
+                self.read();
+            }
+            "terminal" => self.asks.push(Ask::Start("Terminal".into())),
+            "all" => self.sel = (0..self.list.len()).collect(),
+            _ => {}
+        }
+    }
+
+    fn finish_prompt(&mut self) {
+        let Some((what, name)) = self.prompt.take() else { return };
+        let name = name.trim();
+        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+            return;
+        }
+        let to = self.dir.join(name);
+        let done = if std::fs::symlink_metadata(&to).is_ok() {
+            if self.chosen().first() == Some(&to) {
+                return;
+            }
+            Err(format!("\"{}\" is already there.", name))
+        } else if what == "New folder" {
+            std::fs::create_dir(&to).map_err(|e| e.to_string())
+        } else {
+            self.chosen().first().map_or(Ok(()), |f| std::fs::rename(f, &to).map_err(|e| e.to_string()))
+        };
+        if let Err(e) = done {
+            self.asks.push(Ask::Note("Files".into(), e));
+        }
+        self.read();
+        self.sel = self.list.iter().position(|e| e.name == name).into_iter().collect();
+        self.show_sel();
+    }
+
+    fn at(&self, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = (x - self.shown.x - 6, y - self.shown.y - 6 + self.top);
+        let cols = self.columns();
+        if x < 0 || y < 0 || x / BOX.0 >= cols || x % BOX.0 > BOX.0 - 6 || y % BOX.1 > BOX.1 - 4 {
+            return None;
+        }
+        let i = (y / BOX.1 * cols + x / BOX.0) as usize;
+        (i < self.list.len()).then_some(i)
+    }
+}
+
+impl Native for Files {
+    fn title(&self) -> String {
+        if self.dir == home() { "Home".into() } else { self.dir.file_name().map_or("Computer".into(), |n| n.to_string_lossy().into_owned()) }
+    }
+    fn size(&self) -> (i32, i32) {
+        (SIDE + 5 * BOX.0 + 18, 400)
+    }
+    fn shows(&self) -> Option<PathBuf> {
+        Some(self.dir.clone())
+    }
+
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        self.shown = Rect::new(SIDE, TOOLS, r.w - SIDE, r.h - TOOLS - 22);
+        c.fill(r, l.panel);
+        // the tools: back, up, where this is, new folder
+        button(c, Rect::new(r.x + 6, r.y + 5, 28, 24), "←", l, false);
+        button(c, Rect::new(r.x + 38, r.y + 5, 28, 24), "↑", l, false);
+        let p = Rect::new(r.x + 72, r.y + 5, r.w - 72 - 100, 24);
+        well(c, p, l);
+        let mut path = self.dir.display().to_string();
+        if let Ok(rest) = self.dir.strip_prefix(home()) {
+            path = if rest.as_os_str().is_empty() { "Home".into() } else { format!("Home / {}", rest.display().to_string().replace('/', " / ")) };
+        }
+        c.text_fit(p.x + 8, p.y + 4, p.w - 16, &path, l.text);
+        button(c, Rect::new(r.right() - 94, r.y + 5, 88, 24), "New folder", l, false);
+        // places
+        for (i, (name, dir, icon)) in Files::places().iter().enumerate() {
+            let q = Rect::new(r.x + 5, r.y + TOOLS + 2 + i as i32 * 24, SIDE - 10, 22);
+            if *dir == self.dir {
+                c.chip(q, l.accent);
+            }
+            icons::draw(c, q.x + 4, q.y + 3, 1, icon, "", "");
+            c.text_fit(q.x + 25, q.y + 3, q.w - 28, name, if *dir == self.dir { l.on_accent } else { l.text });
+        }
+        // the files
+        let v = self.shown.shift(r.x, r.y);
+        c.fill(v, l.well);
+        c.fill(Rect::new(v.x, v.y, v.w, 1), l.line);
+        c.fill(Rect::new(v.x, v.y, 1, v.h), l.line);
+        let old = c.push_clip(v.inset(1));
+        let cols = self.columns();
+        for (i, e) in self.list.iter().enumerate() {
+            let b = Rect::new(v.x + 6 + i as i32 % cols * BOX.0, v.y + 6 + i as i32 / cols * BOX.1 - self.top, BOX.0 - 6, BOX.1 - 4);
+            if !b.hits(c.clip()) {
+                continue;
+            }
+            let on = self.sel.contains(&i);
+            if on {
+                c.chip(b, l.accent);
+            }
+            icons::draw(c, b.x + (b.w - 32) / 2, b.y + 4, 2, icons::file_kind(&e.name, e.dir), "", "");
+            for (k, t) in name_lines(&e.name, b.w - 4).iter().enumerate() {
+                c.text(b.x + (b.w - text_width(t)) / 2, b.y + 39 + 15 * k as i32, t, if on { l.on_accent } else { l.text });
+            }
+        }
+        if self.list.is_empty() {
+            c.text_center(v, if self.error.is_empty() { "Nothing in here" } else { &self.error }, l.dim);
+        }
+        let rows = (self.list.len() as i32 + cols - 1) / cols;
+        scroll_mark(c, Rect::new(v.right() - 6, v.y + 1, 5, v.h - 2), self.top, v.h, rows * BOX.1 + 12, l);
+        c.set_clip(old);
+        // below: what is chosen, or a name being typed
+        let b = Rect::new(r.x, r.bottom() - 22, r.w, 22);
+        c.fill(Rect::new(b.x, b.y, b.w, 1), l.line);
+        if let Some((what, text)) = &self.prompt {
+            c.fill(b, l.accent);
+            let x = c.text(b.x + 8, b.y + 3, &format!("{}: {}", what, text), l.on_accent);
+            c.fill(Rect::new(x + 1, b.y + 5, 2, 13), l.on_accent);
+            let t = "Enter: done   Esc: cancel";
+            c.text(b.right() - text_width(t) - 8, b.y + 3, t, l.on_accent);
+        } else {
+            let t = match &self.sel[..] {
+                [] => plural(self.list.len()),
+                [i] if *i < self.list.len() => {
+                    let e = &self.list[*i];
+                    format!("{}   {}", e.name, if e.dir { "folder".into() } else { size_text(e.size) })
+                }
+                s => format!("{} chosen", plural(s.len())),
+            };
+            c.text_fit(b.x + 8, b.y + 3, b.w - 90, &t, l.dim);
+            if self.work.is_some() {
+                c.text(b.right() - 80, b.y + 3, "Working…", l.accent);
+            }
+        }
+    }
+
+    fn key(&mut self, k: &Key) -> bool {
+        if let Some((_, t)) = &mut self.prompt {
+            match k.sym {
+                Sym::Char(c) if k.mods & CTRL == 0 => t.push(c),
+                Sym::Backspace => {
+                    t.pop();
+                }
+                Sym::Enter => self.finish_prompt(),
+                Sym::Esc => self.prompt = None,
+                _ => {}
+            }
+            return true;
+        }
+        let i = self.sel.last().copied();
+        let cols = self.columns() as usize;
+        match k.sym {
+            Sym::Enter => self.open(),
+            Sym::Backspace => self.up(),
+            Sym::Left if k.mods & 8 != 0 => self.back(),
+            Sym::Left => self.select(i.map_or(0, |i| i.saturating_sub(1))),
+            Sym::Right => self.select(i.map_or(0, |i| i + 1)),
+            Sym::Up => self.select(i.map_or(0, |i| if i >= cols { i - cols } else { i })),
+            Sym::Down => self.select(i.map_or(0, |i| if i + cols < self.list.len() { i + cols } else { i })),
+            Sym::Home => self.select(0),
+            Sym::End => self.select(usize::MAX),
+            Sym::PageUp => self.scroll(-self.shown.h),
+            Sym::PageDown => self.scroll(self.shown.h),
+            Sym::Delete => self.act("trash"),
+            Sym::F(2) => self.act("rename"),
+            Sym::F(5) => self.read(),
+            Sym::F(7) => self.act("folder"),
+            Sym::Esc => self.sel.clear(),
+            Sym::Char(c) if k.mods & CTRL != 0 => self.act(match c.to_ascii_lowercase() {
+                'c' => "copy",
+                'x' => "cut",
+                'v' => "paste",
+                'a' => "all",
+                'h' => "hidden",
+                _ => "",
+            }),
+            Sym::Char(c) => {
+                if self.typed.1.elapsed() > Duration::from_millis(900) {
+                    self.typed.0.clear();
+                }
+                self.typed.0.extend(c.to_lowercase());
+                self.typed.1 = Instant::now();
+                if let Some(i) = self.list.iter().position(|e| e.name.to_lowercase().starts_with(&self.typed.0)) {
+                    self.select(i);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn mouse(&mut self, m: Mouse, x: i32, y: i32, r: Rect) -> bool {
+        match m {
+            Mouse::Down(b) if y >= TOOLS && x >= SIDE => {
+                self.prompt = None;
+                match self.at(x, y) {
+                    Some(i) if b == 1 || !self.sel.contains(&i) => self.sel = vec![i],
+                    None => self.sel.clear(),
+                    _ => {}
+                }
+                if b == 3 {
+                    let item = |t: &str, a: &str| (t.to_string(), a.to_string());
+                    let mut v = vec![];
+                    if self.sel.is_empty() {
+                        v.extend([item("New folder", "folder"), item(if self.hidden { "Hide hidden files" } else { "Show hidden files" }, "hidden")]);
+                    } else {
+                        v.extend([item("Open", "open"), item("Open with…", "with"), item("Copy", "copy"), item("Cut", "cut"), item("Rename", "rename"), item("Throw away", "trash")]);
+                    }
+                    if self.held.is_some() {
+                        v.push(item("Paste", "paste"));
+                    }
+                    self.asks.push(Ask::Menu(v));
+                }
+            }
+            Mouse::Double if y >= TOOLS && x >= SIDE => {
+                if self.at(x, y).is_some() {
+                    self.open();
+                }
+            }
+            Mouse::Down(1) if y < TOOLS => match x {
+                6..=33 => self.back(),
+                38..=65 => self.up(),
+                x if x > r.w - 94 => self.act("folder"),
+                _ => {}
+            },
+            Mouse::Down(1) => {
+                if let Some((_, d, _)) = Files::places().into_iter().nth(((y - TOOLS - 2) / 24) as usize) {
+                    self.go(d);
+                }
+            }
+            Mouse::Wheel(n) => self.scroll(n * 16),
+            _ => return false,
+        }
+        true
+    }
+
+    fn menu(&mut self, a: &str) {
+        self.act(a);
+    }
+
+    fn tick(&mut self) -> bool {
+        if let Some(p) = &mut self.work {
+            if let Ok(Some(s)) = p.try_wait() {
+                self.work = None;
+                if !s.success() {
+                    self.asks.push(Ask::Note("Files".into(), "Not everything could be done (is there room, and may you write here?)".into()));
+                }
+                self.read();
+                return true;
+            }
+        }
+        if self.looked.elapsed() > Duration::from_secs(2) {
+            self.looked = Instant::now();
+            if std::fs::metadata(&self.dir).and_then(|m| m.modified()).ok() != self.seen {
+                self.read();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asks)
+    }
+}
+
+/// A file's name on at most two lines.
+pub fn name_lines(name: &str, w: i32) -> Vec<String> {
+    if text_width(name) <= w {
+        return vec![name.into()];
+    }
+    let mut n = 0;
+    let mut used = 0;
+    let mut space = None;
+    for (i, ch) in name.char_indices() {
+        used += crate::font::ui().glyph(ch).w + 1;
+        if used > w {
+            break;
+        }
+        n = i + ch.len_utf8();
+        if matches!(ch, ' ' | '-' | '_' | '.') {
+            space = Some(n);
+        }
+    }
+    let cut = space.filter(|s| *s * 2 > n).unwrap_or(n);
+    vec![name[..cut].trim_end().into(), fit(name[cut..].trim_start(), w)]
+}
+
+// --- the picture viewer ----------------------------------------------------------------
+pub type Picture = (i32, i32, Vec<Color>);
+
+/// Read any picture with ffmpeg, at most `w` x `h` large.
+pub fn decode(path: &Path, w: i32, h: i32) -> Option<Picture> {
+    let scale = format!("scale='min({},iw)':'min({},ih)':force_original_aspect_ratio=decrease:flags=area", w, h);
+    let out = Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args(["-vf", &scale, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "ppm", "-"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    ppm(&out.stdout)
+}
+
+fn ppm(d: &[u8]) -> Option<Picture> {
+    let mut parts = d.splitn(4, |b| b.is_ascii_whitespace());
+    let mut n = || std::str::from_utf8(parts.next()?).ok().map(String::from);
+    if n()? != "P6" {
+        return None;
+    }
+    let (w, h): (i32, i32) = (n()?.parse().ok()?, n()?.parse().ok()?);
+    let px = d.get(d.len().checked_sub((w * h * 3) as usize)?..)?;
+    Some((w, h, px.chunks_exact(3).map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32).collect()))
+}
+
+struct View {
+    files: Vec<PathBuf>,
+    at: usize,
+    pic: Option<Picture>,
+    wait: Option<Receiver<Option<Picture>>>,
+    zoom: i32,
+    pan: (i32, i32),
+    drag: Option<(i32, i32)>,
+    message: String,
+    asks: Vec<Ask>,
+}
+
+impl View {
+    fn new(path: Option<&Path>) -> View {
+        let p = path.map_or_else(|| home().join("Pictures"), Path::to_path_buf);
+        let dir = if p.is_dir() { p.clone() } else { p.parent().map_or_else(home, Path::to_path_buf) };
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        files.retain(|f| *f == p || icons::file_kind(&f.to_string_lossy(), f.is_dir()) == "image");
+        files.sort();
+        let at = files.iter().position(|f| *f == p).unwrap_or(0);
+        let mut v = View { files, at, pic: None, wait: None, zoom: 0, pan: (0, 0), drag: None, message: String::new(), asks: vec![] };
+        v.load();
+        v
+    }
+
+    fn load(&mut self) {
+        self.pic = None;
+        self.zoom = 0;
+        self.pan = (0, 0);
+        let Some(f) = self.files.get(self.at).cloned() else {
+            self.message = "No pictures here yet. Screenshots (Print) and Pixel Paint put theirs in Pictures.".into();
+            return;
+        };
+        self.message = "Opening…".into();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || tx.send(decode(&f, 2400, 2400)));
+        self.wait = Some(rx);
+    }
+
+    fn step(&mut self, n: i32) {
+        if self.files.len() > 1 {
+            self.at = (self.at as i32 + n).rem_euclid(self.files.len() as i32) as usize;
+            self.load();
+        }
+    }
+
+    fn act(&mut self, x: usize) {
+        match x {
+            0 => self.step(-1),
+            1 => self.step(1),
+            2 => self.zoom = (self.zoom - 1).max(0),
+            3 => self.zoom = (self.zoom + 1).min(8),
+            _ => {
+                if let Some(f) = self.files.get(self.at) {
+                    self.asks.push(Ask::Set("picture", f.display().to_string()));
+                    self.asks.push(Ask::Set("wallpaper", "picture".into()));
+                }
+            }
+        }
+    }
+}
+
+const VIEW_TOOLS: [(&str, i32); 5] = [("←", 30), ("→", 30), ("-", 30), ("+", 30), ("As wallpaper", 110)];
+
+impl Native for View {
+    fn title(&self) -> String {
+        self.files.get(self.at).and_then(|f| f.file_name()).map_or("Pictures".into(), |n| n.to_string_lossy().into_owned())
+    }
+    fn size(&self) -> (i32, i32) {
+        (640, 460)
+    }
+    fn shows(&self) -> Option<PathBuf> {
+        self.files.get(self.at).cloned()
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        let v = Rect::new(r.x, r.y, r.w, r.h - 34);
+        c.fill(v, l.line);
+        if let Some((w, h, px)) = &self.pic {
+            // zoom 0 fits the window (whole numbers when enlarged); 1.. are pixels one to n
+            let (tw, th) = if self.zoom > 0 {
+                (w * self.zoom, h * self.zoom)
+            } else if *w <= v.w && *h <= v.h {
+                let n = (v.w / w).min(v.h / h).clamp(1, 8);
+                (w * n, h * n)
+            } else if v.w as i64 * *h as i64 <= v.h as i64 * *w as i64 {
+                (v.w, (v.w as i64 * *h as i64 / *w as i64) as i32)
+            } else {
+                ((v.h as i64 * *w as i64 / *h as i64) as i32, v.h)
+            };
+            let most = ((tw - v.w).max(0) / 2, (th - v.h).max(0) / 2);
+            self.pan = (self.pan.0.clamp(-most.0, most.0), self.pan.1.clamp(-most.1, most.1));
+            let old = c.push_clip(v);
+            c.stretch(px, *w, *h, Rect::new(v.x + (v.w - tw) / 2 + self.pan.0, v.y + (v.h - th) / 2 + self.pan.1, tw, th));
+            c.set_clip(old);
+        } else {
+            for (i, t) in wrap(&self.message, v.w - 40).iter().enumerate() {
+                c.text_center(Rect::new(v.x, v.y + v.h / 2 - 10 + 17 * i as i32, v.w, 16), t, 0xa79fc4);
+            }
+        }
+        let b = Rect::new(r.x, r.bottom() - 34, r.w, 34);
+        c.fill(b, l.panel);
+        let mut x = b.x + 6;
+        for (t, w) in VIEW_TOOLS {
+            button(c, Rect::new(x, b.y + 5, w, 24), t, l, false);
+            x += w + 5;
+        }
+        if let Some((w, h, _)) = &self.pic {
+            c.text_fit(x + 8, b.y + 9, b.right() - x - 14, &format!("{} x {}   {} of {}", w, h, self.at + 1, self.files.len()), l.dim);
+        }
+    }
+    fn key(&mut self, k: &Key) -> bool {
+        match k.sym {
+            Sym::Left | Sym::PageUp | Sym::Backspace => self.act(0),
+            Sym::Right | Sym::PageDown | Sym::Char(' ') => self.act(1),
+            Sym::Char('-') => self.act(2),
+            Sym::Char('+' | '=') => self.act(3),
+            Sym::Char('0') => self.zoom = 0,
+            Sym::Char('w') => self.act(4),
+            Sym::Esc | Sym::Char('q') => self.asks.push(Ask::Close),
+            _ => return false,
+        }
+        true
+    }
+    fn mouse(&mut self, m: Mouse, x: i32, y: i32, r: Rect) -> bool {
+        match m {
+            Mouse::Down(1) if y >= r.h - 34 => {
+                let mut at = 6;
+                for (i, (_, w)) in VIEW_TOOLS.iter().enumerate() {
+                    if (at..at + w).contains(&x) {
+                        self.act(i);
+                        return true;
+                    }
+                    at += w + 5;
+                }
+            }
+            Mouse::Down(1) => self.drag = Some((x - self.pan.0, y - self.pan.1)),
+            Mouse::Up(1) => self.drag = None,
+            Mouse::Move => match self.drag {
+                Some((a, b)) => self.pan = (x - a, y - b),
+                None => return false,
+            },
+            Mouse::Wheel(n) => self.act(if n > 0 { 2 } else { 3 }),
+            _ => return false,
+        }
+        true
+    }
+    fn tick(&mut self) -> bool {
+        match self.wait.as_ref().map(|w| w.try_recv()) {
+            Some(Ok(p)) => {
+                self.wait = None;
+                if p.is_none() {
+                    self.message = "This picture cannot be read.".into();
+                }
+                self.pic = p;
+                true
+            }
+            _ => false,
+        }
+    }
+    fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asks)
+    }
+}
+
+// --- Pixel Paint ---------------------------------------------------------------------------
+const COLOURS: [Color; 32] = [
+    0x000000, 0x1b1726, 0x3a3042, 0x6c6880, 0xb9b6c6, 0xffffff, 0xf4e7c8, 0xd9b38c, 0x5a2d1c, 0xa8683a, 0xf08a3c, 0xffd35c, 0xffffa3, 0xc6e06a, 0x5cb85c, 0x2f7d4a,
+    0x14423a, 0x2a9d8f, 0x46c6d6, 0xa8e4ee, 0x3f6fe0, 0x23357a, 0x15173f, 0x4b2a7a, 0x9b7bf0, 0xd6b8ff, 0xe0609f, 0xff9ec4, 0xe0455a, 0x8c1f3f, 0xff6b4a, 0x808080,
+];
+const EMPTY: Color = 0xff000000;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Pen,
+    Line,
+    Box,
+    Fill,
+    Pick,
+    Rubber,
+}
+const PAINT_TOOLS: [(Tool, &str); 6] = [(Tool::Pen, "Pen"), (Tool::Line, "Line"), (Tool::Box, "Box"), (Tool::Fill, "Fill"), (Tool::Pick, "Pick"), (Tool::Rubber, "Rubber")];
+
+struct Paint {
+    w: i32,
+    h: i32,
+    px: Vec<Color>,
+    undo: Vec<(i32, i32, Vec<Color>)>,
+    tool: Tool,
+    colour: Color,
+    from: Option<(i32, i32)>,
+    last: (i32, i32),
+    grid: bool,
+    saved: bool,
+    asks: Vec<Ask>,
+}
+
+impl Paint {
+    fn new() -> Paint {
+        Paint { w: 32, h: 32, px: vec![EMPTY; 1024], undo: vec![], tool: Tool::Pen, colour: COLOURS[28], from: None, last: (0, 0), grid: true, saved: true, asks: vec![] }
+    }
+    fn field(&self, r: Rect) -> (i32, i32, i32) {
+        let (aw, ah) = (r.w - 104, r.h - 74);
+        let n = (aw / self.w).min(ah / self.h).max(1);
+        (92 + (aw - self.w * n) / 2 + 6, 8 + (ah - self.h * n) / 2, n)
+    }
+    fn dot(&mut self, x: i32, y: i32) {
+        if x >= 0 && y >= 0 && x < self.w && y < self.h {
+            self.px[(y * self.w + x) as usize] = if self.tool == Tool::Rubber { EMPTY } else { self.colour };
+        }
+    }
+    fn stroke(&mut self, a: (i32, i32), b: (i32, i32)) {
+        let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).max(1);
+        for i in 0..=n {
+            let at = |p: i32, q: i32| p + ((q - p) * i * 2 + (q - p).signum() * n) / (2 * n);
+            self.dot(at(a.0, b.0), at(a.1, b.1));
+        }
+    }
+    fn shape(&mut self, a: (i32, i32), b: (i32, i32)) {
+        if self.tool == Tool::Line {
+            return self.stroke(a, b);
+        }
+        for (p, q) in [(a, (b.0, a.1)), ((b.0, a.1), b), (b, (a.0, b.1)), ((a.0, b.1), a)] {
+            self.stroke(p, q);
+        }
+    }
+    fn flood(&mut self, x: i32, y: i32) {
+        let old = self.px[(y * self.w + x) as usize];
+        if old == self.colour {
+            return;
+        }
+        let mut todo = vec![(x, y)];
+        while let Some((x, y)) = todo.pop() {
+            if x >= 0 && y >= 0 && x < self.w && y < self.h && self.px[(y * self.w + x) as usize] == old {
+                self.px[(y * self.w + x) as usize] = self.colour;
+                todo.extend([(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]);
+            }
+        }
+    }
+    fn remember(&mut self) {
+        self.undo.push((self.w, self.h, self.px.clone()));
+        if self.undo.len() > 60 {
+            self.undo.remove(0);
+        }
+        self.saved = false;
+    }
+    fn size_to(&mut self, n: i32) {
+        self.remember();
+        let mut px = vec![EMPTY; (n * n) as usize];
+        for y in 0..n.min(self.h) {
+            for x in 0..n.min(self.w) {
+                px[(y * n + x) as usize] = self.px[(y * self.w + x) as usize];
+            }
+        }
+        (self.w, self.h, self.px) = (n, n, px);
+    }
+    fn act(&mut self, i: usize) {
+        match i {
+            0 => {
+                self.remember();
+                self.px.fill(EMPTY);
+            }
+            1 => {
+                if let Some((w, h, p)) = self.undo.pop() {
+                    (self.w, self.h, self.px) = (w, h, p);
+                }
+            }
+            2 => self.grid = !self.grid,
+            3 => self.size_to(match self.w { 16 => 32, 32 => 48, 48 => 64, _ => 16 }),
+            _ => self.save(),
+        }
+    }
+    /// A PNG with every pixel eight times as large; empty ones see-through.
+    fn save(&mut self) {
+        let dir = home().join("Pictures");
+        let _ = std::fs::create_dir_all(&dir);
+        let Some(path) = (1..10000).map(|i| dir.join(format!("Pixels-{}.png", i))).find(|p| !p.exists()) else { return };
+        let n = 8;
+        let mut big = Vec::with_capacity((self.w * self.h * n * n) as usize);
+        for y in 0..self.h * n {
+            for x in 0..self.w * n {
+                let p = self.px[(y / n * self.w + x / n) as usize];
+                big.push(if p == EMPTY { 0 } else { p | 0xff000000 });
+            }
+        }
+        let t = match std::fs::write(&path, png::encode(&big, self.w * n, self.h * n, true)) {
+            Ok(()) => {
+                self.saved = true;
+                format!("Saved as Pictures / {}", path.file_name().unwrap_or_default().to_string_lossy())
+            }
+            Err(e) => format!("Not saved: {}", e),
+        };
+        self.asks.push(Ask::Note("Pixel Paint".into(), t));
+    }
+    fn actions(&self) -> [String; 5] {
+        ["New".into(), "Undo".into(), "Grid".into(), format!("{} x {}", self.w, self.h), "Save".into()]
+    }
+}
+
+impl Native for Paint {
+    fn title(&self) -> String {
+        format!("Pixel Paint{}", if self.saved { "" } else { " •" })
+    }
+    fn size(&self) -> (i32, i32) {
+        (104 + 32 * 12, 74 + 32 * 12)
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        c.fill(r, l.panel);
+        for (i, (t, name)) in PAINT_TOOLS.iter().enumerate() {
+            button(c, Rect::new(r.x + 8, r.y + 8 + i as i32 * 28, 76, 25), name, l, *t == self.tool);
+        }
+        for (i, name) in self.actions().iter().enumerate() {
+            button(c, Rect::new(r.x + 8, r.y + 188 + i as i32 * 28, 76, 25), name, l, i == 2 && self.grid);
+        }
+        let (fx, fy, n) = self.field(r);
+        let f = Rect::new(r.x + fx, r.y + fy, self.w * n, self.h * n);
+        c.fill(f.inset(-2), l.line);
+        for y in 0..self.h {
+            for x in 0..self.w {
+                let p = self.px[(y * self.w + x) as usize];
+                let q = Rect::new(f.x + x * n, f.y + y * n, n, n);
+                if p == EMPTY {
+                    c.fill(q, if (x + y) & 1 == 0 { 0xcfcad8 } else { 0xe2deea });
+                } else {
+                    c.fill(q, p);
+                }
+                if self.grid && n > 5 {
+                    let g = if x % 8 == 7 || y % 8 == 7 { 70 } else { 26 };
+                    c.shade(Rect::new(q.x, q.bottom() - 1, n, 1), 0x3a3042, if y % 8 == 7 { g } else { 26 });
+                    c.shade(Rect::new(q.right() - 1, q.y, 1, n), 0x3a3042, if x % 8 == 7 { g } else { 26 });
+                }
+            }
+        }
+        if let (Some(a), Tool::Line | Tool::Box) = (self.from, self.tool) {
+            let mut ghost = Paint { px: vec![EMPTY; self.px.len()], undo: vec![], asks: vec![], ..*self };
+            ghost.shape(a, self.last);
+            for (i, p) in ghost.px.iter().enumerate().filter(|(_, p)| **p != EMPTY) {
+                c.fill(Rect::new(f.x + i as i32 % self.w * n, f.y + i as i32 / self.w * n, n, n), *p);
+            }
+        }
+        let y = r.bottom() - 58;
+        c.fill(Rect::new(r.x + 8, y, 52, 50), l.line);
+        c.fill(Rect::new(r.x + 10, y + 2, 48, 46), self.colour);
+        for (i, p) in COLOURS.iter().enumerate() {
+            let q = Rect::new(r.x + 68 + i as i32 % 16 * 25, y + i as i32 / 16 * 26, 23, 24);
+            c.fill(q, if *p == self.colour { l.text } else { l.line });
+            c.fill(q.inset(2), *p);
+        }
+    }
+    fn key(&mut self, k: &Key) -> bool {
+        match k.sym {
+            Sym::Char('z') if k.mods & CTRL != 0 => self.act(1),
+            Sym::Char('s') if k.mods & CTRL != 0 => self.save(),
+            Sym::Char(c) => match "plbfcr".find(c) {
+                Some(i) => self.tool = PAINT_TOOLS[i].0,
+                None if c == 'g' => self.act(2),
+                None => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+    fn mouse(&mut self, m: Mouse, x: i32, y: i32, r: Rect) -> bool {
+        let (fx, fy, n) = self.field(r);
+        let p = ((x - fx).div_euclid(n), (y - fy).div_euclid(n));
+        let on = p.0 >= 0 && p.1 >= 0 && p.0 < self.w && p.1 < self.h;
+        match m {
+            Mouse::Down(1) | Mouse::Double if x < 88 && y < 8 + 28 * 6 => {
+                if let Some(t) = PAINT_TOOLS.get(((y - 8).max(0) / 28) as usize) {
+                    self.tool = t.0;
+                }
+            }
+            Mouse::Down(1) | Mouse::Double if x < 88 && (188..188 + 28 * 5).contains(&y) => self.act(((y - 188) / 28) as usize),
+            Mouse::Down(1) | Mouse::Double if y >= r.h - 58 => {
+                let (i, j) = ((x - 68).div_euclid(25), (y - r.h + 58) / 26);
+                if (0..16).contains(&i) && j < 2 {
+                    self.colour = COLOURS[(j * 16 + i) as usize];
+                }
+            }
+            Mouse::Down(3) if on => {
+                let q = self.px[(p.1 * self.w + p.0) as usize];
+                if q != EMPTY {
+                    self.colour = q;
+                }
+            }
+            Mouse::Down(1) | Mouse::Double if on => {
+                self.last = p;
+                match self.tool {
+                    Tool::Pick => return self.mouse(Mouse::Down(3), x, y, r),
+                    Tool::Fill => {
+                        self.remember();
+                        self.flood(p.0, p.1);
+                    }
+                    t => {
+                        self.remember();
+                        self.from = Some(p);
+                        if matches!(t, Tool::Pen | Tool::Rubber) {
+                            self.dot(p.0, p.1);
+                        }
+                    }
+                }
+            }
+            Mouse::Move if self.from.is_some() && p != self.last => {
+                if matches!(self.tool, Tool::Pen | Tool::Rubber) {
+                    self.stroke(self.last, p);
+                }
+                self.last = p;
+            }
+            Mouse::Up(1) => {
+                if let (Some(a), Tool::Line | Tool::Box) = (self.from.take(), self.tool) {
+                    self.shape(a, self.last);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asks)
+    }
+}
+
+// --- the system monitor --------------------------------------------------------------------
+struct Monitor {
+    next: Instant,
+    cpu: Vec<i32>,
+    net: Vec<i64>,
+    mem: (i64, i64),
+    before: (u64, u64, i64, Instant),
+    ticks: HashMap<u32, u64>,
+    busy: Vec<(String, i32, i64)>,
+    info: String,
+}
+
+fn read(p: &str) -> String {
+    std::fs::read_to_string(p).unwrap_or_default()
+}
+
+impl Monitor {
+    fn new() -> Monitor {
+        let cpuinfo = read("/proc/cpuinfo");
+        let name = cpuinfo.lines().find(|l| l.starts_with("model name") || l.starts_with("Model")).and_then(|l| l.split_once(':')).map_or("", |v| v.1).trim();
+        let info = format!("{}   Linux {}", name.split_whitespace().collect::<Vec<_>>().join(" "), read("/proc/sys/kernel/osrelease").trim());
+        let mut m = Monitor { next: Instant::now(), cpu: vec![], net: vec![], mem: (0, 1), before: (0, 0, 0, Instant::now()), ticks: HashMap::new(), busy: vec![], info: info.trim().into() };
+        m.measure();
+        m.cpu.clear();
+        m.net.clear();
+        m
+    }
+
+    fn measure(&mut self) {
+        let stat = read("/proc/stat");
+        let v: Vec<u64> = stat.lines().next().unwrap_or("").split_whitespace().skip(1).filter_map(|n| n.parse().ok()).collect();
+        let (all, idle) = (v.iter().take(8).sum::<u64>(), v.get(3).unwrap_or(&0) + v.get(4).unwrap_or(&0));
+        let spent = all.saturating_sub(self.before.0).max(1);
+        self.cpu.push((100 * (spent - idle.saturating_sub(self.before.1).min(spent)) / spent) as i32);
+        let bytes: i64 = read("/proc/net/dev").lines().skip(2).filter(|l| !l.trim_start().starts_with("lo:")).filter_map(|l| l.split_once(':')).map(|(_, v)| {
+            let n: Vec<i64> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            n.first().unwrap_or(&0) + n.get(8).unwrap_or(&0)
+        }).sum();
+        let ms = self.before.3.elapsed().as_millis().max(1) as i64;
+        self.net.push((bytes - self.before.2).max(0) * 1000 / ms);
+        for g in [self.cpu.len(), self.net.len()] {
+            if g > 240 {
+                self.cpu.remove(0);
+                self.net.remove(0);
+                break;
+            }
+        }
+        let mi = read("/proc/meminfo");
+        let kb = |k: &str| mi.lines().find(|l| l.starts_with(k)).and_then(|l| l.split_whitespace().nth(1)).and_then(|n| n.parse::<i64>().ok()).unwrap_or(0);
+        self.mem = (kb("MemTotal:") - kb("MemAvailable:"), kb("MemTotal:").max(1));
+        // the programs that did the most since the last time
+        let mut now = HashMap::new();
+        self.busy.clear();
+        for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            let s = read(&format!("/proc/{}/stat", pid));
+            let (Some(a), Some(b)) = (s.find('('), s.rfind(')')) else { continue };
+            let f: Vec<&str> = s[b + 1..].split_whitespace().collect();
+            let n = |i: usize| f.get(i).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let t = n(11) + n(12);
+            now.insert(pid, t);
+            let did = t.saturating_sub(*self.ticks.get(&pid).unwrap_or(&t));
+            self.busy.push((s[a + 1..b].to_string(), (did * 100 / spent) as i32, n(21) as i64 * 4));
+        }
+        self.ticks = now;
+        self.busy.sort_by_key(|b| (-b.1, -b.2));
+        self.busy.truncate(30);
+        self.before = (all, idle, bytes, Instant::now());
+    }
+}
+
+fn graph(c: &mut Canvas, r: Rect, v: &[i64], top: i64, l: &Look) {
+    well(c, r, l);
+    let i = r.inset(3);
+    for k in 1..4 {
+        for x in (i.x..i.right()).step_by(6) {
+            c.fill(Rect::new(x, i.y + i.h * k / 4, 2, 1), mix(l.well, l.dim, 100));
+        }
+    }
+    let n = (i.w / 4) as usize;
+    let part = &v[v.len().saturating_sub(n)..];
+    for (k, x) in part.iter().enumerate() {
+        let h = ((*x * i.h as i64 / top.max(1)) as i32).clamp(1, i.h);
+        let px = i.right() - (part.len() - k) as i32 * 4;
+        c.fill(Rect::new(px, i.bottom() - h, 3, h), mix(l.accent, l.well, 90));
+        c.fill(Rect::new(px, i.bottom() - h, 3, 2.min(h)), l.accent);
+    }
+}
+
+impl Native for Monitor {
+    fn title(&self) -> String {
+        "System Monitor".into()
+    }
+    fn size(&self) -> (i32, i32) {
+        (520, 420)
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        c.fill(r, l.panel);
+        let half = (r.w - 30) / 2;
+        let gh = ((r.h - 130) / 2).clamp(40, 130);
+        let y = r.y + 8;
+        c.text(r.x + 10, y, &format!("Processor   {}%", self.cpu.last().unwrap_or(&0)), l.text);
+        graph(c, Rect::new(r.x + 10, y + 19, half, gh), &self.cpu.iter().map(|v| *v as i64).collect::<Vec<_>>(), 100, l);
+        let speed = *self.net.last().unwrap_or(&0);
+        c.text(r.x + 20 + half, y, &format!("Network   {} / s", size_text(speed as u64)), l.text);
+        graph(c, Rect::new(r.x + 20 + half, y + 19, half, gh), &self.net, self.net.iter().copied().max().unwrap_or(1).max(20_000), l);
+        let y = y + gh + 28;
+        c.text(r.x + 10, y, &format!("Memory   {} of {}", size_text(self.mem.0 as u64 * 1024), size_text(self.mem.1 as u64 * 1024)), l.text);
+        meter(c, Rect::new(r.x + 10, y + 19, r.w - 20, 18), (self.mem.0 / 1024) as i32, (self.mem.1 / 1024) as i32, l);
+        let y = y + 44;
+        let v = Rect::new(r.x + 10, y, r.w - 20, r.bottom() - y - 26);
+        well(c, v, l);
+        for (i, (name, cpu, kb)) in self.busy.iter().enumerate() {
+            let ly = v.y + 6 + i as i32 * 16;
+            if ly + 16 > v.bottom() {
+                break;
+            }
+            c.text_fit(v.x + 8, ly, v.w - 190, name, l.text);
+            let t = format!("{}%", cpu);
+            c.text(v.right() - 120 - text_width(&t), ly, &t, if *cpu > 20 { l.accent } else { l.dim });
+            let t = size_text(*kb as u64 * 1024);
+            c.text(v.right() - 12 - text_width(&t), ly, &t, l.dim);
+        }
+        c.text_fit(r.x + 10, r.bottom() - 21, r.w - 20, &self.info, l.dim);
+    }
+    fn key(&mut self, _: &Key) -> bool {
+        false
+    }
+    fn mouse(&mut self, _: Mouse, _: i32, _: i32, _: Rect) -> bool {
+        false
+    }
+    fn tick(&mut self) -> bool {
+        if Instant::now() < self.next {
+            return false;
+        }
+        self.next = Instant::now() + Duration::from_millis(1500);
+        self.measure();
+        true
+    }
+}
+
+// --- Looks ----------------------------------------------------------------------------------
+struct Looks {
+    look: String,
+    wall: String,
+    picture: String,
+    scale: i32,
+    speed: i32,
+    thumbs: Vec<(String, Canvas)>,
+    asks: Vec<Ask>,
+}
+
+const SCALES: [&str; 4] = ["Automatic", "1 x", "2 x", "3 x"];
+const SPEEDS: [&str; 4] = ["Slow", "Normal", "Fast", "Faster"];
+
+impl Looks {
+    fn new(s: &Settings) -> Looks {
+        Looks {
+            look: s.get("look", "dusk"),
+            wall: s.get("wallpaper", "hills"),
+            picture: s.get("picture", ""),
+            scale: s.int("scale", 0),
+            speed: s.int("speed", 1),
+            thumbs: vec![],
+            asks: vec![],
+        }
+    }
+    fn swatch(i: i32) -> Rect {
+        Rect::new(12 + i * 106, 30, 98, 62)
+    }
+    fn thumb(i: i32) -> Rect {
+        Rect::new(12 + i % 3 * 177, 124 + i / 3 * 94, 168, 88)
+    }
+    fn choice(row: i32, i: i32) -> Rect {
+        Rect::new(150 + i * 96, 344 + row * 32, 90, 26)
+    }
+}
+
+impl Native for Looks {
+    fn title(&self) -> String {
+        "Looks".into()
+    }
+    fn size(&self) -> (i32, i32) {
+        (545, 446)
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        c.fill(r, l.panel);
+        c.text(r.x + 12, r.y + 9, "Colours", l.text);
+        for (i, k) in LOOKS.iter().enumerate() {
+            let q = Looks::swatch(i as i32).shift(r.x, r.y);
+            c.chip(q, if k.id == self.look { l.accent } else { l.line });
+            let q = q.inset(3);
+            c.fill(q, k.sky[2]);
+            c.fill(Rect::new(q.x, q.y + 20, q.w, 14), k.sky[3]);
+            let w = Rect::new(q.x + 10, q.y + 8, 58, 30);
+            c.fill(w, k.line);
+            c.fill(w.inset(1), k.panel);
+            c.fill(Rect::new(w.x + 1, w.y + 1, w.w - 2, 8), k.accent);
+            c.fill(Rect::new(w.x + 6, w.y + 14, 30, 2), k.text);
+            c.fill(Rect::new(w.x + 6, w.y + 19, 40, 2), k.dim);
+            c.fill(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.panel);
+            c.text_center(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.name, k.text);
+        }
+        c.text(r.x + 12, r.y + 103, "Wallpaper", l.text);
+        if self.thumbs.first().map(|t| t.0.as_str()) != Some(l.id) {
+            self.thumbs = WALLPAPERS.iter().map(|(id, _)| (l.id.to_string(), wallpaper(id, l, 324, 164))).collect();
+        }
+        for (i, (id, name)) in WALLPAPERS.iter().enumerate() {
+            let q = Looks::thumb(i as i32).shift(r.x, r.y);
+            c.chip(q, if *id == self.wall { l.accent } else { l.line });
+            c.stretch(&self.thumbs[i].1.px, 324, 164, q.inset(3));
+            let w = text_width(name) + 10;
+            c.fill(Rect::new(q.x + 3, q.bottom() - 20, w, 17), l.line);
+            c.text(q.x + 8, q.bottom() - 19, name, 0xffffff);
+        }
+        let t = if self.wall == "picture" { format!("Your picture: {}", self.picture) } else { "Your own: open a picture and press \"As wallpaper\".".into() };
+        c.text_fit(r.x + 12, r.y + 318, r.w - 24, &t, l.dim);
+        for (row, (label, names, on)) in [("Size of the pixels", SCALES, self.scale), ("Pointer speed", SPEEDS, self.speed)].iter().enumerate() {
+            c.text(r.x + 12, r.y + 349 + 32 * row as i32, label, l.text);
+            for (i, n) in names.iter().enumerate() {
+                button(c, Looks::choice(row as i32, i as i32).shift(r.x, r.y), n, l, i as i32 == *on);
+            }
+        }
+        c.text_fit(r.x + 12, r.y + 416, 390, "Text-mode programs have themes of their own.", l.dim);
+        button(c, Rect::new(r.x + 438, r.y + 411, 90, 26), "Settings", l, false);
+    }
+    fn key(&mut self, _: &Key) -> bool {
+        false
+    }
+    fn mouse(&mut self, m: Mouse, x: i32, y: i32, _: Rect) -> bool {
+        if m != Mouse::Down(1) {
+            return false;
+        }
+        for (i, k) in LOOKS.iter().enumerate() {
+            if Looks::swatch(i as i32).contains(x, y) {
+                self.look = k.id.into();
+                self.asks.push(Ask::Set("look", k.id.into()));
+            }
+        }
+        for (i, (id, _)) in WALLPAPERS.iter().enumerate() {
+            if Looks::thumb(i as i32).contains(x, y) {
+                self.wall = id.to_string();
+                self.asks.push(Ask::Set("wallpaper", id.to_string()));
+            }
+        }
+        for i in 0..4 {
+            if Looks::choice(0, i).contains(x, y) {
+                self.scale = i;
+                self.asks.push(Ask::Set("scale", i.to_string()));
+            }
+            if Looks::choice(1, i).contains(x, y) {
+                self.speed = i;
+                self.asks.push(Ask::Set("speed", i.to_string()));
+            }
+        }
+        if Rect::new(438, 411, 90, 26).contains(x, y) {
+            self.asks.push(Ask::Start("Settings".into()));
+        }
+        true
+    }
+    fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asks)
+    }
+}
+
+// --- About -----------------------------------------------------------------------------------
+struct About;
+
+impl Native for About {
+    fn title(&self) -> String {
+        "About Megabyte".into()
+    }
+    fn size(&self) -> (i32, i32) {
+        (430, 262)
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        c.fill(r, l.panel);
+        icons::logo(c, r.x + 22, r.y + 26, 12, [l.accent, l.glow]);
+        c.text_big(r.x + 124, r.y + 20, "Megabyte", l.text, 3);
+        c.text(r.x + 126, r.y + 72, &format!("Desktop {}", env!("CARGO_PKG_VERSION")), l.dim);
+        let t = "Kilobyte with real pixels: every program of Kilobyte in a window of its own, on a desktop drawn pixel by pixel, with a pixel font made for it.\n\nFree software (GNU GPL, version 3 or later). Its design follows DiomedesOS Shell. The font in the text windows is the console font of Debian.";
+        for (i, line) in wrap(t, r.w - 44).iter().enumerate() {
+            c.text(r.x + 22, r.y + 112 + 17 * i as i32, line, l.text);
+        }
+    }
+    fn key(&mut self, _: &Key) -> bool {
+        false
+    }
+    fn mouse(&mut self, _: Mouse, _: i32, _: i32, _: Rect) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::SHIFT;
+
+    #[test]
+    fn files_can_be_made_named_and_opened() {
+        let d = std::env::temp_dir().join(format!("mb-files-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("Zebra")).unwrap();
+        std::fs::write(d.join("a.txt"), "hello").unwrap();
+        std::fs::write(d.join(".secret"), "").unwrap();
+        let mut f = Files::new(d.clone());
+        assert_eq!(f.list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Zebra", "a.txt"]);
+        let key = |f: &mut Files, s: &str| f.key(&Key::parse(s).unwrap());
+        key(&mut f, "f7");
+        for k in ["n", "e", "w", "enter"] {
+            key(&mut f, k);
+        }
+        assert!(d.join("new").is_dir());
+        key(&mut f, "a");
+        key(&mut f, "f2");
+        for _ in 0..5 {
+            key(&mut f, "backspace");
+        }
+        for k in ["b", ".", "m", "d", "enter"] {
+            key(&mut f, k);
+        }
+        assert!(d.join("b.md").is_file() && !d.join("a.txt").exists());
+        key(&mut f, "enter");
+        assert_eq!(f.asks(), [Ask::Open(d.join("b.md"), false)]);
+        // a name that is taken does not overwrite
+        key(&mut f, "f2");
+        for _ in 0..4 {
+            key(&mut f, "backspace");
+        }
+        for k in ["n", "e", "w", "enter"] {
+            key(&mut f, k);
+        }
+        assert!(d.join("b.md").is_file());
+        assert!(matches!(f.asks()[..], [Ask::Note(..)]));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn long_names_take_two_lines() {
+        let v = name_lines("A rather long name of a file.txt", 80);
+        assert_eq!(v.len(), 2);
+        assert!(v.iter().all(|t| text_width(t) <= 80), "{:?}", v);
+    }
+
+    #[test]
+    fn paint_draws_and_takes_back() {
+        let mut p = Paint::new();
+        let r = Rect::new(0, 0, 488, 458);
+        let (fx, fy, n) = p.field(r);
+        let at = |x: i32, y: i32| (fx + x * n + 1, fy + y * n + 1);
+        let (a, b) = (at(2, 2), at(9, 2));
+        p.mouse(Mouse::Down(1), a.0, a.1, r);
+        p.mouse(Mouse::Move, b.0, b.1, r);
+        p.mouse(Mouse::Up(1), b.0, b.1, r);
+        assert_eq!(p.px.iter().filter(|c| **c != EMPTY).count(), 8);
+        p.key(&Key::parse("f").unwrap());
+        let c = at(20, 20);
+        p.mouse(Mouse::Down(1), c.0, c.1, r);
+        assert!(p.px.iter().all(|c| *c != EMPTY));
+        p.act(1);
+        p.act(1);
+        assert!(p.px.iter().all(|c| *c == EMPTY));
+    }
+
+    #[test]
+    fn pictures_from_ffmpeg() {
+        let (w, h, px) = ppm(b"P6\n2 1\n255\n\x01\x02\x03\x0a\x20\x0a").unwrap();
+        assert_eq!((w, h, px), (2, 1, vec![0x010203, 0x0a200a]));
+        assert!(ppm(b"P6\n9 9\n255\nabc").is_none() && ppm(b"").is_none());
+    }
+
+    #[test]
+    fn all_of_them_draw_at_any_size() {
+        for line in TABLE.lines() {
+            let id = line.split('|').next().unwrap();
+            let mut n = make(id, None, &Settings::load()).unwrap();
+            for (w, h) in [n.size(), (120, 60), (1, 1), (1500, 900)] {
+                let mut c = Canvas::new(w, h);
+                n.draw(&mut c, Rect::new(0, 0, w, h), &LOOKS[0]);
+                for m in [Mouse::Down(1), Mouse::Move, Mouse::Up(1), Mouse::Wheel(3)] {
+                    n.mouse(m, w / 2, h / 2, Rect::new(0, 0, w, h));
+                }
+            }
+            n.key(&Key { sym: Sym::Down, mods: SHIFT, repeat: false });
+            n.tick();
+        }
+    }
+}

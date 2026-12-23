@@ -15,6 +15,8 @@
 #   ./build.sh --mac            the Mac version (amd64): for Intel Macs, with
 #                               Broadcom's Wi-Fi driver (wl), F-keys as F-keys,
 #                               fan control and boot entries for old Macs
+#   ./build.sh --megabyte ...   Megabyte: Kilobyte with a desktop of real pixels
+#                               (megabyte/), for any of the PCs and Pis above
 #   ./build.sh --kindle         KilobytEink: Kilobyte for jailbroken Kindles
 #                               (Paperwhite 2 and others), a ZIP with a scriptlet
 #   ./build.sh --fresh ...      build the Debian base system anew (it is
@@ -33,6 +35,7 @@ CD=
 KINDLE=
 WSL=
 MAC=
+MEGA=
 FRESH=
 FAST=
 while [ $# -gt 0 ]; do
@@ -42,11 +45,12 @@ while [ $# -gt 0 ]; do
         --kindle) KINDLE=1 ARCHES=armhf ;;
         --wsl) WSL=1 ;;
         --mac) MAC=1 ;;
+        --megabyte) MEGA=1 ;;
         --fresh) FRESH=1 ;;
         --fast) FAST=1 ;;
         --arch) shift; ARCHES=$1 ;;
         --arch=*) ARCHES=${1#--arch=} ;;
-        *) echo "usage: $0 [--arch amd64|i386|arm64|armhf|armel|all] [--lite] [--cd] [--mac] [--kindle] [--wsl] [--fresh] [--fast]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--arch amd64|i386|arm64|armhf|armel|all] [--lite] [--cd] [--mac] [--megabyte] [--kindle] [--wsl] [--fresh] [--fast]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -71,7 +75,7 @@ for ARCH in $ARCHES; do
         armel) PLATFORM=linux/arm/v5 SUITE=trixie ;;
         *) echo "unknown architecture: $ARCH" >&2; exit 2 ;;
     esac
-    echo "######## Kilobyte for $ARCH"
+    echo "######## ${MEGA:+Megabyte, }Kilobyte for $ARCH"
     # A variant has a work area of its own (its base system differs); the
     # first time, it starts with the downloads and packages of the usual one.
     VOL="kilobyte-work-$ARCH${CD:+-cd}${MAC:+-mac}${KINDLE:+-kindle}${WSL:+-wsl}"
@@ -86,7 +90,7 @@ for ARCH in $ARCHES; do
     stage() { # stage NAME [docker options...]
         name=$1
         shift
-        docker run --rm "$@" -e ARCH="$ARCH" -e LITE="$LITE" -e CD="$CD" -e KINDLE="$KINDLE" -e WSL="$WSL" -e MAC="$MAC" -e KB_COMMIT="$KB_COMMIT" \
+        docker run --rm "$@" -e ARCH="$ARCH" -e LITE="$LITE" -e CD="$CD" -e KINDLE="$KINDLE" -e WSL="$WSL" -e MAC="$MAC" -e MEGA="$MEGA" -e KB_COMMIT="$KB_COMMIT" \
             -e FRESH="$FRESH" -e FAST="$FAST" \
             -v "$PWD:/src:ro" -v "$VOL:/work" -v "$PWD/out:/out" \
             "debian:$SUITE" bash /src/image/build-in-container.sh "$name"
@@ -109,6 +113,7 @@ for ARCH in $ARCHES; do
     fi
     [ "$ARCH" = armhf ] && stage box86 --platform "$NATIVE"
     stage base --privileged --platform "$PLATFORM"
+    [ -n "$MEGA" ] && stage megabyte --platform "$PLATFORM"
     stage rootfs --privileged --platform "$PLATFORM"
     case $ARCH in
         amd64 | i386)
@@ -121,4 +126,4 @@ for ARCH in $ARCHES; do
     stage clean --platform "$NATIVE"
 done
 echo "Done:"
-ls -1t out/kilobyte-* | head -n 8
+ls -1t out/kilobyte-* out/megabyte-* 2>/dev/null | head -n 8
