@@ -17,6 +17,10 @@ impl Dice {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
         Dice(t | 1)
     }
+    #[cfg(test)]
+    pub fn with(seed: u64) -> Dice {
+        Dice(seed.wrapping_mul(0x9e3779b97f4a7c15) | 1)
+    }
     pub fn roll(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;

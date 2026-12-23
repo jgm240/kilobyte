@@ -24,6 +24,7 @@ mod json;
 mod keys;
 mod lock;
 mod look;
+mod more;
 mod natives;
 mod office;
 mod play;
@@ -33,6 +34,7 @@ mod sys;
 mod talk;
 mod term;
 mod three;
+mod tune;
 mod web;
 mod window;
 mod x11;
@@ -135,6 +137,7 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
     let mut desk = Desk::new(w, h, socket_path());
     desk.set_scale(screen.scale);
     desk.greet();
+    desk.at_start();
     loop {
         desk.tick();
         for want in std::mem::take(&mut desk.wants) {
@@ -142,7 +145,8 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
                 Want::Logout => return 0,
                 Want::SwitchConsole(n) => con.switch(n),
                 Want::Speed(n) => inputs.speed = speed(n),
-                Want::Warm(on) => screen.warm = on,
+                Want::Warm(n) => screen.warm = n,
+                Want::Repeat(delay, rate) => inputs.repeat(delay, rate),
                 Want::Rescale(n) => {
                     screen.set_scale(n);
                     let (w, h) = screen.size();

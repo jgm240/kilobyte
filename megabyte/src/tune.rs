@@ -1,0 +1,332 @@
+//! Settings of the desktop itself, one page each: a list of rows with a
+//! switch, a few choices or a slider. (Colours, wallpaper and screen saver are
+//! in Looks.)
+use crate::gfx::{corner, mix, text_width, Canvas, Rect};
+use crate::icons;
+use crate::keys::{Key, Sym};
+use crate::look::{Look, Settings};
+use crate::natives::{button, scroll_mark, Ask, Mouse, Native};
+use std::collections::HashMap;
+use std::path::Path;
+
+pub enum Kind {
+    /// "1" is on, "0" off.
+    Switch,
+    Choice(&'static [(&'static str, &'static str)]),
+    /// From, to, step, and what stands after the number.
+    Slider(i32, i32, i32, &'static str),
+    /// Does something at once.
+    Button(&'static str),
+}
+use Kind::*;
+
+pub struct Row {
+    pub key: &'static str,
+    label: &'static str,
+    help: &'static str,
+    kind: Kind,
+    /// What it is until somebody changes it.
+    pub usual: &'static str,
+}
+const fn row(key: &'static str, label: &'static str, help: &'static str, usual: &'static str, kind: Kind) -> Row {
+    Row { key, label, help, kind, usual }
+}
+
+pub struct Tab {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub help: &'static str,
+    pub rows: &'static [Row],
+}
+
+pub const TABS: &[Tab] = &[
+    Tab { id: "Mouse", title: "Mouse and touchpad", help: "Speed, scrolling, left-handed", rows: &[
+        row("speed", "Pointer speed", "How far it goes when you move the mouse", "1", Choice(&[("0", "Slow"), ("1", "Normal"), ("2", "Fast"), ("3", "Faster")])),
+        row("pointer", "Pointer size", "A large one is easier to find", "1", Choice(&[("1", "Small"), ("2", "Medium"), ("3", "Large"), ("5", "Huge")])),
+        row("left_hand", "Left-handed", "The left and right mouse button change places", "0", Switch),
+        row("natural", "Scroll like on a phone", "The page follows your fingers", "0", Switch),
+        row("wheel", "Scrolling", "How far one turn of the wheel goes", "1", Choice(&[("1", "Normal"), ("2", "Far"), ("4", "Very far")])),
+        row("double", "Double click", "How much time there is for the second click", "420", Choice(&[("300", "Short"), ("420", "Normal"), ("700", "Long"), ("1000", "Very long")])),
+        row("one_click", "Open with one click", "For what lies on the desktop", "0", Switch),
+    ] },
+    Tab { id: "Notes", title: "Messages and tips", help: "The notes in the corner", rows: &[
+        row("quiet", "Do not disturb", "Only what is important, such as an empty battery", "0", Switch),
+        row("note_time", "How long they stay", "A click puts a note away at any time", "10", Choice(&[("6", "Short"), ("10", "Normal"), ("20", "Long")])),
+        row("chime", "Sound", "A quiet tone with every note", "0", Switch),
+        row("hints", "Hints for new programs", "When you open one for the first time", "1", Switch),
+        row("tips", "Tip of the day", "Something new at the first login of a day", "1", Switch),
+    ] },
+    Tab { id: "Clock", title: "Clock and calendar", help: "12 or 24 hours, the first day of the week", rows: &[
+        row("clock12", "The clock", "In the dock, on the lock screen and in the screen saver", "0", Choice(&[("0", "24 hours"), ("1", "12 hours")])),
+        row("seconds", "Seconds in the dock", "Time you can watch", "0", Switch),
+        row("week", "The week begins on", "In the calendar next to the clock", "1", Choice(&[("1", "Monday"), ("0", "Sunday")])),
+    ] },
+    Tab { id: "Night", title: "Night light", help: "Warmer colours for tired eyes", rows: &[
+        row("night", "Night light", "Takes blue light out of the picture", "0", Choice(&[("0", "Off"), ("evening", "Evenings"), ("1", "Always")])),
+        row("warmth", "How warm", "See for yourself: switch it on first", "2", Choice(&[("1", "A little"), ("2", "Warm"), ("3", "Very warm")])),
+        row("night_from", "Evening begins at", "", "20", Slider(16, 23, 1, ":00")),
+        row("night_to", "and ends at", "", "7", Slider(4, 10, 1, ":00")),
+    ] },
+    Tab { id: "Desk", title: "Desktop and windows", help: "Icons, a changing wallpaper, windows", rows: &[
+        row("desk_icons", "My files, Trash and Help", "Their pictures on the desktop", "1", Switch),
+        row("shuffle", "Change the wallpaper by itself", "Another one of the scenes", "0", Choice(&[("0", "Never"), ("day", "Daily"), ("hour", "Hourly"), ("ten", "10 min")])),
+        row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
+        row("shadows", "Shadows", "Under windows and menus", "1", Switch),
+        row("first", "Programs opens with", "", "start", Choice(&[("start", "Start here"), ("all", "All programs")])),
+        row("recent", "Recent files in Programs", "What you worked on lately", "1", Switch),
+        row("cat", "A cat", "It lives on the desktop and knows a thing or two", "0", Switch),
+    ] },
+    Tab { id: "Dock", title: "Dock", help: "Where it is and what it says", rows: &[
+        row("dock", "The dock is", "", "left", Choice(&[("left", "Left"), ("bottom", "Bottom"), ("right", "Right"), ("top", "Top")])),
+        row("spaces", "Four desktops", "The squares near the clock: room for more windows", "1", Switch),
+        row("dock_tips", "Explain what is there", "When the pointer rests on something", "1", Switch),
+        row("dock_reset", "The usual programs", "Puts back the ones the dock had at first", "", Button("Put back")),
+    ] },
+    Tab { id: "Keys", title: "Typing", help: "How soon a held key repeats", rows: &[
+        row("key_delay", "A held key repeats after", "Longer helps if letters come twice", "400", Choice(&[("250", "Soon"), ("400", "Normal"), ("700", "Late"), ("1200", "Very late")])),
+        row("key_rate", "and then", "", "33", Choice(&[("60", "Slowly"), ("33", "Normal"), ("18", "Fast")])),
+    ] },
+    Tab { id: "Light", title: "Brightness", help: "The screen of a laptop", rows: &[
+        row("light", "Brightness", "", "", Slider(5, 100, 5, "%")),
+    ] },
+    Tab { id: "Reset", title: "Start afresh", help: "Everything as it was at first", rows: &[
+        row("reset", "All settings of the desktop", "Colours, wallpaper, dock, mouse and so on. Your files stay as they are.", "", Button("As at first")),
+        row("again", "The first look around", "Welcome, once more", "", Button("Show it")),
+        row("hints_again", "Hints for new programs", "Show all of them again", "", Button("Again")),
+    ] },
+];
+
+/// What a setting is when nobody changed it.
+pub fn usual(key: &str) -> &'static str {
+    TABS.iter().flat_map(|t| t.rows).find(|r| r.key == key).map_or("", |r| r.usual)
+}
+
+/// The brightness of a laptop's screen in percent, if it has one.
+pub fn light() -> Option<i32> {
+    let d = std::fs::read_dir("/sys/class/backlight").ok()?.flatten().next()?.path();
+    let n = |f: &str| std::fs::read_to_string(d.join(f)).ok()?.trim().parse::<i64>().ok();
+    Some((n("brightness")? * 100 / n("max_brightness")?.max(1)) as i32)
+}
+
+pub struct Tune {
+    tab: &'static Tab,
+    s: HashMap<&'static str, String>,
+    /// Each row's place, and those of what can be clicked in it.
+    spots: Vec<(usize, Vec<Rect>)>,
+    top: i32,
+    high: i32,
+    drag: Option<usize>,
+    sel: usize,
+    asks: Vec<Ask>,
+}
+const HEAD: i32 = 66;
+
+impl Tune {
+    pub fn new(page: &str, s: &Settings) -> Option<Tune> {
+        let tab = TABS.iter().find(|t| t.id == page)?;
+        let mut v: HashMap<&'static str, String> = tab.rows.iter().map(|r| (r.key, s.get(r.key, r.usual))).collect();
+        if page == "Light" {
+            v.insert("light", light().unwrap_or(100).to_string());
+        }
+        Some(Tune { tab, s: v, spots: vec![], top: 0, high: 0, drag: None, sel: 0, asks: vec![] })
+    }
+    fn set(&mut self, i: usize, v: String) {
+        let k = self.tab.rows[i].key;
+        if self.s[k] != v {
+            self.s.insert(k, v.clone());
+            self.asks.push(Ask::Set(k, v));
+        }
+    }
+    /// Left and right (or a click on the switch): the next value.
+    fn step(&mut self, i: usize, by: i32) {
+        let r = &self.tab.rows[i];
+        let now = self.s[r.key].clone();
+        match &r.kind {
+            Switch => self.set(i, if now == "1" { "0" } else { "1" }.into()),
+            Choice(v) => {
+                let at = v.iter().position(|x| x.0 == now).unwrap_or(0) as i32;
+                self.set(i, v[(at + by).clamp(0, v.len() as i32 - 1) as usize].0.into());
+            }
+            Slider(a, b, s, _) => {
+                let n = (now.parse::<i32>().unwrap_or(*a) + by * s).clamp(*a, *b);
+                self.set(i, n.to_string());
+            }
+            Button(_) => self.asks.push(Ask::Set(r.key, "1".into())),
+        }
+    }
+    fn slide(&mut self, i: usize, x: i32) {
+        if let (Slider(a, b, s, _), Some(r)) = (&self.tab.rows[i].kind, self.spots.iter().find(|p| p.0 == i).and_then(|p| p.1.first())) {
+            let n = a + ((x - r.x - 8) * (b - a) + (r.w - 16) / 2) / (r.w - 16).max(1);
+            let n = ((n - a + s / 2) / s * s + a).clamp(*a, *b);
+            self.set(i, n.to_string());
+        }
+    }
+}
+
+impl Native for Tune {
+    fn title(&self) -> String {
+        self.tab.title.into()
+    }
+    fn size(&self) -> (i32, i32) {
+        (780, 520)
+    }
+    fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
+        c.fill(r, l.panel);
+        let band = mix(l.panel, l.accent, 26);
+        let b = Rect::new(r.x, r.y + HEAD, r.w, (r.h - HEAD).max(0));
+        self.spots.clear();
+        let old = c.push_clip(b);
+        let mut y = b.y + 12 - self.top;
+        for (i, row) in self.tab.rows.iter().enumerate() {
+            // choices go below the words where there is no room beside them
+            let wide = match &row.kind {
+                Choice(v) => v.iter().map(|(_, t)| text_width(t) + 30).sum::<i32>(),
+                Slider(..) => 260,
+                _ => 130,
+            };
+            let below = r.w - 80 - wide < 200;
+            let h = if below { 92 } else { 58 };
+            let q = Rect::new(r.x + 14, y, r.w - 36, h);
+            c.chip(q, if i == self.sel { mix(l.panel, l.accent, 130) } else { mix(l.panel, l.text, 40) });
+            c.chip_in(q, 1, mix(l.panel, l.text, 14));
+            let two = !row.help.is_empty();
+            let room = q.w - 36 - if below { 0 } else { wide };
+            c.text_fit(q.x + 16, q.y + if two { 11 } else { 21 }, room, row.label, l.text);
+            if two {
+                c.text_fit(q.x + 16, q.y + 30, room, row.help, l.dim);
+            }
+            let line = Rect::new(q.x + 16, q.y + if below { 54 } else { (h - 30) / 2 }, q.w - 30, 30);
+            let now = &self.s[row.key];
+            let mut at = vec![];
+            match &row.kind {
+                Switch => {
+                    let on = now == "1";
+                    let k = Rect::new(line.right() - 46, line.y + 4, 44, 22);
+                    c.round(k, 10, if on { l.accent } else { mix(l.panel, l.text, 80) });
+                    c.round(Rect::new(if on { k.right() - 20 } else { k.x + 2 }, k.y + 2, 18, 18), 8, if on { l.on_accent } else { l.panel });
+                    at.push(q);
+                }
+                Choice(v) => {
+                    let mut x = if below { line.x } else { line.right() - wide + 4 };
+                    for (id, t) in v.iter() {
+                        let k = Rect::new(x, line.y, text_width(t) + 26, 30);
+                        button(c, k, t, l, id == now);
+                        x += k.w + 4;
+                        at.push(k);
+                    }
+                }
+                Slider(a, b, _, unit) => {
+                    let n = now.parse::<i32>().unwrap_or(*a);
+                    let k = Rect::new(line.right() - 256, line.y, 190, 30);
+                    let t = Rect::new(k.x + 8, k.y + 12, k.w - 16, 6);
+                    c.round(t, 2, mix(l.panel, l.text, 80));
+                    let x = t.w * (n - a) / (b - a).max(1);
+                    c.round(Rect::new(t.x, t.y, x, t.h), 2, l.accent);
+                    c.round(Rect::new(t.x + x - 8, t.y - 6, 18, 18), 8, l.accent);
+                    c.text(k.right() + 10, k.y + 7, &format!("{}{}", n, unit), l.text);
+                    at.push(k);
+                }
+                Button(t) => {
+                    let w = text_width(t) + 34;
+                    let k = Rect::new(line.right() - w, line.y, w, 30);
+                    button(c, k, t, l, false);
+                    at.push(k);
+                }
+            }
+            self.spots.push((i, at.into_iter().map(|k| k.shift(-r.x, -r.y)).collect()));
+            y += h + 8;
+        }
+        self.high = y + self.top - b.y + 6;
+        c.set_clip(old);
+        scroll_mark(c, Rect::new(r.right() - 11, b.y + 6, 7, b.h - 12), self.top, b.h, self.high, l);
+        // the head, over what is scrolled
+        c.fill(Rect::new(r.x, r.y, r.w, HEAD), band);
+        c.fill(Rect::new(r.x, r.y + HEAD, r.w, 1), mix(band, l.accent, 90));
+        let q = Rect::new(r.x + 16, r.y + 17, 32, 32);
+        button(c, q, "", l, false);
+        for i in 0..6 {
+            c.fill(Rect::new(q.x + 12 + i, q.y + 15 - i, 2, 2), l.text);
+            c.fill(Rect::new(q.x + 12 + i, q.y + 15 + i, 2, 2), l.text);
+        }
+        let t = Rect::new(r.x + 60, r.y + 11, 44, 44);
+        c.chip(t, mix(l.panel, l.accent, 80));
+        icons::draw(c, t.x + 6, t.y + 6, 2, &format!("Settings:{}", self.tab.id), "", "system");
+        c.text_big(r.x + 118, r.y + 7, self.tab.title, l.text, if text_width(self.tab.title) * 2 < r.w - 130 { 2 } else { 1 });
+        c.text_fit(r.x + 119, r.y + 43, r.w - 130, self.tab.help, mix(l.text, band, 90));
+        let _ = corner(t);
+    }
+    fn key(&mut self, k: &Key) -> bool {
+        let n = self.tab.rows.len();
+        match k.sym {
+            Sym::Up => self.sel = self.sel.saturating_sub(1),
+            Sym::Down | Sym::Tab => self.sel = (self.sel + 1).min(n - 1),
+            Sym::Left => self.step(self.sel, -1),
+            Sym::Right | Sym::Char(' ') | Sym::Enter => self.step(self.sel, 1),
+            Sym::Esc | Sym::Backspace => self.asks.push(Ask::Close),
+            _ => return false,
+        }
+        true
+    }
+    fn mouse(&mut self, m: Mouse, x: i32, y: i32, r: Rect) -> bool {
+        match m {
+            Mouse::Wheel(n) => self.top = (self.top + n * 12).clamp(0, (self.high - (r.h - HEAD)).max(0)),
+            Mouse::Up(_) => self.drag = None,
+            Mouse::Move => match self.drag {
+                Some(i) => self.slide(i, x),
+                None => return false,
+            },
+            Mouse::Down(1) | Mouse::Double if y < HEAD => {
+                if x < 56 {
+                    self.asks.push(Ask::Close);
+                }
+            }
+            Mouse::Down(1) | Mouse::Double => {
+                let Some((i, k)) = self.spots.iter().find_map(|(i, v)| v.iter().position(|q| q.contains(x, y)).map(|k| (*i, k))) else { return false };
+                self.sel = i;
+                match &self.tab.rows[i].kind {
+                    Choice(v) => self.set(i, v[k].0.into()),
+                    Slider(..) => {
+                        self.drag = Some(i);
+                        self.slide(i, x);
+                    }
+                    _ => self.step(i, 1),
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+    fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asks)
+    }
+    fn open(&mut self, _: &Path) -> bool {
+        true
+    }
+    fn dump(&self) -> String {
+        self.tab.rows.iter().map(|r| format!("{} {}", r.label, self.s[r.key])).collect::<Vec<_>>().join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::LOOKS;
+
+    #[test]
+    fn every_page_can_be_used() {
+        for t in TABS {
+            let mut p = Tune::new(t.id, &Settings::load()).unwrap();
+            for w in [780, 420, 60] {
+                p.draw(&mut Canvas::new(w, 520), Rect::new(0, 0, w, 520), &LOOKS[0]);
+            }
+            p.draw(&mut Canvas::new(780, 520), Rect::new(0, 0, 780, 520), &LOOKS[0]);
+            for (i, at) in p.spots.iter().map(|s| (s.0, s.1.clone())).collect::<Vec<_>>() {
+                let q = at.last().unwrap();
+                p.s.insert(t.rows[i].key, "?".into());
+                p.mouse(Mouse::Down(1), q.right() - 12, q.y + 8, Rect::new(0, 0, 780, 520));
+                assert!(p.asks().iter().any(|a| matches!(a, Ask::Set(k, _) if *k == t.rows[i].key)), "{}", t.rows[i].key);
+            }
+        }
+        assert_eq!(usual("double"), "420");
+    }
+}

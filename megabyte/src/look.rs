@@ -29,7 +29,7 @@ pub struct Look {
     pub glow: Color,
 }
 
-pub const LOOKS: [Look; 6] = [
+pub const LOOKS: [Look; 12] = [
     Look {
         id: "dusk", name: "Dusk", panel: 0x2d2a47, well: 0x201d35, line: 0x0f0d1c, edge: 0x4a4570, text: 0xf6ecd9, dim: 0xa79fc4,
         accent: 0xff7a59, on_accent: 0x2a0f14, idle: 0x423d66, sky: [0x1a1633, 0x3a2358, 0x7a3068, 0xd65a5e, 0xffb067], hills: [0x4b2a5e, 0x2c1f49, 0x171430], glow: 0xffe3a3,
@@ -49,6 +49,30 @@ pub const LOOKS: [Look; 6] = [
     Look {
         id: "amber", name: "Amber", panel: 0x221703, well: 0x150e01, line: 0x000000, edge: 0x4e360a, text: 0xffc04a, dim: 0xb07c1e,
         accent: 0xffb000, on_accent: 0x1a1000, idle: 0x3c2a08, sky: [0x080500, 0x150e01, 0x2c1d04, 0x5a3c08, 0xa06c10], hills: [0x3a2706, 0x231703, 0x0e0900], glow: 0xffd070,
+    },
+    Look {
+        id: "ocean", name: "Ocean", panel: 0x16324f, well: 0x0e2339, line: 0x06121f, edge: 0x2d5a83, text: 0xe8f4ff, dim: 0x93b4d1,
+        accent: 0x3fd0e0, on_accent: 0x04222b, idle: 0x24496c, sky: [0x081a33, 0x0f3560, 0x1d6590, 0x4fb0c4, 0xd8f0d0], hills: [0x1a5578, 0x10395a, 0x08203a], glow: 0xfff3c4,
+    },
+    Look {
+        id: "candy", name: "Candy", panel: 0xffe3ee, well: 0xfff7fa, line: 0x4a2440, edge: 0xffffff, text: 0x43203a, dim: 0x9a6a88,
+        accent: 0xd83a86, on_accent: 0xffffff, idle: 0xf2bfd4, sky: [0xb59af0, 0xd6a8ee, 0xf4b4dc, 0xffcbd6, 0xffeccf], hills: [0xf59ec4, 0xd97cb4, 0xa85c9c], glow: 0xfffbe0,
+    },
+    Look {
+        id: "peach", name: "Peach", panel: 0xffe9d6, well: 0xfff9f2, line: 0x4a2c22, edge: 0xffffff, text: 0x45281f, dim: 0x9a7362,
+        accent: 0xd9532f, on_accent: 0xffffff, idle: 0xf0c8ac, sky: [0x7fb4d8, 0xb9cfd8, 0xf2d6bc, 0xffc398, 0xffe6b8], hills: [0xe8a37c, 0xc77a62, 0x8f5450], glow: 0xfff8dc,
+    },
+    Look {
+        id: "lilac", name: "Lilac", panel: 0xe9e2f8, well: 0xfaf7ff, line: 0x332a4a, edge: 0xffffff, text: 0x2d2542, dim: 0x7d7199,
+        accent: 0x7447d0, on_accent: 0xffffff, idle: 0xcbbfe6, sky: [0x7f86d8, 0xa49be0, 0xc8b2e8, 0xe6ccec, 0xfbe6ea], hills: [0xb39ad8, 0x8a74bc, 0x5f5092], glow: 0xffffff,
+    },
+    Look {
+        id: "cocoa", name: "Cocoa", panel: 0x3c2a24, well: 0x2a1c18, line: 0x140c0a, edge: 0x66493e, text: 0xfbeedd, dim: 0xc2a28e,
+        accent: 0xf0b060, on_accent: 0x2c1804, idle: 0x56403a, sky: [0x24161a, 0x4a2a2c, 0x7d443a, 0xc07a4c, 0xf5cf8a], hills: [0x5c3a30, 0x3e2622, 0x211311], glow: 0xffe9b8,
+    },
+    Look {
+        id: "slate", name: "Slate", panel: 0x2a2e36, well: 0x1d2026, line: 0x0b0d10, edge: 0x4b5260, text: 0xeef1f6, dim: 0x9ea7b6,
+        accent: 0x6aa8ff, on_accent: 0x061a33, idle: 0x3d434e, sky: [0x12151c, 0x222a38, 0x3c4a60, 0x708098, 0xc8d2dc], hills: [0x3a4456, 0x262e3c, 0x141a24], glow: 0xf4f7ff,
     },
     // (for people who do not see well)
     Look {
@@ -105,10 +129,11 @@ pub fn category_colour(cat: &str) -> Color {
     }
 }
 
-pub const WALLPAPERS: [(&str, &str); 15] = [
-    ("hills", "Hills"), ("city", "City at night"), ("sky", "Sky"), ("beach", "Beach"), ("forest", "Forest"), ("space", "Space"),
+pub const WALLPAPERS: [(&str, &str); 24] = [
+    ("hills", "Hills"), ("mountains", "Mountains"), ("beach", "Beach"), ("forest", "Forest"), ("meadow", "Meadow"), ("desert", "Desert"),
+    ("balloons", "Balloons"), ("sky", "Sky"), ("aurora", "Northern lights"), ("underwater", "Under water"), ("space", "Space"), ("city", "City at night"),
     ("gadgets", "Everything flies"), ("floppies", "Floppy disks"), ("sticks", "Flash drives"), ("drives", "Hard drives"), ("ssds", "SSDs"), ("discs", "Discs"),
-    ("blocks", "Blocks"), ("weave", "Weave"), ("plain", "Plain"),
+    ("cassettes", "Cassettes"), ("circuit", "Circuit"), ("grid", "Neon grid"), ("blocks", "Blocks"), ("weave", "Weave"), ("plain", "Plain"),
 ];
 
 pub struct Settings {
@@ -118,6 +143,12 @@ pub struct Settings {
 
 fn config() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config"))
+}
+
+/// Clocks show 1 to 12 instead of 0 to 23 (Settings > Clock).
+pub static TWELVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn twelve() -> bool {
+    TWELVE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub fn home() -> PathBuf {
@@ -139,11 +170,25 @@ impl Settings {
     pub fn get(&self, k: &str, default: &str) -> String {
         self.values.get(k).cloned().unwrap_or_else(|| default.to_string())
     }
+    /// As if it had never been set.
+    pub fn unset(&mut self, k: &str) {
+        if self.values.remove(k).is_some() {
+            self.write();
+        }
+    }
+    /// All but these.
+    pub fn clear(&mut self, keep: &[&str]) {
+        self.values.retain(|k, _| keep.contains(&k.as_str()));
+        self.write();
+    }
     pub fn int(&self, k: &str, default: i32) -> i32 {
         self.values.get(k).and_then(|v| v.parse().ok()).unwrap_or(default)
     }
     pub fn set(&mut self, k: &str, v: &str) {
         self.values.insert(k.into(), v.replace('\n', " "));
+        self.write();
+    }
+    fn write(&self) {
         if let Some(d) = self.path.parent() {
             let _ = std::fs::create_dir_all(d);
         }

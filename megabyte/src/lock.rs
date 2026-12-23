@@ -114,10 +114,11 @@ impl Lock {
         let (white, dim) = (0xffffff, 0xd8d3e6);
         let t = sys::now();
         let n = (all.w / 130).clamp(4, 14);
-        let time = format!("{:02}{}{:02}", t.hour, if self.blink { ":" } else { " " }, t.min);
+        let hour = if crate::look::twelve() { (t.hour + 11) % 12 + 1 } else { t.hour };
+        let time = format!("{:02}{}{:02}", hour, if self.blink { ":" } else { " " }, t.min);
         // (the colon keeps its room while it is away)
         let cw = |s: &str| text_width(s) * n + n;
-        let wide = cw(&format!("{:02}", t.hour)) + cw(":") + cw(&format!("{:02}", t.min)) - n;
+        let wide = cw(&format!("{:02}", hour)) + cw(":") + cw(&format!("{:02}", t.min)) - n;
         let y = all.h * 15 / 100;
         let mut x = (all.w - wide) / 2;
         for ch in time.chars() {

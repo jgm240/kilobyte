@@ -70,7 +70,7 @@ CONF
 live)
     # The live user: logs in automatically on tty1, sudo without password.
     # kilobyte-install removes all of this from an installed system.
-    useradd -m -s /bin/bash -c "Kilobyte Live" -G "$(user_groups /etc/group)" user
+    useradd -m -s /bin/bash -c "$([ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && echo Megabyte || echo Kilobyte) Live" -G "$(user_groups /etc/group)" user
     echo user:live | chpasswd
     echo 'user ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/live
     chmod 0440 /etc/sudoers.d/live

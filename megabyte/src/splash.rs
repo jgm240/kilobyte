@@ -171,6 +171,9 @@ pub fn run() -> i32 {
         let _ = sys::ioctl_int(tty.as_raw_fd(), KDSETMODE, 1);
         if looked.elapsed() > Duration::from_millis(250) {
             looked = Instant::now();
+            // (a new driver clears the screen after it said that it is there:
+            // all of the picture again now and then, not only what is new)
+            old.clear();
             let now = which();
             if screen.is_none() || now != seen {
                 drop(screen.take());

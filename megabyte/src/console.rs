@@ -34,9 +34,11 @@ pub enum Input {
 /// Set in a pixel of the desktop's picture where the bare wallpaper is.
 pub const WALL: u32 = 1 << 24;
 
-fn warm(p: u32) -> u32 {
+/// `n`: 1 a little to 3 very warm.
+fn warm(p: u32, n: i32) -> u32 {
     let (g, b) = (p >> 8 & 255, p & 255);
-    (p & 0xff0000) | (g * 215 >> 8) << 8 | (b * 138 >> 8)
+    let (kg, kb) = [(236, 190), (215, 138), (188, 78)][(n - 1).clamp(0, 2) as usize];
+    (p & 0xff0000) | (g * kg >> 8) << 8 | (b * kb >> 8)
 }
 
 pub struct Screen {
@@ -55,7 +57,7 @@ pub struct Screen {
     /// picture says so (`WALL`), it is shown instead.
     pub wall: Option<Canvas>,
     /// Night light: less blue.
-    pub warm: bool,
+    pub warm: i32,
     /// Without a framebuffer: the graphics driver itself.
     card: Option<crate::drm::Card>,
 }
@@ -65,7 +67,7 @@ impl Screen {
         Screen::framebuffer().or_else(|e| {
             let (card, fd, map) = crate::drm::open().map_err(|d| io::Error::other(format!("/dev/fb0: {}; /dev/dri: {}", e, d)))?;
             let (xres, yres, stride) = (card.w, card.h, card.stride);
-            Ok(Screen { map, _fd: fd, xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], wall: None, warm: false, card: Some(card) })
+            Ok(Screen { map, _fd: fd, xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], wall: None, warm: 0, card: Some(card) })
         })
     }
 
@@ -81,7 +83,7 @@ impl Screen {
         let stride = num("stride").unwrap_or(v[2] as usize * bpp / 8);
         let map = Map::new(fd.as_raw_fd(), stride * v[3].max(v[1]) as usize, true)?;
         let start = v[5] as usize * stride + v[4] as usize * bpp / 8;
-        Ok(Screen { map, _fd: fd, xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], wall: None, warm: false, card: None })
+        Ok(Screen { map, _fd: fd, xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], wall: None, warm: 0, card: None })
     }
 
     /// Every pixel of the desktop is this many pixels of the screen, both ways.
@@ -121,7 +123,7 @@ impl Screen {
                                 Some(f) if p & WALL != 0 => f.px[(y as usize * n + k) * f.w as usize + (r.x as usize + x) * n + q],
                                 _ => *p,
                             };
-                            let p = if self.warm { warm(p) } else { p };
+                            let p = if self.warm > 0 { warm(p, self.warm) } else { p };
                             let p = if self.swapped { p.swap_bytes() >> 8 } else { p };
                             match self.bpp {
                                 32 => self.row.extend((p | 0xff000000).to_le_bytes()),
@@ -235,6 +237,8 @@ fn ev_get(dir_nr: u64, len: usize) -> u64 {
     2 << 30 | (len as u64) << 16 | 0x4500 | dir_nr
 }
 const EVIOCGRAB: u64 = 0x4004_4590;
+/// _IOW('E', 0x03, unsigned int[2])
+const EVIOCSREP: u64 = 0x4008_4503;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
@@ -277,6 +281,7 @@ pub struct Inputs {
     pos: (f32, f32),
     size: (i32, i32),
     pub speed: f32,
+    repeat: Option<[u32; 2]>,
 }
 
 /// One `struct input_event`: (type, code, value).
@@ -303,6 +308,15 @@ impl Inputs {
             pos: (w as f32 / 2.0, h as f32 / 2.0),
             size: (w, h),
             speed: 1.0,
+            repeat: None,
+        }
+    }
+
+    /// How soon a held key repeats, and how often, in milliseconds.
+    pub fn repeat(&mut self, delay: u32, rate: u32) {
+        self.repeat = Some([delay, rate]);
+        for d in self.devices.values() {
+            d.set_repeat([delay, rate]);
         }
     }
 
@@ -331,6 +345,9 @@ impl Inputs {
         for n in names {
             if !self.devices.contains_key(&n) {
                 if let Some(d) = Device::open(&format!("/dev/input/{}", n)) {
+                    if let Some(r) = self.repeat {
+                        d.set_repeat(r);
+                    }
                     self.devices.insert(n, d);
                 }
             }
@@ -506,6 +523,10 @@ impl Inputs {
 }
 
 impl Device {
+    fn set_repeat(&self, mut v: [u32; 2]) {
+        // (mice have no keys to repeat: nothing happens)
+        let _ = sys::ioctl_ref(self.fd.as_raw_fd(), EVIOCSREP, &mut v);
+    }
     fn open(path: &str) -> Option<Device> {
         let fd = sys::open_ro(path).ok()?;
         let f = fd.as_raw_fd();

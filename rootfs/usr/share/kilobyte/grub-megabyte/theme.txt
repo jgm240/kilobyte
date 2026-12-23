@@ -5,7 +5,12 @@ desktop-image: "background.png"
 desktop-image-scale-method: "crop"
 desktop-color: "#1a1633"
 terminal-font: "Unifont Regular 16"
-terminal-box: "menu_*.png"
+terminal-box: "night_*.png"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
 
 + boot_menu {
     left = 50%-300
@@ -18,9 +23,9 @@ terminal-box: "menu_*.png"
     selected_item_color = "#2a0f14"
     selected_item_pixmap_style = "sel_*.png"
     menu_pixmap_style = "menu_*.png"
-    item_height = 26
-    item_padding = 10
-    item_spacing = 4
+    item_height = 22
+    item_padding = 12
+    item_spacing = 8
     icon_width = 0
     icon_height = 0
     item_icon_space = 0

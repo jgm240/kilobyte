@@ -257,6 +257,8 @@ pub enum Thing {
     Drive,
     Ssd,
     Disc,
+    Cassette,
+    Cap,
 }
 
 struct Skins {
@@ -268,6 +270,8 @@ struct Skins {
     card: [Skin; 3],
     chip: [Skin; 2],
     disc: Vec<Skin>,
+    cassette: Vec<[Skin; 3]>,
+    cap: Vec<[Skin; 3]>,
 }
 
 const BODIES: [Color; 6] = [0x34406e, 0xd9544d, 0x3f9d6b, 0xf0b33c, 0x7a5cc9, 0x3a3a44];
@@ -461,7 +465,50 @@ fn skins() -> &'static Skins {
                 c.text(43, 24, "MUSIC", 0x1b1726);
             }));
         }
-        Skins { floppy, stick, plug, drive, ssd, card, chip, disc }
+        let cassette = [0xe0609f, 0x2fb3c9, 0xf5c542, 0xff7a59]
+            .iter()
+            .map(|tint| {
+                let side = |n: &str| {
+                    Skin::new(144, 92, |c| {
+                        c.fill(c.all(), 0x2c2c36);
+                        c.frame(c.all(), 2, 0x4c4c5c);
+                        c.fill(Rect::new(10, 8, 124, 58), 0xf4efe2);
+                        c.fill(Rect::new(10, 26, 124, 26), *tint);
+                        label(c, Rect::new(10, 8, 124, 18), "MY MIX", 0x2c2436);
+                        c.text(14, 9, n, 0x2c2436);
+                        c.round(Rect::new(30, 28, 84, 22), 10, 0x24242e);
+                        for x in [37, 91] {
+                            c.round(Rect::new(x, 30, 18, 18), 9, 0xe6e2ee);
+                            c.round(Rect::new(x + 5, 35, 8, 8), 4, 0x24242e);
+                        }
+                        c.fill(Rect::new(60, 34, 24, 10), 0x5c4636);
+                        for i in 0..11 {
+                            c.fill(Rect::new(28 - i, 76 + i, 88 + 2 * i, 1), 0x3e3e4c);
+                        }
+                        for x in [40, 68, 98] {
+                            c.round(Rect::new(x, 79, 8, 8), 4, 0x16161c);
+                        }
+                    })
+                };
+                [side("A"), side("B"), Skin::plain(0x24242e)]
+            })
+            .collect();
+        let cap = "QWERTASDFGMB1234?!@#".chars().enumerate()
+            .map(|(i, ch)| {
+                let body = [0xeceae2, 0xeceae2, 0xd8d3e6, 0xff7a59, 0x4a86f0][i % 5];
+                let ink = if luma(body) > 170 { 0x2c2436 } else { 0xffffff };
+                [
+                    Skin::new(64, 64, |c| {
+                        c.fill(c.all(), mix(body, 0, 28));
+                        c.round(Rect::new(6, 4, 52, 52), 8, body);
+                        c.text_big(16, 10, &ch.to_string(), ink, 2);
+                    }),
+                    Skin::plain(mix(body, 0, 150)),
+                    Skin::plain(mix(body, 0, 60)),
+                ]
+            })
+            .collect();
+        Skins { cassette, cap, floppy, stick, plug, drive, ssd, card, chip, disc }
     })
 }
 
@@ -484,6 +531,12 @@ fn thing(s: &mut Scene, what: Thing, n: u32, p: &Place, bright: f32) {
             }
         }
         Thing::Ssd => s.cuboid(p, V::default(), V(0.5, 0.7, 0.05), three(&k.ssd[pick(3)]), bright),
+        Thing::Cassette => s.cuboid(p, V::default(), V(0.78, 0.5, 0.07), three(&k.cassette[pick(4)]), bright),
+        Thing::Cap => {
+            let v = &k.cap[pick(k.cap.len())];
+            s.cuboid(p, V(0.0, 0.0, 0.1), V(0.46, 0.46, 0.14), [&v[2], &v[1], &v[2]], bright);
+            s.cuboid(p, V(0.0, 0.0, -0.12), V(0.38, 0.38, 0.09), three(v), bright);
+        }
         Thing::Disc => {
             // two sides a hair apart, and the edge between them
             let r = 0.7;
@@ -510,7 +563,9 @@ fn kinds(name: &str) -> Option<&'static [Thing]> {
         "drives" => &[Drive],
         "ssds" => &[Ssd],
         "discs" => &[Disc],
-        "gadgets" => &[Floppy, Stick, Drive, Ssd, Disc],
+        "cassettes" => &[Cassette],
+        "keys" => &[Cap],
+        "gadgets" => &[Floppy, Stick, Drive, Ssd, Disc, Cassette],
         _ => return None,
     })
 }
@@ -544,7 +599,7 @@ pub fn still(name: &str, back: &Canvas, l: &Look, smooth: bool) -> Option<Canvas
 }
 
 // --- the screen savers ----------------------------------------------------------------
-pub const SAVERS: [(&str, &str); 11] = [
+pub const SAVERS: [(&str, &str); 20] = [
     ("random", "Surprise me"),
     ("gadgets", "Everything flies"),
     ("floppies", "Floppy disks"),
@@ -552,7 +607,16 @@ pub const SAVERS: [(&str, &str); 11] = [
     ("drives", "Hard drives"),
     ("ssds", "SSDs"),
     ("discs", "Discs"),
+    ("cassettes", "Cassettes"),
+    ("keys", "Keyboard keys"),
     ("city", "Night flight"),
+    ("aquarium", "Aquarium"),
+    ("balloons", "Balloons"),
+    ("fireworks", "Fireworks"),
+    ("tunnel", "Tunnel"),
+    ("planets", "Planets"),
+    ("clock", "Clock"),
+    ("photos", "Your photos"),
     ("starfield", "Stars"),
     ("lines", "Knot"),
     ("logo", "Blocks"),
@@ -567,6 +631,10 @@ pub struct Saver {
     grain: i32,
     slow: u32,
     next: Instant,
+    /// Pictures of one's own: what there is, and the ones decoded beside.
+    photos: Vec<std::path::PathBuf>,
+    shown: Option<(usize, crate::natives::Picture)>,
+    coming: Option<(usize, std::sync::mpsc::Receiver<Option<crate::natives::Picture>>)>,
 }
 
 impl Saver {
@@ -574,9 +642,11 @@ impl Saver {
         let mut name = SAVERS.iter().find(|s| s.0 == name).map_or("gadgets", |s| s.0);
         if name == "random" {
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() / 1000);
-            name = SAVERS[1 + t as usize % (SAVERS.len() - 1)].0;
+            // (not the photos: there may be none)
+            let v: Vec<&str> = SAVERS[1..].iter().map(|s| s.0).filter(|s| *s != "photos").collect();
+            name = v[t as usize % v.len()];
         }
-        Saver { name, since: Instant::now(), look: *l, scene: Scene::new(1, 1), grain: 1, slow: 0, next: Instant::now() }
+        Saver { name, since: Instant::now(), look: *l, scene: Scene::new(1, 1), grain: 1, slow: 0, next: Instant::now(), photos: if name == "photos" { photos() } else { vec![] }, shown: None, coming: None }
     }
 
     /// Time for the next picture?
@@ -591,6 +661,9 @@ impl Saver {
 
     pub fn draw(&mut self, c: &mut Canvas, r: Rect) {
         let t = self.since.elapsed().as_secs_f32();
+        if self.name == "photos" {
+            return self.draw_photo(c, r, t);
+        }
         let began = Instant::now();
         let (w, h) = ((r.w / self.grain).max(1), (r.h / self.grain).max(1));
         if (self.scene.w, self.scene.h) != (w, h) {
@@ -604,6 +677,71 @@ impl Saver {
             self.grain += 1;
             self.slow = 0;
         }
+    }
+}
+
+/// The pictures in the folder Pictures, in any order.
+fn photos() -> Vec<std::path::PathBuf> {
+    fn walk(d: &std::path::Path, deep: u32, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            if name.starts_with('.') || out.len() > 3000 {
+                continue;
+            }
+            if p.is_dir() {
+                if deep > 0 {
+                    walk(&p, deep - 1, out);
+                }
+            } else if crate::icons::file_kind(&name, false) == "image" && !name.starts_with("Screenshot-") {
+                out.push(p);
+            }
+        }
+    }
+    let mut v = vec![];
+    walk(&crate::look::home().join("Pictures"), 2, &mut v);
+    crate::games::Dice::new().shuffle(&mut v);
+    v
+}
+
+impl Saver {
+    /// One after another, each moving slowly.
+    fn draw_photo(&mut self, c: &mut Canvas, r: Rect, t: f32) {
+        c.fill(r, 0x05040c);
+        if self.photos.is_empty() {
+            let y = r.y + r.h / 2 + ((t * 0.5).sin() * r.h as f32 * 0.2) as i32;
+            c.text_center(Rect::new(r.x, y, r.w, 18), "Put photos into your folder Pictures", 0xd8d3e6);
+            return;
+        }
+        let each = 8.0;
+        let want = (t / each) as usize;
+        if let Some((n, p)) = self.coming.as_ref().and_then(|(n, rx)| rx.try_recv().ok().map(|p| (*n, p))) {
+            self.coming = None;
+            // (one that cannot be read is left out)
+            match p {
+                Some(p) => self.shown = Some((n, p)),
+                None if self.photos.len() > 1 => { self.photos.remove(n % self.photos.len()); }
+                None => self.photos.clear(),
+            }
+        }
+        if self.coming.is_none() && !self.photos.is_empty() && self.shown.as_ref().map(|s| s.0) != Some(want) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = self.photos[want % self.photos.len()].clone();
+            std::thread::spawn(move || tx.send(crate::natives::decode(&p, 1920, 1200)));
+            self.coming = Some((want, rx));
+        }
+        let Some((n, (w, h, px))) = &self.shown else { return };
+        let f = ((t / each).fract() + if *n < want { 1.0 } else { 0.0 }).min(1.0);
+        // fills the screen, and a little more, from one corner to the other
+        let zoom = (r.w as f32 / *w as f32).max(r.h as f32 / *h as f32) * (1.06 + 0.08 * f);
+        let (tw, th) = ((*w as f32 * zoom) as i32, (*h as f32 * zoom) as i32);
+        let way = if n % 2 == 0 { f } else { 1.0 - f };
+        let old = c.push_clip(r);
+        c.stretch(px, *w, *h, Rect::new(r.x - ((tw - r.w) as f32 * way) as i32, r.y - ((th - r.h) as f32 * (1.0 - way)) as i32, tw, th));
+        let dark = ((1.0 - f * 12.0).max((f - 0.94) * 14.0).clamp(0.0, 1.0) * 256.0) as u32;
+        if dark > 0 {
+            c.shade(r, 0x05040c, dark);
+        }
+        c.set_clip(old);
     }
 }
 
@@ -653,6 +791,12 @@ pub fn paint(s: &mut Scene, name: &str, t: f32, l: &Look) {
     }
     match name {
         "starfield" => space(s, t, l, true),
+        "aquarium" => aquarium(s, t, l),
+        "balloons" => balloons(s, t, l),
+        "fireworks" => fireworks(s, t, l),
+        "tunnel" => tunnel(s, t, l),
+        "planets" => planets(s, t, l),
+        "clock" => clock(s, t, l),
         "lines" => {
             space(s, t, l, false);
             s.fog = (mix(l.sky[0], 0, 150), 6.0, 11.0);
@@ -699,6 +843,290 @@ pub fn paint(s: &mut Scene, name: &str, t: f32, l: &Look) {
             }
         }
         _ => city(s, t, l),
+    }
+}
+
+impl Scene {
+    /// A ball of flat faces, `n` around; its colour by the angles.
+    fn ball(&mut self, p: &Place, squash: V, n: usize, paint: &dyn Fn(usize, usize) -> Color, bright: f32) {
+        let rows = n / 2;
+        let at = |i: usize, j: usize| {
+            let (a, b) = (i as f32 / n as f32 * std::f32::consts::TAU, j as f32 / rows as f32 * std::f32::consts::PI);
+            p.put(V(a.cos() * b.sin() * squash.0, -b.cos() * squash.1, a.sin() * b.sin() * squash.2))
+        };
+        for j in 0..rows {
+            for i in 0..n {
+                let skin = Skin::plain(paint(i, j));
+                let q = [at(i + 1, j), at(i, j), at(i, j + 1), at(i + 1, j + 1)];
+                let q = if j == 0 { vec![q[1], q[2], q[3]] } else { q.to_vec() };
+                let c: Vec<Corner> = q.into_iter().map(|v| (v, 0.0, 0.0)).collect();
+                // (which way round it is seen is worked out here: outwards)
+                let mid = c.iter().fold(V::default(), |a, b| a.add(b.0)).times(1.0 / c.len() as f32);
+                if mid.sub(p.at).dot(mid) < 0.0 {
+                    self.face(&c, &skin, true, bright);
+                }
+            }
+        }
+    }
+}
+
+fn aquarium(s: &mut Scene, t: f32, l: &Look) {
+    let (top, low) = (mix(0x3fc8d8, l.sky[2], 60), mix(0x05203f, l.sky[0], 90));
+    let (w, h) = (s.w, s.h);
+    s.clear(|x, y| {
+        let f = y as f32 / h as f32;
+        let c = mix(top, low, (f * 256.0) as u32);
+        let ray = ((x as f32 / w as f32 - 0.5) / (0.4 + f) * 14.0 + t * 0.25).sin() * ((x as f32 / w as f32) / (0.5 + f) * 31.0 - t * 0.17).sin();
+        let sand = f > 0.93 + 0.012 * (x as f32 / w as f32 * 19.0).sin();
+        if sand { mix(0xd8c48a, low, 110) } else { mix(c, 0xe8fff8, ((ray - 0.35).max(0.0) * (1.0 - f) * 130.0) as u32) }
+    });
+    s.fog = (mix(top, low, 150), 5.0, 19.0);
+    // weed sways at the bottom
+    for k in 0..24u32 {
+        let (x, z) = (part(k, 301) * 13.0 - 6.5, 5.0 + part(k, 302) * 6.0);
+        let tall = 5 + (part(k, 303) * 8.0) as i32;
+        let skin = Skin::plain(mix(0x2f9d6b, 0xa0d860, (part(k, 304) * 200.0) as u32));
+        for i in 0..tall {
+            let sway = (t * 0.9 + k as f32 + i as f32 * 0.35).sin() * 0.03 * i as f32;
+            let p = Place::new(V(0.0, 0.4 * (i % 2) as f32, 0.0), 1.0, V(x + sway, 0.50 * z - 0.28 * i as f32, z));
+            s.cuboid(&p, V::default(), V(0.07, 0.17, 0.03), [&skin, &skin, &skin], 1.0);
+        }
+    }
+    for k in 0..15u32 {
+        let z = 3.6 + 8.0 * part(k, 311);
+        let wide = z * 0.95 + 1.5;
+        let go = 0.45 + 0.7 * part(k, 312);
+        let run = part(k, 313) * 2.0 * wide + t * go;
+        let x = run.rem_euclid(2.0 * wide) - wide;
+        let right = part(k, 314) > 0.5;
+        let y = (part(k, 315) - 0.5) * z * 0.62 + (t * 0.6 + k as f32).sin() * 0.2;
+        let wag = (t * (5.0 + 4.0 * go) + k as f32).sin();
+        let size = 0.45 + 0.35 * part(k, 316);
+        let turn = if right { 0.0 } else { std::f32::consts::PI } + wag * 0.13;
+        let p = Place::new(V(0.0, turn, 0.0), size, V(if right { x } else { -x }, y, z));
+        let tint = [0xffa53c, 0xffd35c, 0xf06a8a, 0x6ad0ff, 0xb58cf0, 0xf4f4ff][k as usize % 6];
+        let other = [0xffffff, 0x3f6fe0, 0xffe0a0, 0xffd35c, 0xffffff, 0xff7a59][k as usize % 6];
+        s.ball(&p, V(1.0, 0.6, 0.32), 12, &|i, j| if (j == 2 || j == 4) ^ (i % 12 > 9 || i % 12 < 2) { other } else { tint }, 1.1);
+        // the tail swings, the eyes look ahead
+        let skin = Skin::plain(mix(tint, 0, 30));
+        let bend = wag * 0.45;
+        let tail = [V(-0.85, 0.0, 0.0), V(-1.6, -0.5, bend), V(-1.42, 0.0, bend * 0.8), V(-1.6, 0.5, bend)].map(|v| (p.put(v), 0.0, 0.0));
+        s.face(&tail, &skin, true, 1.0);
+        let fin = [V(-0.35, -0.5, 0.0), V(0.3, -0.5, 0.0), V(-0.25, -0.88, bend * 0.3)].map(|v| (p.put(v), 0.0, 0.0));
+        s.face(&fin, &skin, true, 1.0);
+        let (white, black) = (Skin::plain(0xffffff), Skin::plain(0x101018));
+        for side in [-1.0, 1.0] {
+            s.cuboid(&p, V(0.68, -0.12, side * 0.23), V(0.09, 0.09, 0.03), [&white, &white, &white], 1.2);
+            s.cuboid(&p, V(0.71, -0.12, side * 0.27), V(0.045, 0.045, 0.02), [&black, &black, &black], 1.0);
+        }
+    }
+    for k in 0..60u32 {
+        let z = 3.0 + 7.0 * part(k, 321);
+        let up = (part(k, 322) * 8.0 + t * (0.5 + part(k, 323))).rem_euclid(8.0);
+        let v = V((part(k, 324) - 0.5) * z * 1.7 + (t * 2.0 + k as f32).sin() * 0.05, (4.0 - up) * z / 7.0, z);
+        s.dot(v, 0.04 + 0.05 * part(k, 325), 0xd8fffa);
+    }
+}
+
+fn balloons(s: &mut Scene, t: f32, l: &Look) {
+    let h = s.h as f32;
+    let w = s.w;
+    s.level = 0.5;
+    s.clear(|x, y| {
+        let f = (y as f32 / h * 3.9).clamp(0.0, 3.99);
+        let c = mix(l.sky[f as usize], l.sky[f as usize + 1], (f.fract() * 256.0) as u32);
+        let u = x as f32 / w as f32;
+        for k in 0..3 {
+            let top = 0.84 + 0.05 * k as f32 + 0.035 * ((u + t * 0.003 * (k + 1) as f32) * (7.0 + 3.0 * k as f32) + 2.0 * k as f32).sin() + 0.012 * (u * 31.0 + k as f32).sin();
+            if y as f32 / h > top && (k == 2 || (y as f32 / h) < 0.84 + 0.05 * (k + 1) as f32 + 0.035 * ((u + t * 0.003 * (k + 2) as f32) * (7.0 + 3.0 * (k + 1) as f32) + 2.0 * (k + 1) as f32).sin() + 0.012 * (u * 31.0 + (k + 1) as f32).sin()) {
+                return mix(l.hills[k as usize], l.sky[3], 70 - 30 * k as u32);
+            }
+        }
+        c
+    });
+    s.fog = (l.sky[3], 9.0, 34.0);
+    let pairs = [(0xe0455a, 0xffffff), (l.accent, 0xfff3d8), (0x3f8fe0, 0xffd35c), (0x5cb85c, 0xfff0b0), (0x9b7bf0, 0xffc0dc), (0xf08a3c, 0x46c6d6), (0xffd35c, 0xe0609f)];
+    for k in 0..12u32 {
+        let z = 4.6 + 14.0 * part(k, 331);
+        let wide = z * 1.05 + 1.6;
+        let run = part(k, 332) * 2.0 * wide + t * (0.12 + 0.1 * part(k, 333));
+        let x = run.rem_euclid(2.0 * wide) - wide;
+        let y = (part(k, 334) - 0.62) * z * 0.62 + (t * 0.25 + k as f32).sin() * 0.25;
+        let p = Place::new(V(0.03 * (t * 0.5 + k as f32).sin(), t * 0.15 + k as f32, 0.04 * (t * 0.4 + k as f32).cos()), 1.0, V(x, y, z));
+        let (a, b) = pairs[k as usize % pairs.len()];
+        let n = 16;
+        // a ball that runs into a cone
+        let shape = |j: usize| -> (f32, f32) {
+            let f = j as f32 / 9.0;
+            if f < 0.62 { let a = f / 0.62 * 1.92; (a.sin() * 0.95, -a.cos() * 0.95) } else { let u = (f - 0.62) / 0.38; (0.893 * (1.0 - u) + 0.16 * u, 0.325 + 0.92 * u) }
+        };
+        for j in 0..9 {
+            let ((r0, y0), (r1, y1)) = (shape(j), shape(j + 1));
+            for i in 0..n {
+                let (p0, p1) = (i as f32 / n as f32 * std::f32::consts::TAU, (i + 1) as f32 / n as f32 * std::f32::consts::TAU);
+                let c = [V(r0 * p0.cos(), y0, r0 * p0.sin()), V(r0 * p1.cos(), y0, r0 * p1.sin()), V(r1 * p1.cos(), y1, r1 * p1.sin()), V(r1 * p0.cos(), y1, r1 * p0.sin())].map(|v| p.put(v));
+                let mid = c.iter().fold(V::default(), |a, b| a.add(*b)).times(0.25);
+                let axis = p.put(V(0.0, (y0 + y1) / 2.0, 0.0));
+                if mid.sub(axis).dot(mid) > 0.0 {
+                    continue;
+                }
+                let skin = Skin::plain(if j == 4 { a } else if (i / 2) % 2 == 0 { a } else { b });
+                s.face(&if j == 0 { vec![(c[0], 0.0, 0.0), (c[2], 0.0, 0.0), (c[3], 0.0, 0.0)] } else { c.map(|v| (v, 0.0, 0.0)).to_vec() }, &skin, true, 1.12);
+            }
+        }
+        let (rope, basket) = (Skin::plain(0x5c4030), Skin::plain(0xa8683a));
+        for (x, z) in [(-0.13, -0.13), (0.13, -0.13), (0.13, 0.13), (-0.13, 0.13)] {
+            s.cuboid(&p, V(x, 1.42, z), V(0.012, 0.18, 0.012), [&rope, &rope, &rope], 1.0);
+        }
+        s.cuboid(&p, V(0.0, 1.7, 0.0), V(0.17, 0.13, 0.17), [&basket, &basket, &basket], 1.0);
+        // the burner, now and then
+        if (t * 0.7 + part(k, 335) * 9.0).rem_euclid(4.0) < 0.8 {
+            let fire = Skin::plain(0xfff0a0);
+            s.cuboid(&p, V(0.0, 1.3, 0.0), V(0.05, 0.13 + 0.04 * (t * 30.0).sin(), 0.05), [&fire, &fire, &fire], 3.0);
+        }
+    }
+}
+
+fn fireworks(s: &mut Scene, t: f32, l: &Look) {
+    let (w, h) = (s.w, s.h);
+    let low = mix(l.sky[1], 0, 90);
+    // roofs of a town under it
+    let roof = |x: i32| { let n = x * 46 / w.max(1); 0.86 + 0.09 * part(n as u32, 341) };
+    s.clear(|x, y| {
+        let f = y as f32 / h as f32;
+        if f > roof(x) {
+            let lit = hash(x * 230 / w.max(1), y * 130 / h.max(1)) % 23 == 0;
+            return if lit { 0xffd98a } else { 0x0c0b16 };
+        }
+        let c = mix(0x04040c, low, (f * f * 256.0) as u32);
+        if hash(x * 1280 / w.max(1), y * 1280 / w.max(1)) % 1700 == 0 { mix(c, 0xffffff, 120) } else { c }
+    });
+    s.fog = (0, 90.0, 99.0);
+    let tints = [0xffd35c, 0xff5a7a, 0x6ad0ff, 0x8dff9a, 0xd89bff, 0xffa53c, 0xffffff, l.accent];
+    for k in 0..7u32 {
+        let every = 5.2;
+        let run = t + k as f32 * every / 7.0;
+        let (n, age) = ((run / every).floor() as u32, run.rem_euclid(every));
+        let id = n * 7 + k;
+        let (x, top, z) = ((part(id, 342) - 0.5) * 9.0, -1.0 - 2.1 * part(id, 343), 9.0 + 3.0 * part(id, 344));
+        let tint = tints[hash(id as i32, 345) as usize % tints.len()];
+        let rise = 1.35;
+        if age < rise {
+            let f = 1.0 - (1.0 - age / rise).powi(2);
+            for i in 0..9 {
+                let y = 3.6 + (top - 3.6) * (f - i as f32 * 0.012);
+                s.dot(V(x + 0.05 * (i as f32 * 2.0 + t * 40.0).sin(), y, z), 0.05, mix(0xffe8b0, 0x04040c, i * 26));
+            }
+            continue;
+        }
+        let a = age - rise;
+        let fade = (1.0 - a / 3.0).clamp(0.0, 1.0);
+        let two = hash(id as i32, 346) % 3 == 0;
+        let ring = hash(id as i32, 347) % 4 == 0;
+        for i in 0..170u32 {
+            let (u, v) = (part(i + id * 7, 348) * 2.0 - 1.0, part(i + id * 7, 349) * std::f32::consts::TAU);
+            let r = (1.0 - u * u).sqrt();
+            let d = if ring { V(v.cos(), v.sin() * 0.35, v.sin()) } else { V(r * v.cos(), u, r * v.sin()) };
+            let far = (1.9 + 0.5 * part(i, 350)) * (1.0 - (-a * 1.9).exp());
+            for tail in 0..4 {
+                let k = far - tail as f32 * 0.07 * fade;
+                let at = V(x + d.0 * k, top + d.1 * k + 0.32 * a * a, z + d.2 * k);
+                let c = if two && i % 2 == 0 { 0xffffff } else { tint };
+                let c = if a > 1.6 && hash(i as i32, (t * 14.0) as i32) % 3 == 0 { 0xffffff } else { c };
+                let sky = mix(0x04040c, low, 60);
+                s.dot(at, 0.075, mix(sky, c, (fade * (256.0 - 58.0 * tail as f32)) as u32));
+            }
+        }
+        if a < 0.12 {
+            s.dot(V(x, top, z), 0.7, 0xffffff);
+        }
+    }
+}
+
+fn tunnel(s: &mut Scene, t: f32, l: &Look) {
+    s.clear(|_, _| 0x05040c);
+    s.fog = (0x05040c, 4.0, 26.0);
+    let bend = |z: f32| V((z * 0.13).sin() * 2.2 + (z * 0.057).sin() * 3.0, (z * 0.1).cos() * 1.8, 0.0);
+    let go = t * 5.2;
+    let eye = bend(go + 0.4);
+    let n = 14;
+    let first = go.floor() as i32;
+    for ring in 0..28 {
+        let (z0, z1) = ((first + ring) as f32, (first + ring + 1) as f32);
+        for i in 0..n {
+            let corner = |i: i32, z: f32| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU + z * 0.05;
+                bend(z).sub(eye).add(V(a.cos() * 2.0, a.sin() * 2.0, z - go))
+            };
+            let c = [corner(i, z0), corner(i + 1, z0), corner(i + 1, z1), corner(i, z1)].map(|v| (v, 0.0, 0.0));
+            let row = first + ring;
+            let k = hash(i, row) % 9;
+            let hue = ((row as f32 * 0.035 + i as f32 / n as f32 * 0.4) * 1536.0) as i32;
+            let tint = if (i + row) % 2 == 0 { mix(field_colour(hue.rem_euclid(1536), 1536, 48, 100), l.accent, 70) } else { mix(l.sky[1], 0, 60) };
+            let skin = Skin::plain(if k == 0 { 0xffffff } else { tint });
+            s.face(&c, &skin, true, if k == 0 { 2.2 } else { 1.35 });
+        }
+    }
+}
+
+fn planets(s: &mut Scene, t: f32, l: &Look) {
+    space(s, t * 0.3, l, false);
+    s.fog = (0, 90.0, 99.0);
+    let whole = Place::new(V(0.42 + 0.12 * (t * 0.11).sin(), t * 0.05, 0.1), 1.0, V(0.0, 0.0, 15.0));
+    let sun = Place { rows: whole.rows, size: 1.5, at: whole.put(V::default()) };
+    s.ball(&sun, V(1.0, 1.0, 1.0), 20, &|i, j| mix(0xffe27a, 0xff9a3c, (hash(i as i32, j as i32 + (t * 3.0) as i32) % 170) as u32), 2.4);
+    // size, how far, how fast, two colours
+    for (k, (size, far, fast, a, b)) in [(0.24, 2.5, 1.6, 0xb9a48c, 0x8f7a66), (0.38, 3.5, 1.15, 0xf0d29a, 0xd8a860), (0.42, 4.7, 0.9, 0x3f8fe0, 0x5cb85c), (0.32, 5.9, 0.7, 0xe0704a, 0xb8482c), (0.92, 8.0, 0.42, 0xe8c8a0, 0xb88058), (0.75, 10.6, 0.3, 0xf0dca0, 0xc8a868), (0.5, 12.8, 0.22, 0x9ae0e8, 0x6cb8d0)].into_iter().enumerate() {
+        // its path, in dots
+        for i in 0..110 {
+            let a = i as f32 / 110.0 * std::f32::consts::TAU;
+            s.dot(whole.put(V(a.cos() * far, 0.0, a.sin() * far)), 0.015, mix(l.sky[1], 0xffffff, 40));
+        }
+        let at = t * fast * 0.5 + k as f32 * 1.7;
+        let mid = V(at.cos() * far, 0.0, at.sin() * far);
+        let spin = Place::new(V(0.3, t * 0.8 + k as f32, 0.2), size, whole.put(mid));
+        s.ball(&spin, V(1.0, 1.0, 1.0), 16, &|i, j| if k == 2 || k < 2 { if hash((i % 16) as i32 / 2, j as i32 / 2 + 7 * k as i32) % 3 == 0 { b } else { a } } else if j % 2 == 0 { a } else { b }, 1.2);
+        if k == 2 {
+            let m = t * 2.4;
+            let moon = Place::new(V::default(), 0.11, whole.put(mid.add(V(m.cos() * 0.75, 0.1, m.sin() * 0.75))));
+            s.ball(&moon, V(1.0, 1.0, 1.0), 8, &|_, _| 0xd8d8e0, 1.2);
+        }
+        if k == 5 {
+            for (r0, r1, tint) in [(1.05, 1.35, 0xd8c090), (1.42, 1.62, 0xa89068)] {
+                for i in 0..28 {
+                    let p = |i: i32, r: f32| { let a = i as f32 / 28.0 * std::f32::consts::TAU; (whole.put(mid.add(V(a.cos() * r, a.cos() * r * 0.35, a.sin() * r))), 0.0, 0.0) };
+                    s.face(&[p(i, r0), p(i + 1, r0), p(i + 1, r1), p(i, r1)], &Skin::plain(tint), true, 1.3);
+                }
+            }
+        }
+    }
+}
+
+fn clock(s: &mut Scene, t: f32, l: &Look) {
+    space(s, t, l, false);
+    s.fog = (mix(l.sky[0], 0, 150), 14.0, 34.0);
+    let now = crate::sys::now();
+    let hour = if crate::look::twelve() { (now.hour + 11) % 12 + 1 } else { now.hour };
+    let text = format!("{:02}{}{:02}", hour, if now.sec % 2 == 0 { ":" } else { " " }, now.min);
+    const DIGITS: [&str; 10] = ["###.#.##.##.###", ".#.##..#..#.###", "###..#####..###", "###..#.##..####", "#.##.####..#..#", "####..###..####", "####..####.####", "###..#..#.#..#.", "####.#####.####", "####.####..####"];
+    let whole = Place::new(V(0.22 * (t * 0.43).sin(), 0.55 * (t * 0.31).sin(), 0.06 * (t * 0.5).sin()), 1.0, V(0.5 * (t * 0.19).sin(), 0.3 * (t * 0.23).sin(), 15.0));
+    let (a, b) = (Skin::plain(l.accent), Skin::plain(l.glow));
+    let mut x = -7.5;
+    for (n, ch) in text.chars().enumerate() {
+        let skin = if n < 2 { &a } else { &b };
+        let cube = |s: &mut Scene, x: f32, y: f32| s.cuboid(&whole, V(x, y, 0.0), V(0.46, 0.46, 0.46), [skin, skin, skin], 1.08);
+        if let Some(d) = ch.to_digit(10) {
+            for (i, _) in DIGITS[d as usize].bytes().enumerate().filter(|(_, c)| *c == b'#') {
+                cube(s, x + (i % 3) as f32, (i / 3) as f32 - 2.0);
+            }
+            x += 3.7;
+        } else {
+            if ch == ':' {
+                cube(s, x - 0.1, -1.0);
+                cube(s, x - 0.1, 1.0);
+            }
+            x += 1.5;
+        }
     }
 }
 
@@ -777,7 +1205,7 @@ mod tests {
 
     #[test]
     fn every_saver_moves() {
-        for (name, _) in &SAVERS[1..] {
+        for (name, _) in SAVERS[1..].iter().filter(|s| s.0 != "photos") {
             let mut s = Scene::new(200, 125);
             paint(&mut s, name, 3.0, &LOOKS[0]);
             let a = s.px.clone();

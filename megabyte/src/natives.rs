@@ -9,8 +9,10 @@ use crate::icons;
 use crate::keys::{Key, Sym, CTRL};
 use crate::office;
 use crate::look::{home, kilobyte_setting, wallpaper, Look, Settings, ACCENTS, LOOKS, WALLPAPERS};
+use crate::more;
 use crate::play;
 use crate::png;
+use crate::sys;
 use crate::talk;
 use crate::three::{Saver, SAVERS};
 use crate::web;
@@ -161,6 +163,19 @@ mb:help|system|Help|How do I…? Answers, with a button that opens the right thi
 mb:settings|system|Settings|Wi-Fi, colours, sound, printers, users and more|Se|M
 mb:shop|main|Get Programs|Office, photos, learning, games: free programs to get|GP|M
 mb:sticky|accessories|Sticky Notes|Notes that stay on your desktop|St|S
+mb:trash|system|Trash|What you threw away, to put back|Tr|M
+mb:todo|main|To Do|Lists of what you want to do or buy|TD|M
+mb:journal|main|Journal|A page for every day, and how it was|Jo|M
+mb:weather|main|Weather|Now and the next days|We|M
+mb:convert|accessories|Converter|Metres to feet, cups to litres, Celsius to Fahrenheit|Cv|M
+mb:world|accessories|World Clock|What time is it for the people you know?|WC|M
+mb:cards|accessories|Flashcards|Learn words, or anything with question and answer|FC|M
+mb:piano|media|Piano|Play with the mouse or the keyboard; it teaches four songs|Pi|M
+mb:recorder|media|Recorder|Record your voice|Re|M
+mb:breathe|accessories|Breathe|A quiet minute|Br|S
+mb:puzzle|games|Picture Puzzle|Slide the pieces until the picture is whole|PP|M
+mb:merge|games|Merge|Push numbers together until they are huge|2^|M
+mb:bricks|games|Bricks|A ball, a bat and a wall|==|M
 mb:pairs|games|Pairs|Turn two cards over: are they the same?|PP|M
 mb:four|games|Four in a Row|Four of your colour in a row win|4 |M
 ";
@@ -200,6 +215,7 @@ pub const INSTEAD: &[(&str, &str)] = &[
     ("Help", "mb:help"),
     ("Settings", "mb:settings"),
     ("Store", "mb:shop"),
+    ("Trash", "mb:trash"),
 ];
 
 /// Kilobyte's programs that make no sense on a desktop of pixels.
@@ -230,7 +246,6 @@ pub const NAMES: &[(&str, &str, &str)] = &[
     ("USB", "USB Sticks", "Open, remove safely or format a stick"),
     ("Backup", "Backup", "Keep a copy of your files, bring them back"),
     ("Sync", "Sync", "The same documents on all your computers"),
-    ("Trash", "Trash", "What you threw away, to put back"),
     ("DOS", "DOS Programs", "Programs and games for DOS"),
     ("Wine", "Windows Programs", "Run programs made for Windows"),
     ("Saver", "Screen Saver", "Start it now"),
@@ -277,6 +292,19 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:settings" => Box::new(easy::Prefs::new()),
         "mb:shop" => Box::new(easy::Shop::new()),
         "mb:sticky" => Box::new(easy::Sticky::new(path)),
+        "mb:trash" => Box::new(more::Trash::new()),
+        "mb:todo" => Box::new(more::Todo::new()),
+        "mb:journal" => Box::new(more::Journal::new()),
+        "mb:weather" => Box::new(more::Weather::new()),
+        "mb:convert" => Box::new(more::Convert::new()),
+        "mb:world" => Box::new(more::World::new()),
+        "mb:cards" => Box::new(more::Cards::new()),
+        "mb:piano" => Box::new(more::Piano::new()),
+        "mb:recorder" => Box::new(more::Recorder::new()),
+        "mb:breathe" => Box::new(more::Breathe::new()),
+        "mb:puzzle" => Box::new(play::Puzzle::new(3, sys::now().day as usize)),
+        "mb:merge" => Box::new(play::Merge::new()),
+        "mb:bricks" => Box::new(play::Bricks::new()),
         "mb:pairs" => Box::new(play::Pairs::new(1)),
         "mb:four" => Box::new(play::Four::new(1)),
         "mb:about" => Box::new(About),
@@ -1446,7 +1474,7 @@ const CHOICES: [Choice; 8] = [
 const TABS: [&str; 4] = ["Colours", "Wallpaper", "Desktop", "Screen saver"];
 const DETAILS: [(&str, &str); 2] = [("pixels", "Large pixels"), ("fine", "Full resolution")];
 const MINUTES: [&str; 6] = ["1", "2", "5", "10", "15", "30"];
-const FIELD: Rect = Rect { x: 16, y: 262, w: 512, h: 96 };
+const FIELD: Rect = Rect { x: 16, y: 332, w: 608, h: 96 };
 
 impl Looks {
     fn new(s: &Settings) -> Looks {
@@ -1470,33 +1498,33 @@ impl Looks {
         }
     }
     fn tab(i: i32) -> Rect {
-        Rect::new(16 + i * 129, 12, 125, 28)
+        Rect::new(16 + i * 153, 12, 149, 28)
     }
     fn swatch(i: i32) -> Rect {
-        Rect::new(16 + i * 87, 82, 80, 66)
+        Rect::new(16 + i % 6 * 102, 82 + i / 6 * 74, 96, 66)
     }
     fn accent(i: i32) -> Rect {
-        if i == 0 { Rect::new(16, 192, 116, 28) } else { Rect::new(140 + (i - 1) * 32, 192, 28, 28) }
+        if i == 0 { Rect::new(16, 260, 130, 28) } else { Rect::new(156 + (i - 1) * 38, 260, 32, 28) }
     }
     fn thumb(i: i32) -> Rect {
-        Rect::new(16 + i % 5 * 104, 56 + i / 5 * 90, 98, 64)
+        Rect::new(16 + i % 6 * 102, 56 + i / 6 * 88, 96, 62)
     }
     fn detail(i: i32) -> Rect {
-        Rect::new(150 + i * 142, 330, 136, 28)
+        Rect::new(150 + i * 152, 414, 146, 28)
     }
     fn saver(i: i32) -> Rect {
-        Rect::new(16, 56 + i * 29, 170, 26)
+        Rect::new(16 + i / 11 * 130, 56 + i % 11 * 33, 126, 29)
     }
     fn minute(i: i32) -> Rect {
-        Rect::new(200 + i * 54, 304, 50, 26)
+        Rect::new(292 + i * 56, 330, 52, 28)
     }
-    const LOCK: Rect = Rect::new(200, 340, 194, 28);
-    const START: Rect = Rect::new(400, 340, 120, 28);
+    const LOCK: Rect = Rect::new(292, 368, 200, 30);
+    const START: Rect = Rect::new(498, 368, 126, 30);
     fn screen() -> Rect {
-        Rect::new(200, 60, 320, 200)
+        Rect::new(298, 62, 320, 200)
     }
     fn choice(row: i32, i: i32) -> Rect {
-        Rect::new(150 + i * 77, 56 + row * 42, 73, 28)
+        Rect::new(170 + i * 92, 60 + row * 50, 88, 30)
     }
     fn pick(&mut self, x: i32, y: i32) {
         let (x, y) = ((x - FIELD.x).clamp(0, FIELD.w - 1) / 16, (y - FIELD.y).clamp(0, FIELD.h - 1) / 16);
@@ -1509,7 +1537,7 @@ impl Native for Looks {
         "Looks".into()
     }
     fn size(&self) -> (i32, i32) {
-        (540, 414)
+        (640, 480)
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
@@ -1537,7 +1565,7 @@ impl Native for Looks {
                     c.text_center(Rect::new(q.x, q.bottom() - 17, q.w, 17), k.name, k.text);
                     c.cut(&k2, if k.id == self.s["look"] { l.accent } else { l.line });
                 }
-                c.text(r.x + 16, r.y + 170, "Accent colour", l.text);
+                c.text(r.x + 16, r.y + 238, "Accent colour", l.text);
                 button(c, Looks::accent(0).shift(r.x, r.y), "From the look", l, self.s["accent"].is_empty());
                 for (i, a) in ACCENTS.iter().enumerate() {
                     let q = Looks::accent(i as i32 + 1).shift(r.x, r.y);
@@ -1545,10 +1573,10 @@ impl Native for Looks {
                     c.chip(q, if on { l.text } else { l.line });
                     c.chip_in(q, if on { 3 } else { 2 }, *a);
                 }
-                c.text(r.x + 16, r.y + 238, "Any other", l.dim);
+                c.text(r.x + 16, r.y + 306, "Any other", l.dim);
                 let hex = format!("#{:06x}", l.accent);
-                c.text(r.x + FIELD.right() - text_width(&hex) - 26, r.y + 238, &hex, l.dim);
-                let q = Rect::new(r.x + FIELD.right() - 18, r.y + 236, 18, 18);
+                c.text(r.x + FIELD.right() - text_width(&hex) - 26, r.y + 306, &hex, l.dim);
+                let q = Rect::new(r.x + FIELD.right() - 18, r.y + 304, 18, 18);
                 c.chip(q, l.line);
                 c.chip_in(q, 2, l.accent);
                 let f = FIELD.shift(r.x, r.y);
@@ -1570,7 +1598,7 @@ impl Native for Looks {
                 let kind = format!("{}{}", l.id, self.s["detail"]);
                 if self.thumbs.first().map(|t| &t.0) != Some(&kind) {
                     let fine = self.s["detail"] == "fine";
-                    self.thumbs = WALLPAPERS.iter().map(|(id, _)| (kind.clone(), if fine { crate::fine::paint(id, l, 184, 116) } else { None }.unwrap_or_else(|| wallpaper(id, l, 184, 116)))).collect();
+                    self.thumbs = WALLPAPERS.iter().map(|(id, _)| (kind.clone(), if fine { crate::fine::paint(id, l, 180, 112) } else { None }.unwrap_or_else(|| wallpaper(id, l, 180, 112)))).collect();
                 }
                 for (i, (id, name)) in WALLPAPERS.iter().enumerate() {
                     let q = Looks::thumb(i as i32).shift(r.x, r.y);
@@ -1578,16 +1606,16 @@ impl Native for Looks {
                     let ring = if on { l.accent } else { l.line };
                     c.chip(q, ring);
                     let k = c.corners(q, corner(q));
-                    c.stretch(&self.thumbs[i].1.px, 184, 116, q.inset(3));
+                    c.stretch(&self.thumbs[i].1.px, 180, 112, q.inset(3));
                     c.cut(&k, ring);
                     c.text_center(Rect::new(q.x - 3, q.bottom() + 3, q.w + 6, 16), &fit(name, q.w + 4), if on { l.accent } else { l.text });
                 }
-                c.text(r.x + 16, r.y + 336, "Drawn with", l.text);
+                c.text(r.x + 16, r.y + 420, "Drawn with", l.text);
                 for (i, (id, name)) in DETAILS.iter().enumerate() {
                     button(c, Looks::detail(i as i32).shift(r.x, r.y), name, l, *id == self.s["detail"]);
                 }
                 let t = if self.s["wallpaper"] == "picture" { format!("Your picture: {}", self.s["picture"]) } else { "Your own: open a picture and press \"As wallpaper\".".into() };
-                c.text_fit(r.x + 16, r.y + 376, r.w - 32, &t, l.dim);
+                c.text_fit(r.x + 16, r.y + 454, r.w - 32, &t, l.dim);
             }
             3 => {
                 for (i, (id, name)) in SAVERS.iter().chain(&[("off", "None")]).enumerate() {
@@ -1602,16 +1630,17 @@ impl Native for Looks {
                     Some(s) => s.draw(c, q),
                     none => none.insert(Saver::new(&self.s["saver"], l)).draw(c, q),
                 }
-                c.text(r.x + 200, r.y + 283, "Minutes until it starts", l.text);
+                c.text(r.x + 292, r.y + 306, "Minutes until it starts", l.text);
                 for (i, m) in MINUTES.iter().enumerate() {
                     button(c, Looks::minute(i as i32).shift(r.x, r.y), m, l, *m == self.s["saver_minutes"]);
                 }
                 button(c, Looks::LOCK.shift(r.x, r.y), "Then ask for the password", l, self.s["saver_lock"] == "1");
                 button(c, Looks::START.shift(r.x, r.y), "Show it now", l, false);
+                c.text_fit(r.x + 292, r.y + 416, r.w - 306, "Not while a film or music plays.", l.dim);
             }
             _ => {
                 for (row, (k, label, v)) in CHOICES.iter().enumerate() {
-                    c.text(r.x + 16, r.y + 62 + 42 * row as i32, label, l.text);
+                    c.text(r.x + 16, r.y + 67 + 50 * row as i32, label, l.text);
                     for (i, (id, name)) in v.iter().enumerate() {
                         button(c, Looks::choice(row as i32, i as i32).shift(r.x, r.y), name, l, *id == self.s[k]);
                     }

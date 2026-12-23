@@ -357,7 +357,328 @@ pub fn paint(name: &str, l: &Look, w: i32, h: i32) -> Option<Canvas> {
                 p
             });
         }
-        "floppies" | "sticks" | "drives" | "ssds" | "discs" | "gadgets" => {
+        "mountains" => {
+            let lake = 0.7;
+            each(&mut c, |x, y, i, j| {
+                // the lake mirrors what stands above it
+                let wet = y > lake;
+                let depth = ((y - lake) / (1.0 - lake)).clamp(0.0, 1.0);
+                let ripple = (noise(x * 40.0, (y + 0.02).ln() * 60.0, 171) - 0.5) * 0.012 * depth;
+                let (px, py) = if wet { (x + ripple, lake - (y - lake) * 0.95 + ripple) } else { (x, y) };
+                let mut p = sky(l, py / 0.75, i, j);
+                p = blend(p, l.glow, star(px, py, 0.03, 21) * (1.0 - rise(0.1, 0.4, py)));
+                let d = far(px, py, wide * 0.3, 0.3);
+                p = blend(blend(p, l.glow, 0.4 * (-d * 4.5).exp()), l.glow, inside(d, 0.07));
+                for k in 0..4i32 {
+                    let f = k as f32 / 3.0;
+                    // peaks: noise folded so that it has sharp tops
+                    let fold = |s: f32, o: i32| 1.0 - (2.0 * noise(px * s + 3.7 * k as f32, 0.5, 180 + k * 9 + o) - 1.0).abs();
+                    let line = fold(2.1 + 0.5 * f, 0) * 0.62 + fold(5.3, 1) * 0.25 + fold(13.0, 2) * 0.09 + fold(31.0, 3) * 0.04;
+                    let top = lake + 0.02 - line * (0.52 - 0.36 * f);
+                    if py > top {
+                        let body = if f < 0.5 { blend(l.hills[0], l.hills[1], f * 2.0) } else { blend(l.hills[1], l.hills[2], f * 2.0 - 1.0) };
+                        let body = blend(body, l.sky[3], 0.45 * (1.0 - f));
+                        let rough = cloud(px * 22.0 + py * 9.0, py * 30.0 - px * 12.0, 190 + k, 4);
+                        let snow = rise(0.0, 0.1, 0.105 - (py - top) + (rough - 0.5) * 0.12) * (1.0 - f) * rise(0.25, 0.4, line);
+                        let side = blend(body, l.line, 0.45 * rise(0.4, 0.62, rough));
+                        p = blend(p, blend(side, blend(0xffffff, l.sky[4], 0.35 + 0.4 * rise(0.45, 0.55, rough)), snow), ((py - top) / one).min(1.0));
+                    }
+                }
+                if wet {
+                    p = blend(blend(p, l.hills[1], 0.25 + 0.2 * depth), l.glow, 0.2 * rise(0.72, 0.9, noise(x * 30.0, (y + 0.02).ln() * 90.0, 172)));
+                }
+                blend(p, l.sky[4], 0.35 * (1.0 - (y - lake).abs() / 0.004).max(0.0))
+            });
+        }
+        "aurora" => each(&mut c, |x, y, i, j| {
+            let mut p = blend(blend(l.sky[0], 0x02040c, 0.55), l.sky[1], 0.55 * y);
+            p = blend(p, 0xffffff, star(x, y, 0.014, 31) * 0.6 + star(x, y, 0.04, 32));
+            for k in 0..3i32 {
+                // curtains that hang from a waving line
+                let wave = 0.22 + 0.13 * k as f32 + 0.16 * (cloud(x * 1.3 + 2.1 * k as f32, 0.3, 200 + k, 4) - 0.5) + 0.03 * (x * 5.0 + k as f32).sin();
+                let d = y - wave;
+                let rays = 0.45 + 0.55 * noise(x * 55.0 + 9.0 * k as f32, 0.7, 210 + k) * noise(x * 13.0, 0.2, 220 + k);
+                let light = if d < 0.0 { (d * 9.0).exp() } else { (-d * 34.0).exp() } * rays * (0.95 - 0.2 * k as f32);
+                let tint = blend([0x55f0a0, 0x4fd8d0, l.accent][k as usize], [0xb060f0, l.accent, 0xe860a8][k as usize], rise(0.02, 0.22, -d));
+                p = blend(p, tint, light.min(0.9));
+            }
+            let land = 0.84 - 0.12 * (ridge(x * 1.2, 230) - 0.4) - 0.02 * (1.0 - (2.0 * noise(x * 38.0, 0.0, 231) - 1.0).abs());
+            if y > land {
+                p = blend(l.hills[2], blend(0x9fd8d8, l.sky[1], 0.4), 0.28 * rise(0.0, 0.1, y - land) + 0.06 * (unit(i, j) - 0.5));
+            }
+            p
+        }),
+        "desert" => {
+            let (sx, sy) = (wide * 0.72, 0.3);
+            each(&mut c, |x, y, i, j| {
+                let mut p = sky(l, y / 0.62, i, j);
+                p = blend(p, l.glow, star(x, y, 0.03, 41) * (1.0 - rise(0.05, 0.35, y)));
+                let d = far(x, y, sx, sy);
+                p = blend(blend(p, l.glow, 0.5 * (-d * 4.0).exp()), l.glow, inside(d, 0.1));
+                for k in 0..5i32 {
+                    let f = k as f32 / 4.0;
+                    let u = x * (1.5 - 0.7 * f) + 1.9 * k as f32;
+                    let wave = noise(u, 0.4, 240 + k) * 0.75 + 0.25 * noise(u * 2.3, 0.8, 250 + k);
+                    let top = 0.54 + 0.36 * f - 0.15 * wave;
+                    if y > top {
+                        let deep = y - top;
+                        // one side of each dune lies in the shade
+                        let slope = noise(u + 0.05, 0.4, 240 + k) - noise(u - 0.05, 0.4, 240 + k);
+                        let sand = blend(blend(l.sky[4], l.sky[3], 0.25 + 0.4 * f), l.hills[1], 0.12 + 0.5 * f);
+                        let shade = blend(sand, l.hills[2], 0.55);
+                        let ripples = 0.5 + 0.5 * ((deep * (260.0 - 130.0 * f) + 6.0 * noise(x * 9.0, y * 20.0, 260 + k)).sin());
+                        let q = blend(sand, shade, rise(-0.02, 0.07, slope) * (1.0 - rise(0.0, 0.3, deep) * 0.5));
+                        p = blend(p, blend(q, l.line, 0.1 * ripples + 0.05 * unit(i, j)), (deep / one).min(1.0));
+                    }
+                }
+                // a cactus stands in front
+                for (cx, foot, s) in [(wide * 0.17, 0.9, 1.0), (wide * 0.29, 0.83, 0.5)] {
+                    let (dx, dy) = ((x - cx) / s, (y - foot) / s);
+                    let stick = |ax: f32, top: f32, low: f32, r: f32| { let q = dy.clamp(top, low); ((dx - ax).powi(2) + (dy - q).powi(2)).sqrt() < r };
+                    let arm = |ax: f32, h: f32| dy > h - 0.014 && dy < h + 0.014 && (dx * ax.signum()) > 0.0 && dx.abs() < ax.abs();
+                    if stick(0.0, -0.3, 0.0, 0.026) || stick(-0.075, -0.2, -0.13, 0.017) || stick(0.085, -0.25, -0.16, 0.017) || arm(-0.075, -0.12) || arm(0.085, -0.15) {
+                        let ribs = 0.5 + 0.5 * (dx * 420.0).sin();
+                        p = blend(blend(l.hills[2], 0x2f6a48, 0.45), l.sky[4], 0.12 * ribs + if dx > 0.012 { 0.12 } else { 0.0 });
+                    }
+                }
+                p
+            });
+        }
+        "underwater" => each(&mut c, |x, y, i, j| {
+            let base = blend(blend(0x3fc8d8, l.sky[2], 0.3), blend(0x05203f, l.sky[0], 0.4), soft(y * 1.05));
+            // light falls in from above
+            let ray = noise((x - 0.5 * wide) / (0.35 + y) * 9.0, 0.5, 270) * noise((x - 0.4 * wide) / (0.5 + y) * 23.0, 0.9, 271);
+            let mut p = blend(base, 0xd8fff4, rise(0.3, 0.75, ray) * (1.0 - y) * 0.6);
+            p = blend(p, 0xffffff, rise(0.6, 0.8, noise(x * 16.0, y * 60.0, 272)) * (1.0 - rise(0.0, 0.07, y)) * 0.7);
+            // fish of three sizes
+            for k in 0..15 {
+                let s = 0.022 + 0.045 * unit(k, 281).powi(2);
+                let (fx, fy) = (wide * unit(k, 282), 0.13 + 0.58 * unit(k, 283));
+                let way = if unit(k, 284) > 0.5 { 1.0 } else { -1.0 };
+                let (dx, dy) = ((x - fx) * way / s, (y - fy) / s);
+                if dx.abs() > 2.2 || dy.abs() > 1.1 {
+                    continue;
+                }
+                let body = (dx / 1.25).powi(2) + (dy / 0.62).powi(2) < 1.0;
+                let tail = dx < -0.95 && dx > -1.95 && dy.abs() < (-dx - 0.75) * 0.62;
+                let fin = dx.abs() < 0.5 && dy < -0.35 && dy > -0.95 + dx.abs() * 0.7;
+                if body || tail || fin {
+                    let tint = [l.accent, 0xffc845, 0xff7a59, 0xf4f4ff, 0x9b7bf0][(k % 5) as usize];
+                    let stripe = body && ((dx * 2.4 + 0.4).fract().abs() < 0.32) && k % 2 == 0;
+                    let q = if stripe { 0xffffff } else { blend(tint, 0, if tail || fin { 0.18 } else { 0.22 * (dy + 0.5).max(0.0) }) };
+                    let eye = far(dx, dy, 0.8, -0.12);
+                    let q = if eye < 0.09 { 0x101018 } else if eye < 0.17 { 0xffffff } else { q };
+                    p = blend(p, blend(q, base, 0.25 + 0.4 * (1.0 - s / 0.067)), 1.0);
+                }
+            }
+            for k in 0..46 {
+                let (bx, by, r) = (wide * unit(k, 291), unit(k, 292) * 0.85, 0.003 + 0.009 * unit(k, 293));
+                let d = far(x, y, bx, by);
+                p = blend(p, 0xe8ffff, (1.0 - (d - r).abs() / one.max(0.0013)).max(0.0) * 0.75);
+            }
+            // weed and sand
+            let floor = 0.9 - 0.045 * noise(x * 3.0, 0.0, 295);
+            for k in 0..26 {
+                let (wx, tall) = (wide * (k as f32 + unit(k, 301)) / 26.0, 0.1 + 0.3 * unit(k, 302).powi(2));
+                let t = (floor + 0.02 - y) / tall;
+                if (0.0..1.0).contains(&t) {
+                    let mid = wx + 0.018 * (t * 9.0 + k as f32).sin() * t;
+                    if (x - mid).abs() < 0.009 * (1.0 - t).powf(0.5) {
+                        p = blend(blend(0x1c7a5c, l.hills[1], 0.35), 0x8fe0a0, 0.4 * t + if x > mid { 0.12 } else { 0.0 });
+                    }
+                }
+            }
+            if y > floor {
+                let light = noise(x * 26.0, y * 70.0, 296);
+                p = blend(blend(0xd8c48a, base, 0.45), l.line, 0.1 * unit(i, j) + 0.3 * rise(0.0, 0.12, y - floor) - 0.0 * light);
+                p = blend(p, 0xf4fff0, rise(0.68, 0.8, light) * 0.35);
+            }
+            p
+        }),
+        "meadow" => {
+            each(&mut c, |x, y, i, j| {
+                let mut p = sky(l, y / 0.66, i, j);
+                p = blend(p, l.glow, star(x, y, 0.03, 51) * (1.0 - rise(0.05, 0.3, y)) * 0.6);
+                let v = cloud(x * 2.4, y * 6.5, 311, 6);
+                p = blend(p, blend(l.sky[4], 0xffffff, 0.6), rise(0.5, 0.72, v) * 0.85 * (1.0 - rise(0.4, 0.6, y)));
+                let far_hill = 0.6 - 0.1 * ridge(x * 1.4, 320);
+                if y > far_hill {
+                    p = blend(blend(0x6fb562, l.hills[0], 0.45), l.sky[3], 0.35);
+                }
+                // a windmill on the hill
+                let (mx, my) = (wide * 0.7, 0.44);
+                let (dx, dy) = (x - mx, y - my);
+                if dy > 0.0 && dy < 0.125 && dx.abs() < 0.016 + 0.12 * dy {
+                    p = blend(0xf6ecd9, l.hills[1], 0.25 + if dx > 0.0 { 0.25 } else { 0.0 });
+                }
+                if dy > -0.024 && dy < 0.004 && dx.abs() < 0.022 + dy * 0.75 {
+                    p = blend(0xb0503c, l.line, 0.25);
+                }
+                for a in 0..4 {
+                    let a = 0.5 + a as f32 * std::f32::consts::FRAC_PI_2;
+                    let (u, w) = (dx * a.cos() + dy * a.sin(), dy * a.cos() - dx * a.sin());
+                    if u > 0.0 && u < 0.105 && (w.abs() < one.max(0.0016) || (u > 0.02 && w > 0.0 && w < 0.02)) {
+                        p = if w > 0.002 && ((u * 80.0).fract() > 0.22 && (w * 90.0).fract() > 0.2) { blend(0xfffaf0, l.sky[3], 0.25) } else { blend(0x5c3a26, l.line, 0.3) };
+                    }
+                }
+                let near = 0.64 - 0.05 * ridge(x * 0.9, 330) + 0.03;
+                if y > near {
+                    let t = (y - near) / (1.0 - near);
+                    let blade = noise(x * (300.0 - 190.0 * t), y * (120.0 - 70.0 * t), 340);
+                    p = blend(blend(0x7cc25a, l.hills[0], 0.3), blend(0x2c6a3a, l.hills[2], 0.4), t * 0.75 + 0.35 * (blade - 0.4));
+                    // flowers, larger towards us
+                    for row in 0..9 {
+                        let f = row as f32 / 8.0;
+                        let size = 0.004 + 0.021 * f * f;
+                        let fy = near + (1.0 - near) * (0.05 + 0.95 * f);
+                        let n = (x / (size * 4.2)).floor();
+                        for m in [n - 1.0, n, n + 1.0] {
+                            let id = m as i32;
+                            if unit(id, 350 + row) < 0.45 {
+                                continue;
+                            }
+                            let (cx, cy) = ((m + unit(id, 360 + row)) * size * 4.2, fy + (unit(id, 370 + row) - 0.5) * size * 5.0);
+                            let (ex, ey) = ((x - cx) / size, (y - cy) / size);
+                            let d = (ex * ex + ey * ey).sqrt();
+                            if d < 1.0 {
+                                let petal = 0.68 + 0.32 * (ey.atan2(ex) * 5.0).cos();
+                                let tint = [0xffffff, 0xffd84a, l.accent, 0xf07aa8, 0xb58cf0][(hash(id, 380 + row) % 5) as usize];
+                                if d < 0.3 { p = blend(0xffc030, 0x8a5a10, d) } else if d < petal { p = blend(tint, l.line, 0.12 * (1.0 - f) + 0.15 * d) }
+                            } else if ex.abs() < 0.12 && ey > 0.0 && ey < 3.2 {
+                                p = blend(0x3f8a44, l.hills[2], 0.3);
+                            }
+                        }
+                    }
+                }
+                let _ = (i, j);
+                p
+            });
+        }
+        "balloons" => {
+            each(&mut c, |x, y, i, j| {
+                let mut p = sky(l, y / 0.95, i, j);
+                p = blend(p, l.glow, star(x, y, 0.03, 61) * (1.0 - rise(0.05, 0.35, y)) * 0.7);
+                let v = cloud(x * 1.8, y * 8.0, 401, 6);
+                p = blend(p, blend(l.sky[4], 0xffffff, 0.4), rise(0.54, 0.78, v) * 0.6);
+                for k in 0..3i32 {
+                    let top = 0.8 + 0.07 * k as f32 - 0.1 * (ridge(x * (1.3 + 0.3 * k as f32), 410 + k) - 0.3);
+                    if y > top {
+                        p = blend(blend(l.hills[k as usize], l.sky[3], 0.35 - 0.12 * k as f32), l.line, 0.2 * (cloud(x * 30.0, y * 60.0, 420 + k, 3) - 0.4));
+                    }
+                }
+                for (k, (bx, by, r)) in [(0.12, 0.62, 0.045), (0.86, 0.66, 0.035), (0.5, 0.2, 0.05), (0.69, 0.5, 0.075), (0.3, 0.36, 0.13), (0.88, 0.26, 0.1)].into_iter().enumerate() {
+                    let (dx, dy) = ((x - bx * wide) / r, (y - by) / r);
+                    if dx.abs() > 1.1 || !(-1.1..2.2).contains(&dy) {
+                        continue;
+                    }
+                    // the envelope: a ball that narrows to its mouth
+                    let half = if dy < 0.25 { (1.0 - (dy.max(-1.0)).powi(2)).max(0.0).sqrt() } else { 0.968 * (1.0 - ((dy - 0.25) / 1.12).powf(1.35) * 0.8) };
+                    if dy > -1.0 && dy < 1.3 && dx.abs() < half {
+                        let u = (dx / half).clamp(-1.0, 1.0).asin() / std::f32::consts::FRAC_PI_2;
+                        let gore = ((u + 1.0) * 4.0).floor() as usize;
+                        let pair = [(l.accent, 0xfff3d8), (0x3f8fe0, 0xffd35c), (0xe0455a, 0xffffff), (0x5cb85c, 0xfff0b0), (0x9b7bf0, 0xffc0dc), (0xf08a3c, 0x46c6d6)][(k + 4) % 6];
+                        let mut q = if gore % 2 == 0 { pair.0 } else { pair.1 };
+                        if (0.1..0.32).contains(&dy) {
+                            q = blend(q, pair.0, 0.75);
+                        }
+                        let light = (0.75 - 0.5 * dx - 0.35 * dy).clamp(0.0, 1.0);
+                        p = blend(blend(q, l.sky[1], 0.42), blend(q, 0xffffff, 0.22), light);
+                        p = blend(p, l.sky[3], 0.3 * (1.0 - (r / 0.13).min(1.0)));
+                    } else if (1.3..1.62).contains(&dy) && ((dx.abs() - 0.17).abs() < 0.022 || dx.abs() < 0.012) {
+                        p = blend(0x4a3226, l.line, 0.3);
+                    } else if (1.62..1.95).contains(&dy) && dx.abs() < 0.22 {
+                        let weave = ((dx * 24.0).floor() as i32 + (dy * 24.0).floor() as i32) & 1;
+                        p = blend(0xa8683a, l.line, 0.18 + 0.2 * weave as f32 + if dy < 1.68 { 0.3 } else { 0.0 });
+                    }
+                }
+                p
+            });
+        }
+        "grid" => {
+            let level = 0.58;
+            each(&mut c, |x, y, i, j| {
+                let mut p = blend(l.sky[0], 0x060312, 0.5);
+                if y < level {
+                    p = blend(p, blend(l.sky[2], l.accent, 0.3), (y / level).powi(3) * 0.75);
+                    p = blend(p, 0xffffff, star(x, y, 0.022, 71) * (1.0 - y / level));
+                    let (sx, sy, r) = (wide / 2.0, level - 0.13, 0.24);
+                    let d = far(x, y, sx, sy);
+                    let t = (y - sy + r) / (2.0 * r);
+                    let slot = t > 0.45 && ((t - 0.45) * 13.0).fract() < 0.12 + (t - 0.45) * 0.75;
+                    p = blend(p, l.accent, 0.4 * (-(d - r).max(0.0) * 9.0).exp() * if d > r { 1.0 } else { 0.0 });
+                    if !slot {
+                        p = blend(p, blend(l.glow, l.accent, t * 1.1), inside(d, r));
+                    }
+                    let peak = 0.075 * (1.0 - (2.0 * noise(x * 3.4, 0.0, 430) - 1.0).abs()) * rise(0.18, 0.5, (x / wide - 0.5).abs());
+                    if y > level - peak - 0.008 {
+                        p = blend(p, blend(l.sky[1], 0x0a0618, 0.55), 1.0);
+                        p = blend(p, l.accent, (1.0 - (y - level + peak + 0.008).abs() / 0.003).max(0.0));
+                    }
+                } else {
+                    // a floor of lines that runs to the horizon
+                    let z = 0.09 / (y - level + 0.0035);
+                    let (u, v) = ((x - wide / 2.0) * z * 5.2, z * 3.2);
+                    let line = |t: f32, thin: f32| (1.0 - ((t - t.round()).abs() / thin)).max(0.0);
+                    let glow = line(u, 0.02 + z * 0.02).max(line(v, 0.02 + z * 0.045));
+                    let haze = line(u, 0.22).max(line(v, 0.22)) * 0.25;
+                    p = blend(blend(p, l.sky[1], 0.35), blend(l.accent, 0xffffff, 0.35 * glow), (glow + haze) * (1.0 - rise(3.0, 20.0, z)));
+                    p = blend(p, l.accent, 0.5 * (-(y - level) * 40.0).exp());
+                }
+                let _ = (i, j);
+                p
+            });
+        }
+        "circuit" => {
+            each(&mut c, |x, y, i, j| {
+                let s = 0.028;
+                let board = blend(blend(l.hills[1], 0x0c3a2c, 0.35), l.line, 0.25 + 0.2 * noise(x * 3.0, y * 3.0, 441) + 0.03 * unit(i, j));
+                let (n, m) = ((x / s).floor() as i32, (y / s).floor() as i32);
+                let (u, v) = ((x / s).fract() - 0.5, (y / s).fract() - 0.5);
+                // chips sit on a coarser grid
+                let (bn, bm) = (n.div_euclid(11), m.div_euclid(9));
+                let has = unit(bn, bm + 500) > 0.42;
+                let (cw, ch) = (3 + (hash(bn, bm + 510) % 4) as i32, 2 + (hash(bn, bm + 520) % 4) as i32);
+                let (lx, ly) = (n.rem_euclid(11) - 3, m.rem_euclid(9) - 2);
+                let on_chip = has && (0..cw).contains(&lx) && (0..ch).contains(&ly);
+                let by_chip = has && (-1..=cw).contains(&lx) && (0..ch).contains(&ly);
+                // traces: a cell joins the next one, or not
+                let joins = |n: i32, m: i32, d: i32| unit(n * 2 + d, m + 530) > 0.56;
+                let (e, w, so, no) = (joins(n, m, 0), joins(n - 1, m, 0), joins(n, m, 1), joins(n, m - 1, 1));
+                let thin = 0.085;
+                let trace = (e && u > 0.0 && v.abs() < thin) || (w && u < 0.0 && v.abs() < thin) || (so && v > 0.0 && u.abs() < thin) || (no && v < 0.0 && u.abs() < thin);
+                let d = (u * u + v * v).sqrt();
+                let ends = [e, w, so, no].iter().filter(|b| **b).count() == 1;
+                let copper = blend(l.accent, board, 0.35 + 0.3 * noise(x * 2.0, y * 2.0, 442));
+                let mut p = board;
+                if trace {
+                    p = copper;
+                }
+                if ends && d < 0.27 {
+                    p = if d < 0.12 { board } else { blend(l.glow, l.accent, 0.4) };
+                }
+                if by_chip && !on_chip && v.abs() < 0.22 {
+                    p = blend(0xd8dbe4, l.line, 0.15 + 0.3 * (v + 0.2));
+                }
+                if on_chip {
+                    let (tx, ty) = (lx as f32 + u + 0.5, ly as f32 + v + 0.5);
+                    let edge = tx.min(ty).min(cw as f32 - tx).min(ch as f32 - ty);
+                    p = blend(blend(l.line, 0x1c1c26, 0.6), 0xffffff, if edge < 0.1 { 0.2 } else { 0.04 + 0.03 * unit(i, j) });
+                    if far(tx, ty, 0.45, 0.45) < 0.14 {
+                        p = blend(p, 0xffffff, 0.3);
+                    }
+                    if (ty - ch as f32 / 2.0).abs() < 0.09 && tx > 0.9 && tx < cw as f32 - 0.6 && noise(tx * 9.0, bn as f32, 443) > 0.4 {
+                        p = blend(p, 0xffffff, 0.45);
+                    }
+                }
+                // some lights are on
+                if !on_chip && !by_chip && unit(n, m + 540) > 0.988 {
+                    let tint = [l.accent, l.glow, 0x6dff9a][(hash(n, m) % 3) as usize];
+                    p = blend(p, tint, if d < 0.2 { 1.0 } else { (0.6 - d).max(0.0) * 1.6 });
+                }
+                p
+            });
+        }
+        "cassettes" | "floppies" | "sticks" | "drives" | "ssds" | "discs" | "gadgets" => {
             each(&mut c, |x, y, i, j| {
                 let mut p = blend(sky(l, 0.62 * y, i, j), l.line, 0.25);
                 p = blend(p, l.glow, star(x, y, 0.03, 12) * 0.7 + star(x, y, 0.011, 13) * 0.35);

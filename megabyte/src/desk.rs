@@ -13,6 +13,7 @@ use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, 
 use crate::png;
 use crate::sys;
 use crate::three::Saver;
+use crate::tune::{self, Tune};
 use crate::window::{outer, Body, Over, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, PAD, SHADOW};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -26,6 +27,8 @@ const LIB: &str = "/usr/lib/kilobyte";
 pub const RAIL: i32 = 56;
 const PIN: i32 = 42;
 const SPACES: usize = 4;
+/// The programs in the dock at first.
+const USUAL_PINS: &str = "mb:files mb:browser mb:edit mb:music mb:view mb:shop mb:settings mb:help";
 const NOTE_W: i32 = 290;
 const CATEGORIES: [(&str, &str, &str); 10] = [
     ("start", "Start here", "mb:welcome"),
@@ -107,6 +110,7 @@ enum Do {
     AskEmpty,
     Empty,
     Night,
+    Reset,
     Shot,
     Set(&'static str, &'static str),
     With(&'static str, PathBuf),
@@ -179,7 +183,9 @@ pub enum Want {
     Rescale(i32),
     Speed(i32),
     /// Night light.
-    Warm(bool),
+    Warm(i32),
+    /// A held key: after how long, how often.
+    Repeat(u32, u32),
 }
 
 struct DeskIcon {
@@ -249,8 +255,10 @@ pub struct Desk {
     /// Settings pages and recent files, found by the search in Programs.
     extra: Vec<App>,
     cat: Option<Cat>,
-    warm: bool,
+    warm: i32,
     trash_full: bool,
+    /// When the wallpaper changed by itself.
+    shuffled: Instant,
     /// Kilobyte is really here (not a test on another computer).
     kilobyte: bool,
 }
@@ -271,7 +279,7 @@ impl Desk {
         if let Some(s) = &sock {
             let _ = s.set_nonblocking(true);
         }
-        let pins = settings.get("pins", "mb:files mb:browser mb:edit mb:music mb:view mb:shop mb:settings mb:help").split_whitespace().map(|p| natives::instead(p).unwrap_or(p).to_string()).collect();
+        let pins = settings.get("pins", USUAL_PINS).split_whitespace().map(|p| natives::instead(p).unwrap_or(p).to_string()).collect();
         let now = Instant::now();
         let mut d = Desk {
             canvas: Canvas::new(w, h),
@@ -317,8 +325,9 @@ impl Desk {
             fine_wall: None,
             extra: vec![],
             cat: None,
-            warm: false,
+            warm: 0,
             trash_full: false,
+            shuffled: now,
             saver_locks: false,
             last_input: now,
             jobs: channel(),
@@ -572,6 +581,7 @@ impl Desk {
             let (w, h) = n.size();
             let r = self.spot(w, h);
             self.add(id, n.title(), r, Body::Native(n));
+            self.hint(id);
         }
     }
 
@@ -631,6 +641,20 @@ impl Desk {
         }
         let old = self.windows.iter().rev().find(|w| w.app == "mb:settings" && self.visible(w)).map(|w| (w.id, w.rect, w.restore));
         let full = format!("Settings:{}", page);
+        if let Some(t) = Tune::new(page, &self.settings) {
+            let t: Box<dyn Native> = Box::new(t);
+            let (w, h) = t.size();
+            let r = old.map_or_else(|| self.spot(w, h), |o| o.1);
+            let id = self.add("mb:settings", t.title(), r, Body::Native(t));
+            if let Some(w) = self.win(id) {
+                (w.page, w.restore) = (Some(full), old.and_then(|o| o.2));
+            }
+            if let Some((o, ..)) = old {
+                self.close(o);
+            }
+            self.set_focus(Some(id));
+            return self.hurt_all();
+        }
         let title = self.extra.iter().find(|a| a.id == full).map_or("Settings".to_string(), |a| a.name.clone());
         let argv = if self.kilobyte { vec!["/usr/bin/kilobyte".into(), "--app".into(), "Settings".into(), page.into()] } else { vec!["cat".into()] };
         let id = self.open_term("mb:settings", &title, "M", &argv, None);
@@ -669,6 +693,62 @@ impl Desk {
     }
 
     /// The first time somebody is here: a look around. And their notes.
+    /// What whoever runs the desktop has to know at the start.
+    pub fn at_start(&mut self) {
+        crate::look::TWELVE.store(self.set_on("clock12"), std::sync::atomic::Ordering::Relaxed);
+        crate::gfx::set_shadows(self.set_on("shadows"));
+        self.light();
+        if !self.settings.get("key_delay", "").is_empty() || !self.settings.get("key_rate", "").is_empty() {
+            self.wants.push(Want::Repeat(self.setting("key_delay") as u32, self.setting("key_rate") as u32));
+        }
+    }
+
+    /// One of the settings of tune.rs.
+    fn set_on(&self, k: &str) -> bool {
+        self.settings.get(k, tune::usual(k)) == "1"
+    }
+    fn setting(&self, k: &str) -> i32 {
+        self.settings.get(k, tune::usual(k)).parse().unwrap_or(0)
+    }
+
+    /// Something new to know at the first login of a day.
+    fn tip_of_the_day(&mut self) {
+        let t = sys::now();
+        let today = format!("{}-{}-{}", t.year + 1900, t.month + 1, t.day);
+        if self.set_on("tips") && self.settings.get("tip_day", "") != today {
+            self.settings.set("tip_day", &today);
+            let i = self.setting("tip") as usize;
+            self.settings.set("tip", &((i + 1) % easy::TIPS_OF_THE_DAY.len()).to_string());
+            let (text, label, go) = easy::TIPS_OF_THE_DAY[i % easy::TIPS_OF_THE_DAY.len()];
+            self.note_with(&easy::hello(), text, 25, Some((label.into(), Do::Start(go.into()))));
+        }
+    }
+
+    /// The first time a program is opened: a word about it.
+    fn hint(&mut self, app: &str) {
+        let Some((_, text, topic)) = easy::HINTS_FOR.iter().find(|h| h.0 == app) else { return };
+        let had = self.settings.get("hinted", "");
+        if self.set_on("hints") && !had.split(' ').any(|h| h == app) {
+            self.settings.set("hinted", format!("{} {}", had, app).trim());
+            let act = easy::TOPICS.iter().position(|t| t.title == *topic).map(|i| ("Tell me more".to_string(), Do::Start(format!("Help:{}", i))));
+            let name = self.app(app).map_or("A hint".to_string(), |a| a.name.clone());
+            self.note_with(&name, text, 20, act);
+        }
+    }
+
+    /// Another wallpaper, when it is time for one.
+    fn shuffle(&mut self) {
+        let every = match self.settings.get("shuffle", "0").as_str() { "ten" => 600, "hour" => 3600, "day" => 86400, _ => return };
+        let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let last: u64 = self.settings.get("shuffle_at", "0").parse().unwrap_or(0);
+        if t >= last + every {
+            self.settings.set("shuffle_at", &t.to_string());
+            let v: Vec<&str> = crate::look::WALLPAPERS.iter().map(|w| w.0).filter(|w| *w != "plain" && *w != self.settings.get("wallpaper", "hills")).collect();
+            let next = v[(t / every) as usize * 7 % v.len()];
+            self.change("wallpaper", next);
+        }
+    }
+
     pub fn greet(&mut self) {
         self.stickies(false);
         self.focus = None;
@@ -676,6 +756,8 @@ impl Desk {
         if self.settings.get("welcomed", "").is_empty() {
             self.settings.set("welcomed", "1");
             self.start("mb:welcome");
+        } else {
+            self.tip_of_the_day();
         }
     }
 
@@ -692,9 +774,11 @@ impl Desk {
     }
 
     fn restore(&mut self, files: &[PathBuf]) {
-        // (the newest one in the trash that was there)
-        let script = format!(r#"for p in "$@"; do n=$({0}/kb-trash list | awk -F'|' -v p="$p" '$2 == p && $3 >= t {{ t = $3; n = $1 }} END {{ print n }}'); [ -z "$n" ] || {0}/kb-trash restore "$n"; done"#, LIB);
-        let _ = Command::new("bash").args(["-c", &script, "restore"]).args(files).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        for f in files {
+            if !crate::more::restore(f) {
+                self.note("Trash", &format!("{} could not be put back.", f.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())), 8);
+            }
+        }
         self.slow_next = Instant::now();
     }
 
@@ -749,6 +833,20 @@ impl Desk {
             }
         }
         self.close(id);
+    }
+
+    /// Its program is done. After a page of Settings all of them are shown again.
+    fn leave(&mut self, id: u32) {
+        let back = self.win(id).filter(|w| w.page.is_some()).map(|w| (w.rect, w.restore));
+        self.close(id);
+        if let Some((rect, restore)) = back {
+            self.open_native("mb:settings", None);
+            if let Some(w) = self.windows.last_mut().filter(|w| w.app == "mb:settings") {
+                w.place(rect);
+                w.restore = restore;
+            }
+            self.hurt_all();
+        }
     }
 
     fn close(&mut self, id: u32) {
@@ -871,8 +969,21 @@ impl Desk {
                 let _ = sys::quiet(&[&format!("{}/kb-trash", LIB), "empty"], &[]);
                 self.slow_next = Instant::now() + Duration::from_millis(400);
             }
+            Do::Reset => {
+                self.settings.clear(&["welcomed", "hinted", "tip_day", "tip"]);
+                self.pins = USUAL_PINS.split(' ').map(String::from).collect();
+                self.cat = None;
+                (self.icons_seen, self.wall_picture) = (None, None);
+                self.icons.clear();
+                self.wants.extend([Want::Rescale(0), Want::Speed(1), Want::Repeat(400, 33)]);
+                self.change("look", "dusk");
+                // (open pages show old values)
+                for id in self.windows.iter().filter(|w| w.page.is_some() || w.app == "mb:looks").map(|w| w.id).collect::<Vec<_>>() {
+                    self.close(id);
+                }
+            }
             Do::Night => {
-                self.settings.set("night", if self.warm { "0" } else { "1" });
+                self.settings.set("night", if self.warm > 0 { "0" } else { "1" });
                 self.light();
             }
             Do::Shot => self.screenshot(),
@@ -949,7 +1060,7 @@ impl Desk {
                         }
                         self.hurt_window(id);
                     }
-                    None => self.close(id),
+                    None => self.leave(id),
                 },
                 Ask::Menu(v) => {
                     let items = v.into_iter().map(|(t, a)| (t, Do::Native(id, a))).collect();
@@ -977,8 +1088,41 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "saver" | "saver_minutes" | "saver_lock" => {}
-            "night" => self.light(),
+            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" => {}
+            "chime" if v == "1" => crate::more::chime(),
+            "chime" => {}
+            "night" | "warmth" | "night_from" | "night_to" => self.light(),
+            "clock12" | "shadows" => {
+                self.at_start();
+                self.hurt_all();
+            }
+            "key_delay" | "key_rate" => self.at_start(),
+            "shuffle" => {
+                self.settings.set("shuffle_at", &SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs()).to_string());
+            }
+            "light" => {
+                self.settings.unset(k);
+                let _ = sys::quiet(&["sudo", "-n", &format!("{}/kb-root", LIB), "light", v], &[]);
+            }
+            "again" => {
+                self.settings.unset(k);
+                self.start("mb:welcome");
+            }
+            "hints_again" => {
+                self.settings.unset(k);
+                self.settings.unset("hinted");
+                self.note("Hints", "They will come again when you open a program.", 6);
+            }
+            "dock_reset" => {
+                self.settings.unset(k);
+                self.settings.unset("pins");
+                self.pins = USUAL_PINS.split(' ').map(String::from).collect();
+                self.hurt_rail();
+            }
+            "reset" => {
+                self.settings.unset(k);
+                self.ask("Start afresh", "All settings of the desktop as they were at first? Your files, your notes and your programs stay.", "As at first", Do::Reset);
+            }
             "cat" => {
                 self.cat = (v == "1").then(Cat::new);
                 self.hurt_all();
@@ -999,6 +1143,7 @@ impl Desk {
                     self.side = side_of(&self.settings);
                     self.fit_windows();
                 }
+                self.at_start();
                 if matches!(k, "look" | "accent" | "wallpaper" | "picture" | "detail") {
                     self.make_wall();
                 }
@@ -1009,11 +1154,13 @@ impl Desk {
 
     /// The night light as it should be now.
     fn light(&mut self) {
+        let h = sys::now().hour;
         let on = match self.settings.get("night", "0").as_str() {
             "1" => true,
-            "evening" => easy::evening(),
+            "evening" => h >= self.setting("night_from") || h < self.setting("night_to"),
             _ => false,
         };
+        let on = if on { self.setting("warmth").clamp(1, 3) } else { 0 };
         if self.warm != on {
             self.warm = on;
             self.wants.push(Want::Warm(on));
@@ -1165,6 +1312,15 @@ impl Desk {
     }
 
     fn note_with(&mut self, title: &str, text: &str, seconds: u64, act: Option<(String, Do)>) {
+        // (what somebody just did themself, and an empty battery, is always said)
+        let must = matches!(title, "Battery low" | "Volume" | "In the trash" | "Screenshot" | "Not moved" | "Worked out" | "Hints");
+        if self.set_on("quiet") && !must {
+            return;
+        }
+        let seconds = if title == "Volume" { seconds } else { (seconds * self.setting("note_time").max(1) as u64 / 10).max(2) };
+        if self.set_on("chime") && title != "Volume" {
+            crate::more::chime();
+        }
         let mut lines = wrap(text, NOTE_W - 28);
         lines.truncate(5);
         self.hurt(self.notes_rect());
@@ -1175,16 +1331,25 @@ impl Desk {
         self.hurt(self.notes_rect());
     }
 
+    /// At the lower right, the newest at the bottom: there they are not over
+    /// the buttons of a window.
     fn note_rects(&self) -> Vec<Rect> {
-        let mut y = self.work().y + 10;
-        self.notes
+        let a = self.work();
+        let mut y = a.bottom() - 14;
+        let mut v: Vec<Rect> = self
+            .notes
             .iter()
+            .rev()
             .map(|n| {
-                let r = Rect::new(self.work().right() - NOTE_W - 14, y, NOTE_W, 38 + 17 * n.lines.len() as i32 + if n.act.is_some() { 34 } else { 0 });
-                y += r.h + 10;
+                let h = 38 + 17 * n.lines.len() as i32 + if n.act.is_some() { 34 } else { 0 };
+                y -= h;
+                let r = Rect::new(a.right() - NOTE_W - 14, y, NOTE_W, h);
+                y -= 10;
                 r
             })
-            .collect()
+            .collect();
+        v.reverse();
+        v
     }
     fn notes_rect(&self) -> Rect {
         let r = self.note_rects().into_iter().fold(Rect::default(), |a, b| a.or(b));
@@ -1509,17 +1674,7 @@ impl Desk {
                 self.native_asks(id);
             }
             if over {
-                // (a page of Settings that is done: back to all of them)
-                let back = self.win(id).filter(|w| w.page.is_some()).map(|w| (w.rect, w.restore));
-                self.close(id);
-                if let Some((rect, restore)) = back {
-                    self.open_native("mb:settings", None);
-                    if let Some(w) = self.windows.last_mut().filter(|w| w.app == "mb:settings") {
-                        w.place(rect);
-                        w.restore = restore;
-                    }
-                    self.hurt_all();
-                }
+                self.leave(id);
             }
         }
         if self.saver.is_none() && self.lock.is_none() {
@@ -1621,8 +1776,9 @@ impl Desk {
             self.hurt(self.notes_rect());
         }
         let t = sys::now();
-        if (t.hour, t.min) != self.shown_time {
-            self.shown_time = (t.hour, t.min);
+        let sec = if self.set_on("seconds") { t.sec } else { 0 };
+        if (t.hour, t.min * 60 + sec) != self.shown_time {
+            self.shown_time = (t.hour, t.min * 60 + sec);
             self.light();
             self.hurt_rail();
         }
@@ -1631,6 +1787,10 @@ impl Desk {
         }
         if now >= self.slow_next {
             self.slow_next = now + Duration::from_secs(2);
+            if self.shuffled.elapsed() > Duration::from_secs(20) {
+                self.shuffled = now;
+                self.shuffle();
+            }
             self.read_desktop();
             self.idle();
         }
@@ -1647,13 +1807,13 @@ impl Desk {
                 .filter(|i| !i.name.starts_with('.')).collect();
             self.icons.sort_by_key(|i| (!i.dir, i.name.to_lowercase()));
             if self.settings.get("desk_icons", "1") == "1" {
-                let own = [("home", "My files", home()), ("trash", "Trash", home().join(".local/share/Trash/files")), ("help", "Help", PathBuf::new())];
+                let own = [("home", "My files", home()), ("trash", "Trash", crate::more::bin().join("files")), ("help", "Help", PathBuf::new())];
                 self.icons.splice(0..0, own.map(|(kind, name, path)| DeskIcon { kind, name: name.into(), path, dir: kind == "home" }));
             }
             self.icon_sel = None;
             self.hurt_all();
         }
-        let full = std::fs::read_dir(home().join(".local/share/Trash/files")).is_ok_and(|mut d| d.next().is_some());
+        let full = std::fs::read_dir(crate::more::bin().join("files")).is_ok_and(|mut d| d.next().is_some());
         if full != self.trash_full {
             self.trash_full = full;
             self.hurt_all();
@@ -1675,6 +1835,11 @@ impl Desk {
 
     // --- the mouse and the keys ---------------------------------------------------------------------
     pub fn input(&mut self, i: Input) {
+        let i = match i {
+            Input::Button(b @ (1 | 3), on) if self.set_on("left_hand") => Input::Button(4 - b, on),
+            Input::Wheel(n) => Input::Wheel(n * self.setting("wheel").max(1) * if self.set_on("natural") { -1 } else { 1 }),
+            i => i,
+        };
         self.last_input = Instant::now();
         if self.saver.is_some() {
             match i {
@@ -1753,7 +1918,8 @@ impl Desk {
                     Some(Rect::new(work.x, work.y, work.w / 2, work.h))
                 } else {
                     None
-                };
+                }
+                .filter(|_| self.set_on("snap"));
                 if snap != self.snap {
                     for r in [self.snap, snap].into_iter().flatten() {
                         self.hurt(r);
@@ -1889,7 +2055,7 @@ impl Desk {
         self.super_alone = false;
         let (x, y) = self.pointer;
         let (t, lx, ly, lb) = self.last_click;
-        let twice = lb == b && t.elapsed() < Duration::from_millis(420) && (x - lx).abs() + (y - ly).abs() < 6;
+        let twice = lb == b && t.elapsed() < Duration::from_millis(self.setting("double").max(200) as u64) && (x - lx).abs() + (y - ly).abs() < 6;
         self.last_click = (if twice { t - Duration::from_secs(9) } else { Instant::now() }, x, y, b);
         if let Some(i) = self.note_rects().iter().position(|r| r.contains(x, y)) {
             let r = self.note_rects()[i];
@@ -1965,6 +2131,11 @@ impl Desk {
             }
             Some(Drag::Select { id, .. }) => self.copy_from(id),
             Some(Drag::Icon { i, started: true, .. }) => self.drop_icon(i),
+            Some(Drag::Icon { i, .. }) if self.set_on("one_click") => {
+                if let Some(p) = self.icons.get(i).map(|k| k.path.clone()) {
+                    self.open(&p, false);
+                }
+            }
             Some(Drag::Program { id, button }) if button == b => self.to_program(id, Mouse::Up(b), b, self.pointer),
             Some(d @ Drag::Program { .. }) => self.drag = Some(d),
             _ => {}

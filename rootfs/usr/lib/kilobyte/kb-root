@@ -46,6 +46,13 @@ case "${1:-} ${2:-}" in
         ;;
     "sounds on")  rm -f /etc/kilobyte/sounds-off ;;
     "sounds off") mkdir -p /etc/kilobyte; : > /etc/kilobyte/sounds-off ;;
+    light\ [0-9]*)
+        # the brightness of a laptop's screen, in percent (never quite dark)
+        n=${2//[^0-9]/}
+        [ "${n:-0}" -ge 3 ] && [ "$n" -le 100 ] || exit 2
+        for d in /sys/class/backlight/*; do
+            [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
+        done ;;
     "boot animation" | "boot text") /usr/lib/kilobyte/boot-style set "$2" ;;
     "post on")    rm -f /etc/kilobyte/post-off ;;
     "post off")   mkdir -p /etc/kilobyte; : > /etc/kilobyte/post-off ;;

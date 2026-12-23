@@ -1,5 +1,5 @@
 //! Pixels: rectangles, colours and the canvas everything is drawn on.
-use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 use crate::font::{self, Vga};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -164,6 +164,9 @@ impl Canvas {
     }
     /// The shadow of a box with such corners: what can be seen of it.
     pub fn shadow(&mut self, r: Rect, rad: i32, by: i32, c: Color) {
+        if !SHADOWS.load(Relaxed) {
+            return;
+        }
         let s = r.shift(by, by);
         let side = |b: Rect, y: i32| {
             let d = (y - b.y).min(b.bottom() - 1 - y);
@@ -321,6 +324,10 @@ pub struct Corners {
     at: [Rect; 4],
 }
 
+static SHADOWS: AtomicBool = AtomicBool::new(true);
+pub fn set_shadows(on: bool) {
+    SHADOWS.store(on, Relaxed);
+}
 static RADIUS: AtomicI32 = AtomicI32::new(6);
 
 /// How round everything is, in pixels (Looks).

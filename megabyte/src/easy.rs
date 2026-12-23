@@ -8,6 +8,7 @@ use crate::keys::{Key, Sym};
 use crate::look::{home, wallpaper, Look, Settings, LOOKS};
 use crate::natives::{button, scroll_mark, well, Ask, Mouse, Native};
 use crate::sys;
+use crate::tune::{light, TABS};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -55,7 +56,19 @@ pub fn words(id: &str) -> &'static str {
         "mb:help" => "manual how question problem support",
         "mb:monitor" => "task manager slow busy memory hang",
         "mb:sticky" => "remember memo reminder post",
-        "Trash" => "delete deleted recycle bin restore undo",
+        "mb:todo" => "task list shopping remember reminder checklist",
+        "mb:journal" => "diary day write memory",
+        "mb:weather" => "rain sun temperature forecast umbrella",
+        "mb:convert" => "unit measure inches cups celsius fahrenheit kilometres miles",
+        "mb:world" => "time zone country abroad",
+        "mb:cards" => "learn vocabulary study language school exam",
+        "mb:piano" => "keyboard instrument song sound",
+        "mb:recorder" => "microphone voice memo dictate audio",
+        "mb:breathe" => "calm relax sleep stress meditation",
+        "mb:merge" => "numbers 2048 puzzle",
+        "mb:bricks" => "ball breakout paddle",
+        "mb:puzzle" => "jigsaw slide picture",
+        "mb:trash" => "delete deleted recycle bin restore undo",
         "USB" => "stick flash drive memory card pendrive",
         "Print" => "printer paper",
         "Backup" => "copy save safe restore",
@@ -76,13 +89,13 @@ const fn topic(title: &'static str, words: &'static str, text: &'static str, go:
     Topic { title, words, text, go }
 }
 
-pub const TOPICS: [Topic; 31] = [
+pub const TOPICS: &[Topic] = &[
     topic("Find my way around", "start begin desktop dock programs new first", "The strip at the side of the screen is the dock. The M at its start opens Programs: everything this computer can do. Below it are the programs you use most; one click starts them.\n\nPress the key with the logo (between Ctrl and Alt) to open Programs, then just type what you want: \"music\", \"letter\", \"wifi\".\n\nRight-click almost anything to see what you can do with it.", &[("Open the first look around", "mb:welcome")]),
     topic("Go on the Internet", "web browser online website surf", "Open the Browser (the globe in the dock) and type an address or what you are looking for at the top.\n\nIf pages do not load, the computer may not be connected: look at the small bars near the clock.", &[("Open the Browser", "mb:browser"), ("Wi-Fi settings", "Settings:Wi-Fi")]),
     topic("Connect to Wi-Fi", "wifi wireless network internet password router", "Open the Wi-Fi settings, switch Wi-Fi on, choose the name of your network and type its password. It is often printed on the back of your router.\n\nThe computer remembers it and connects by itself next time. With a network cable there is nothing to set up.", &[("Wi-Fi settings", "Settings:Wi-Fi")]),
     topic("Write a letter", "document text type editor word", "Open the Editor and type. Save it with the Save button or Ctrl+S, and give it a name you will know again, such as \"letter to Anna\".\n\nFor letters with pictures and different fonts, get an office program from Get Programs.", &[("Open the Editor", "mb:edit"), ("Get Programs", "mb:shop")]),
     topic("Find a file again", "search lost where document saved", "Press Ctrl+Space and type a part of its name, or a word that is in it.\n\nWhat you worked on lately is also in Programs, under Recent files.", &[("Open Find", "mb:find")]),
-    topic("Get back something I threw away", "delete deleted trash undo restore recycle", "Nothing is gone at once. Right after throwing something away, a note offers \"Put back\".\n\nLater, open the Trash on the desktop, choose it and put it back where it was. Only emptying the trash deletes things for good.", &[("Open the Trash", "Trash")]),
+    topic("Get back something I threw away", "delete deleted trash undo restore recycle", "Nothing is gone at once. Right after throwing something away, a note offers \"Put back\".\n\nLater, open the Trash on the desktop, choose it and put it back where it was. Only emptying the trash deletes things for good.", &[("Open the Trash", "mb:trash")]),
     topic("Look at my photos", "picture image camera album", "Put them into the folder Pictures. The Picture Viewer shows them one after another with the arrow keys, and \"As wallpaper\" puts one on your desktop.", &[("Open the Picture Viewer", "mb:view"), ("Open Files", "mb:files")]),
     topic("Listen to music", "song mp3 cd audio", "Put your songs into the folder Music, then open Music and click one. The keys for louder and quieter work everywhere.", &[("Open Music", "mb:music")]),
     topic("Watch a video", "film movie dvd youtube", "Films in the folder Videos open in the Video Player. Videos on the web play in the Browser. DVDs open in the Disc Player.", &[("Video Player", "Video"), ("Browser", "mb:browser")]),
@@ -108,7 +121,126 @@ pub const TOPICS: [Topic; 31] = [
     topic("Rest my eyes in the evening", "night light blue warm sleep tired", "Night light makes the screen warmer and takes out blue light. Switch it on in the panel near the clock, or let it come by itself every evening in Looks, under Desktop.", &[("Open Looks", "mb:looks")]),
     topic("Work faster with keys", "keyboard shortcut super keys hotkeys", "Logo key: Programs, then type\nCtrl+Space: find anything\nAlt+Tab: the next window\nAlt+F4: close the window\nLogo+Left, Right: fill half the screen\nLogo+Up: as large as the screen\nLogo+D: show the desktop\nLogo+E: Files     Logo+L: lock\nLogo+1 to 4: another desktop\nPrint: a picture of the screen\nF1: this help", &[]),
     topic("What is the Terminal?", "command line text shell", "There you tell the computer what to do in words instead of clicks. You never need it, but many people like it. Do not type commands there that somebody you do not know tells you to.", &[("Open the Terminal", "Terminal")]),
+    topic("Make a list of things to do", "todo task shopping remember checklist", "Open To Do, type something and press Enter. A click on it ticks it off; it moves to the end and stays readable.\n\nMake as many lists as you like with \"New list\": shopping, a trip, a party. A right click on a list removes what is done.", &[("Open To Do", "mb:todo")]),
+    topic("Put a note on the desktop", "sticky memo remember reminder yellow", "Right-click the empty desktop and choose \"New sticky note\". Type; it is kept by itself.\n\nThe dots at its bottom are colours, the bin throws it away. Your notes are there again after the next login.", &[("New sticky note", "mb:sticky")]),
+    topic("Keep a diary", "journal day write mood memory", "The Journal has a page for every day. Write what happened, and click a face for how the day was. \"Before\" goes back through the days.\n\nEach day is a text file in Documents, Journal: they are yours, and any program can read them.", &[("Open the Journal", "mb:journal")]),
+    topic("See what the weather will be", "rain sun forecast temperature umbrella", "Open Weather. It guesses where you are from your Internet address; \"Another place\" lets you name a town.\n\nIt can also stand on the desktop, together with the news.", &[("Open Weather", "mb:weather"), ("Weather and news", "Settings:Tiles")]),
+    topic("Remember appointments and birthdays", "calendar date event reminder agenda", "Open the Calendar, click the day and then the plus. Give it a time, or none for the whole day.\n\nA click on the clock in the dock shows the month, too.", &[("Open the Calendar", "mb:calendar")]),
+    topic("Turn cups into litres, or miles into kilometres", "convert units measure inches feet celsius fahrenheit pounds", "The Converter knows lengths, weights, temperatures, kitchen measures and more. Type the number, click what you have, and read the others.\n\nFor sums, just type them into Programs: 12*7 shows 84.", &[("Open the Converter", "mb:convert")]),
+    topic("Know what time it is far away", "world clock zone abroad call country", "World Clock shows the time in the places you choose, dark where it is night. A quick look before you call somebody saves a friendship.", &[("Open World Clock", "mb:world")]),
+    topic("Learn words with cards", "flashcards vocabulary study exam school language", "Flashcards shows the front of a card; think of the answer, turn it over, and say whether you knew it. What you did not know comes again soon.\n\nMake a pile of your own with \"New pile\".", &[("Open Flashcards", "mb:cards")]),
+    topic("Record my voice", "microphone memo dictate audio sound", "Open the Recorder and click the red button; click again to stop. Your recordings are in Music, Recordings.\n\nIf nothing is heard, look in Sound whether the microphone is turned up.", &[("Open the Recorder", "mb:recorder"), ("Open Sound", "mb:sound")]),
+    topic("Play the piano", "music instrument song keyboard notes", "Click the keys, or use the keyboard: A S D F G H J K are the white ones. Choose a song at the top and a dot shows which key comes next.", &[("Open the Piano", "mb:piano")]),
+    topic("Calm down for a minute", "breathe relax stress sleep meditation", "Breathe shows a ring that grows and shrinks. Breathe in while it grows and out while it gets smaller. \"Sleep\" has long breaths out, for the evening.", &[("Open Breathe", "mb:breathe")]),
+    topic("Play games", "solitaire chess mines fun", "There are many under Games: Solitaire, Mines, Chess, Sudoku, Pairs, Bricks, Picture Puzzle and more. Get Programs has others.\n\nIn most of them N begins a new game.", &[("Solitaire", "mb:solitaire"), ("Get Programs", "mb:shop")]),
+    topic("Draw a picture", "paint art colour pixel", "Pixel Paint draws with large pixels: choose a tool and a colour and draw. Your pictures are saved in the folder Pictures.\n\nFor photos, GIMP is in Get Programs; for children, Tux Paint.", &[("Open Pixel Paint", "mb:paint"), ("Get Programs", "mb:shop")]),
+    topic("Put my photo on the desktop", "wallpaper background own picture", "Open the photo in the Picture Viewer and press \"As wallpaper\". To go back to one of the scenes, open Wallpaper.\n\nYour photos can also be the screen saver: choose \"Your photos\" there.", &[("Open the Picture Viewer", "mb:view"), ("Screen saver", "Settings:Saver")]),
+    topic("Copy photos from a camera or phone", "import cable android card transfer", "Take the memory card out of the camera, put it into the computer and open Files: it is on the left. Copy the photos into Pictures.\n\nFrom a phone it is easiest to send them to yourself, or to use its web page in the Browser.", &[("Open Files", "mb:files")]),
+    topic("Make a folder and tidy up", "new directory organise sort files move", "In Files, press \"New folder\" and give it a name. Mark a file, choose Cut with the right mouse button, open the folder and choose Paste.\n\nOn the desktop you can drag files onto a folder, or onto the trash.", &[("Open Files", "mb:files")]),
+    topic("Give a file another name", "rename change title", "Click it in Files, press F2 and type the new name. The part after the last dot (such as .jpg) says what kind of file it is: leave that as it is.", &[("Open Files", "mb:files")]),
+    topic("Open a file with another program", "open with choose application", "Right-click the file and choose \"Open with…\". You then see a list of programs that may fit.", &[("Open Files", "mb:files")]),
+    topic("Find what I downloaded", "download browser save where folder", "Everything the Browser downloads is in the folder Downloads. It is on the left in Files, and the newest are in Programs under Recent files.", &[("Open Files", "mb:files")]),
+    topic("Use the mouse with the left hand", "left-handed buttons swap", "In Mouse and touchpad, switch on \"Left-handed\": the two buttons change places at once.", &[("Mouse and touchpad", "Settings:Mouse")]),
+    topic("Click twice fast enough", "double click slow mouse open", "Give yourself more time for the second click, or open what is on the desktop with one click. Both are in Mouse and touchpad.", &[("Mouse and touchpad", "Settings:Mouse")]),
+    topic("Change how the page scrolls", "wheel touchpad natural direction phone", "In Mouse and touchpad, \"Scroll like on a phone\" turns the direction round, and \"Scrolling\" sets how far one turn goes.", &[("Mouse and touchpad", "Settings:Mouse")]),
+    topic("Type letters that are not on my keyboard", "accent umlaut special sign euro emoji character", "The Character Map has them all: click one and it is copied; Ctrl+V puts it where you type.\n\nIf the letters on the keys do not match what appears, choose your language under Keyboard.", &[("Character Map", "mb:chars"), ("Keyboard", "Settings:Keyboard")]),
+    topic("Stop the messages in the corner", "notifications quiet disturb notes silent", "Switch on \"Do not disturb\" in Messages and tips. An empty battery is still told.\n\nThere you also choose how long notes stay and whether they make a sound.", &[("Messages and tips", "Settings:Notes")]),
+    topic("Show the clock with am and pm", "time 12 24 hours format week sunday", "Clock and calendar has 12 or 24 hours, seconds, and on which day your week begins.", &[("Clock and calendar", "Settings:Clock")]),
+    topic("Set the date and time", "clock wrong timezone zone summer", "With the Internet the clock sets itself; only the time zone has to be right.", &[("Date and time", "Settings:Date")]),
+    topic("Make the screen brighter or darker", "brightness laptop light dim", "On a laptop, use the keys with the little suns, or Brightness in Settings. On a computer with a monitor of its own, use the monitor's buttons.", &[("Settings", "mb:settings")]),
+    topic("Save the battery", "laptop power charge empty", "Make the screen darker, close what you do not need, and switch Bluetooth off if you do not use it. Battery shows how much is left.", &[("Battery", "Battery")]),
+    topic("Have several desktops", "workspace spaces room organise", "The four squares near the clock are four desktops. Click one to go there; each has windows of its own. One for work and one for fun keeps your head clear.\n\nA window goes to another one with a right click on its title.", &[]),
+    topic("Put a program into the dock", "pin favourite keep quick start", "Open it, right-click its picture in the dock and choose \"Keep in the dock\". \"Take out of the dock\" is there, too.", &[("Dock", "Settings:Dock")]),
+    topic("Fill in a PDF or read one", "document form adobe acrobat file", "The Browser shows PDF files: open the file with it. To write into them, get Xournal++; for reading many of them, Document Viewer.", &[("Get Programs", "mb:shop"), ("Browser", "mb:browser")]),
+    topic("Scan a letter", "scanner paper document copy", "Get the program Document Scanner, switch your scanner on and press Scan. Save the page as a PDF.", &[("Get Programs", "mb:shop")]),
+    topic("Open a file from Word or Excel", "microsoft docx xlsx office document", "The Editor opens simple DOCX files and the Spreadsheet opens XLSX. For everything in them to look right, get LibreOffice: it is free, too.", &[("Get Programs", "mb:shop"), ("Open the Spreadsheet", "mb:sheet")]),
+    topic("Know whether a message is a trick", "scam phishing fraud virus fake safe", "Nobody honest asks for your password by email or phone, and nobody calls you because of \"a problem with your computer\". Do not click links in messages that rush you; type the address yourself.\n\nWhen something feels wrong, wait and ask somebody you know.", &[]),
+    topic("Choose a good password", "secure safe strong login account", "Three or four words that have nothing to do with each other are easy to remember and hard to guess. Use another one for your email than anywhere else: whoever has your email can get at the rest.", &[("Change the password", "Settings:Password")]),
+    topic("Do something when the Internet is gone", "offline connection broken no web router", "Look at the bars near the clock. Then switch the router off for ten seconds and on again, and wait two minutes; that helps surprisingly often.\n\nNetwork in Settings tests the connection step by step.", &[("Network", "Settings:Network"), ("Wi-Fi", "Settings:Wi-Fi")]),
+    topic("Free some room on the disk", "full space storage clean delete", "Empty the trash, and look into Downloads for large things you do not need any more. Films are the largest, then photos.", &[("Open the Trash", "mb:trash"), ("Open Files", "mb:files")]),
+    topic("Start afresh with the settings", "reset default broken mess", "\"Start afresh\" puts colours, dock, mouse and everything else about the desktop back to how it was at first. Your files are not touched.", &[("Start afresh", "Settings:Reset")]),
+    topic("What do these words mean?", "glossary file folder browser desktop icon window app explain", "Browser: the program that shows web pages.\nDesktop: what you see when no window is open.\nDock: the strip with the programs.\nDownload: to fetch something from the Internet.\nFile: a letter, a photo, a song.\nFolder: a drawer for files.\nIcon: a small picture you click.\nMenu: a list of things to do.\nUpload: to send something to the Internet.\nWindow: the frame a program lives in.", &[]),
 ];
+
+/// The chapters of Help.
+pub const CHAPTERS: &[(&str, &[&str])] = &[
+    ("First steps", &["Find my way around", "What do these words mean?", "Move windows and make them larger", "Find a window that is gone", "Copy and paste", "Work faster with keys", "Put a program into the dock", "Have several desktops", "Turn the computer off", "Lock the screen"]),
+    ("On the Internet", &["Go on the Internet", "Connect to Wi-Fi", "Send an email", "Find what I downloaded", "Do something when the Internet is gone", "Know whether a message is a trick", "Choose a good password"]),
+    ("Files", &["Find a file again", "Make a folder and tidy up", "Give a file another name", "Open a file with another program", "Get back something I threw away", "Use a USB stick", "Copy photos from a camera or phone", "Keep a copy of my files", "Free some room on the disk"]),
+    ("Writing and paper", &["Write a letter", "Print something", "Scan a letter", "Fill in a PDF or read one", "Open a file from Word or Excel", "Type letters that are not on my keyboard"]),
+    ("Every day", &["Make a list of things to do", "Put a note on the desktop", "Keep a diary", "Remember appointments and birthdays", "See what the weather will be", "Know what time it is far away", "Turn cups into litres, or miles into kilometres", "Learn words with cards"]),
+    ("Pictures, music and fun", &["Look at my photos", "Listen to music", "Watch a video", "Draw a picture", "Record my voice", "Play the piano", "Play games", "Take a picture of the screen", "Calm down for a minute"]),
+    ("Make it yours", &["Change the colours and wallpaper", "Put my photo on the desktop", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Change how the page scrolls", "Get more programs"]),
+    ("The computer itself", &["Keep Megabyte up to date", "Connect headphones, a mouse or a keyboard", "Share the computer with somebody", "Change my password", "Save the battery", "Stop a program that hangs", "Start afresh with the settings", "What is the Terminal?"]),
+];
+
+/// All topics in the order of the chapters: a chapter's name, or a topic.
+fn contents() -> &'static [Result<usize, &'static str>] {
+    static ALL: std::sync::OnceLock<Vec<Result<usize, &'static str>>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| CHAPTERS.iter().flat_map(|(n, v)| std::iter::once(Err(*n)).chain(v.iter().filter_map(|t| TOPICS.iter().position(|x| x.title == *t)).map(Ok))).collect())
+}
+
+/// For the first login of a day: what to say, a button, what it starts.
+pub const TIPS_OF_THE_DAY: &[(&str, &str, &str)] = &[
+    ("Type a sum into Programs, such as 12*7, and it is worked out at once.", "Open Programs", "mb:calc"),
+    ("To Do keeps your lists: shopping, a trip, or what you want to tell somebody.", "Open To Do", "mb:todo"),
+    ("Screen savers are in 3D here. Have you seen the aquarium?", "Have a look", "Settings:Saver"),
+    ("Drag a window to the edge of the screen and it fills that half.", "Show me how", "Help:13"),
+    ("The Journal has a page for every day. Today is a good one to begin with.", "Open the Journal", "mb:journal"),
+    ("Something thrown away by mistake? The trash gives it back.", "Open the Trash", "mb:trash"),
+    ("There are twelve looks, from Dusk to Candy. Which one is yours?", "Choose one", "Settings:Looks"),
+    ("Tired in the evening? Night light takes the blue out of the screen.", "Night light", "Settings:Night"),
+    ("The Piano shows you which keys to press for \"Twinkle, twinkle\".", "Play", "mb:piano"),
+    ("Your wallpaper can change by itself, every day or every hour.", "Set it up", "Settings:Desk"),
+    ("Ctrl+Space finds any file, even by a word that is in it.", "Open Find", "mb:find"),
+    ("A minute of quiet breathing does wonders.", "Breathe", "mb:breathe"),
+    ("Tux Paint, GCompris, LibreOffice: thirty programs are waiting, all free.", "Get Programs", "mb:shop"),
+    ("There is a cat, if you would like one. It has opinions.", "Meet the cat", "Settings:Desk"),
+    ("World Clock shows whether your friends abroad are awake.", "Open it", "mb:world"),
+    ("Learn ten words a day with Flashcards.", "Open Flashcards", "mb:cards"),
+];
+
+/// The first time a program is opened: which one, a word about it, more in Help.
+pub const HINTS_FOR: &[(&str, &str, &str)] = &[
+    ("mb:files", "Double-click opens a folder or a file; a right click shows everything else you can do with it.", "Make a folder and tidy up"),
+    ("mb:browser", "The first start takes a moment. Type an address, or simply what you are looking for, at the top.", "Go on the Internet"),
+    ("mb:edit", "Just start typing. Ctrl+S saves what you wrote.", "Write a letter"),
+    ("mb:view", "The arrow keys go from picture to picture. \"As wallpaper\" puts one on your desktop.", "Look at my photos"),
+    ("mb:music", "Songs in your folder Music appear here by themselves.", "Listen to music"),
+    ("mb:paint", "Choose a colour below and draw. A mistake? Ctrl+Z takes it back.", "Draw a picture"),
+    ("mb:shop", "Click Get next to something you like. It asks for your password: it is the one you log in with.", "Get more programs"),
+    ("mb:calendar", "Click a day, then the plus, to write something down for it.", "Remember appointments and birthdays"),
+    ("mb:mail", "It works with your own address. Some providers want an app password.", "Send an email"),
+    ("mb:sheet", "Click a square and type. =A1+B1 adds two of them up.", "Open a file from Word or Excel"),
+    ("mb:trash", "Choose something and press \"Put back\": it goes where it came from.", "Get back something I threw away"),
+    ("mb:monitor", "What stands at the top keeps the computer busiest.", "Stop a program that hangs"),
+];
+
+/// "Good morning" and so on, by the clock.
+pub fn greeting() -> &'static str {
+    match sys::now().hour { 5..=10 => "Good morning", 11..=17 => "Hello", 18..=21 => "Good evening", _ => "Still awake?" }
+}
+/// The name of who is here: their first name, or else the one they log in with.
+pub fn first_name() -> String {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let user = std::env::var("USER").unwrap_or_default();
+        let t = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let full = t.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.len() > 4 && f[0] == user && !user.is_empty()).map(|f| f[4].split([',', ' ']).next().unwrap_or("").to_string());
+        let name = full.filter(|n| !n.is_empty()).unwrap_or(user);
+        // (the live system's user is nobody in particular)
+        if matches!(name.to_lowercase().as_str(), "user" | "kilobyte" | "megabyte" | "live") {
+            return String::new();
+        }
+        let mut c = name.chars();
+        c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+    })
+    .clone()
+}
+pub fn hello() -> String {
+    let n = first_name();
+    if n.is_empty() { greeting().to_string() } else { format!("{}, {}", greeting().trim_end_matches('?'), n) }
+}
 
 /// The topics for what is typed, best first.
 pub fn topics(q: &str) -> Vec<usize> {
@@ -153,6 +285,10 @@ impl Help {
         }
         h
     }
+    /// What the list at the left has: all chapters, or what fits what is typed.
+    fn list(&self) -> Vec<Result<usize, &'static str>> {
+        if self.field.text.is_empty() { contents().to_vec() } else { topics(&self.field.get()).into_iter().map(Ok).collect() }
+    }
     fn go(i: i32, n: i32, r: Rect) -> Rect {
         Rect::new(r.x + HELP_W + 26, r.bottom() - 44 - (n - 1 - i) * 36, (r.w - HELP_W - 50).min(260), 30)
     }
@@ -175,12 +311,19 @@ impl Native for Help {
         let b = Rect::new(r.x + 12, r.y + 72, HELP_W - 10, r.h - 84);
         well(c, b, l);
         let b = b.inset(4);
-        let v = topics(&self.field.get());
+        let v = self.list();
         self.rows = (b.h / 26).max(1);
         self.top = self.top.clamp(0, (v.len() as i32 - self.rows).max(0));
         let old = c.push_clip(b);
         for (k, i) in v.iter().enumerate().skip(self.top as usize).take(self.rows as usize + 1) {
             let q = Rect::new(b.x, b.y + (k as i32 - self.top) * 26, b.w - 9, 26);
+            let i = match i {
+                Ok(i) => i,
+                Err(name) => {
+                    c.text_fit(q.x + 6, q.y + 7, q.w - 10, name, l.accent);
+                    continue;
+                }
+            };
             let on = *i == self.at;
             if on {
                 c.chip(q, l.accent);
@@ -213,8 +356,8 @@ impl Native for Help {
         }
     }
     fn key(&mut self, k: &Key) -> bool {
-        let v = topics(&self.field.get());
-        let i = v.iter().position(|t| *t == self.at).unwrap_or(0) as i32;
+        let v = self.list();
+        let i = v.iter().position(|t| *t == Ok(self.at)).unwrap_or(0) as i32;
         let to = match k.sym {
             Sym::Up => i - 1,
             Sym::Down | Sym::Tab => i + 1,
@@ -238,8 +381,12 @@ impl Native for Help {
                 return used;
             }
         };
-        let to = to.clamp(0, (v.len() as i32 - 1).max(0));
-        if let Some(t) = v.get(to as usize) {
+        let mut to = to.clamp(0, (v.len() as i32 - 1).max(0));
+        // (over the names of the chapters)
+        while matches!(v.get(to as usize), Some(Err(_))) {
+            to += if to < i && to > 0 { -1 } else { 1 };
+        }
+        if let Some(Ok(t)) = v.get(to as usize) {
             self.at = *t;
             self.top = self.top.min(to).max(to + 1 - self.rows);
         }
@@ -253,7 +400,7 @@ impl Native for Help {
                 if let Some(i) = (0..go.len()).find(|i| Help::go(*i as i32, go.len() as i32, r).contains(x, y)) {
                     self.asks.push(Ask::Start(go[i].1.into()));
                 } else if x < HELP_W && y >= 76 {
-                    if let Some(i) = topics(&self.field.get()).get((self.top + (y - 76) / 26) as usize) {
+                    if let Some(Ok(i)) = self.list().get((self.top + (y - 76) / 26) as usize) {
                         self.at = *i;
                     }
                 } else if x < HELP_W {
@@ -271,7 +418,7 @@ impl Native for Help {
         if let Some(i) = p.to_str().and_then(|p| p.parse().ok()).filter(|i| *i < TOPICS.len()) {
             self.at = i;
             self.field = Field::default();
-            self.top = (i as i32 - 4).max(0);
+            self.top = (contents().iter().position(|t| *t == Ok(i)).unwrap_or(0) as i32 - 4).max(0);
         }
         true
     }
@@ -311,9 +458,10 @@ pub const LOOKS_PAGES: [(&str, &str, &str); 4] = [
     ("Saver", "Screen saver", "What moves while you are away"),
 ];
 /// Parts of Settings: the name, the pages in it, its picture.
-const GROUPS: [(&str, &str, &str); 4] = [
-    ("Looks and sound", " Looks Wallpaper Screen Saver Sound Tiles Access ", "mb:looks"),
+const GROUPS: [(&str, &str, &str); 5] = [
+    ("Looks and sound", " Looks Wallpaper Screen Saver Desk Dock Night Light Sound Notes Access ", "mb:looks"),
     ("Connections", " Wi-Fi Bluetooth Network Printers Email Hotspot Remote ", "Settings:Wi-Fi"),
+    ("Mouse, keys and time", " Mouse Keyboard Keys Date Clock Tiles ", "Settings:Mouse"),
     ("People", " Users Password Login Parental ", "Users"),
     ("This computer", "", "OpenX"),
 ];
@@ -342,6 +490,7 @@ impl Prefs {
             v.retain(|p| !LOOKS_PAGES.iter().any(|o| o.0 == p.id));
             let own = LOOKS_PAGES.iter().map(|(i, t, h)| Page { id: i.to_string(), title: t.to_string(), help: h.to_string() });
             v.splice(0..0, own);
+            v.extend(TABS.iter().filter(|t| t.id != "Light" || light().is_some()).map(|t| Page { id: t.id.into(), title: t.title.into(), help: t.help.into() }));
             let _ = tx.send(v);
         });
         Prefs { field: Field::default(), all: vec![], news: Some(rx), part: 0, spots: vec![], over: None, top: 0, high: 0, asks: vec![] }
@@ -516,8 +665,7 @@ const FIRST: [(&str, &str); 6] = [("Settings:Wi-Fi", "Connect to Wi-Fi"), ("mb:b
 impl Welcome {
     pub fn new(s: &Settings) -> Welcome {
         let names = [("look", "dusk"), ("accent", ""), ("scale", "0"), ("pointer", "1"), ("dock", "left"), ("cat", "0")];
-        let user = std::env::var("USER").unwrap_or_default();
-        let name = std::fs::read_to_string("/etc/passwd").ok().and_then(|t| t.lines().map(|l| l.split(':').map(String::from).collect::<Vec<_>>()).find(|f| f.len() > 4 && f[0] == user && !user.is_empty()).map(|f| f[4].split([',', ' ']).next().unwrap_or("").to_string())).filter(|n| !n.is_empty()).unwrap_or(user);
+        let name = first_name();
         Welcome { page: 0, s: names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect(), thumbs: vec![], name, asks: vec![] }
     }
     fn set(&mut self, k: &'static str, v: &str) {
@@ -525,7 +673,7 @@ impl Welcome {
         self.asks.push(Ask::Set(k, v.into()));
     }
     fn thumb(i: i32) -> Rect {
-        Rect::new(26 + i % 3 * 194, 88 + i / 3 * 134, 180, 124)
+        Rect::new(26 + i % 4 * 144, 84 + i / 4 * 98, 138, 92)
     }
     fn wish(row: i32, i: i32) -> Rect {
         Rect::new(204 + i * 98 + if row == 3 { i * 52 } else { 0 }, 98 + row * 56, if row == 3 { 146 } else { 94 }, 32)
@@ -574,7 +722,7 @@ impl Native for Welcome {
             1 => {
                 head(c, "How should it look?", "Click one: it changes at once.");
                 if self.thumbs.is_empty() {
-                    self.thumbs = LOOKS.iter().map(|k| wallpaper("hills", k, 174, 96)).collect();
+                    self.thumbs = LOOKS.iter().map(|k| wallpaper("hills", k, 132, 66)).collect();
                 }
                 for (i, k) in LOOKS.iter().enumerate() {
                     let q = Welcome::thumb(i as i32).shift(r.x, r.y);
@@ -584,16 +732,16 @@ impl Native for Welcome {
                     let cut = c.corners(q, corner(q));
                     let q = q.inset(3);
                     c.fill(q, k.panel);
-                    c.blit(&self.thumbs[i].px, 174, 96, q.x, q.y);
-                    c.fill(Rect::new(q.x, q.y, 12, 96), k.panel);
-                    c.fill(Rect::new(q.x + 3, q.y + 4, 6, 6), k.accent);
-                    let w = Rect::new(q.x + 44, q.y + 20, 96, 56);
+                    c.blit(&self.thumbs[i].px, 132, 66, q.x, q.y);
+                    c.fill(Rect::new(q.x, q.y, 10, 66), k.panel);
+                    c.fill(Rect::new(q.x + 2, q.y + 3, 6, 6), k.accent);
+                    let w = Rect::new(q.x + 32, q.y + 12, 78, 44);
                     c.fill(w.shift(3, 3), k.line);
                     c.fill(w, k.line);
                     c.fill(w.inset(1), k.panel);
-                    c.fill(Rect::new(w.x + 1, w.y + 1, w.w - 2, 11), k.accent);
-                    for (n, wide) in [62, 78, 40].into_iter().enumerate() {
-                        c.fill(Rect::new(w.x + 8, w.y + 20 + n as i32 * 9, wide, 3), if n == 0 { k.text } else { k.dim });
+                    c.fill(Rect::new(w.x + 1, w.y + 1, w.w - 2, 9), k.accent);
+                    for (n, wide) in [46, 60, 32].into_iter().enumerate() {
+                        c.fill(Rect::new(w.x + 8, w.y + 16 + n as i32 * 8, wide, 2), if n == 0 { k.text } else { k.dim });
                     }
                     c.text_center(Rect::new(q.x, q.bottom() - 21, q.w, 18), k.name, k.text);
                     c.cut(&cut, ring);
@@ -1263,15 +1411,20 @@ mod tests {
             assert!(v.first().is_some_and(|i| TOPICS[*i].title == want), "{}: {:?}", q, v.iter().map(|i| TOPICS[*i].title).collect::<Vec<_>>());
         }
         assert_eq!(topics("").len(), TOPICS.len());
+        // every topic is in one chapter, and only there
+        assert_eq!(contents().len(), TOPICS.len() + CHAPTERS.len());
+        assert!((0..TOPICS.len()).all(|i| contents().iter().filter(|t| **t == Ok(i)).count() == 1));
+        assert!(HINTS_FOR.iter().all(|h| TOPICS.iter().any(|t| t.title == h.2)));
+        assert_eq!(TOPICS[13].title, "Move windows and make them larger");
         assert!(topics("xyzzy").is_empty());
     }
 
     #[test]
     fn everything_help_starts_is_there() {
         let own: Vec<&str> = crate::natives::TABLE.lines().map(|l| l.split('|').next().unwrap()).collect();
-        let others = ["Trash", "Video", "Print", "USB", "Shutdown", "Lock", "Backup", "Terminal"];
+        let others = ["Video", "Print", "USB", "Shutdown", "Lock", "Backup", "Terminal", "Battery"];
         let ok = |id: &str| own.contains(&id) || others.contains(&id) || id.starts_with("Settings:");
-        for t in &TOPICS {
+        for t in TOPICS {
             assert!(t.go.iter().all(|g| ok(g.1)), "{}", t.title);
             // it fits into the window
             assert!(wrap(t.text, 720 - HELP_W - 50).len() * 18 <= 470 - 98 - 60 - 36 * t.go.len().saturating_sub(1), "{}", t.title);

@@ -348,8 +348,11 @@ no X or Wayland.
   search in Programs that also finds settings, files, answers and works out
   sums, Get Programs (graphical programs from Debian, `usr/share/kilobyte/shop.tsv`),
   notes with buttons ("Put back" after throwing something away), sticky notes,
-  night light, and a cat, if you like (`megabyte/src/easy.rs`).
-- **Settings** has pages of its own; what is only about the text-mode desktop
+  night light, tips, and a cat, if you like (`megabyte/src/easy.rs`). To Do, Journal,
+  Weather, Converter, World Clock, Flashcards, Piano, Recorder, Breathe, the Trash
+  (`more.rs`) and games (`play.rs`).
+- **Settings** has pages of its own (`megabyte/src/tune.rs`: mouse, messages, clock, night
+  light, dock, typing, brightness, start afresh); what is only about the text-mode desktop
   (colour theme, console font, character pointer, block pictures) is not there.
   The programs' questions become pages with cards (`megabyte/src/page.rs`).
 - **Wallpapers** in large pixels or in the screen's full resolution
