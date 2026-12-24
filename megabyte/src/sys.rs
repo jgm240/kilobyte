@@ -368,7 +368,10 @@ extern "C" {
 }
 
 pub fn now() -> Tm {
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    at(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64))
+}
+/// A time (seconds since 1970) as the clocks here show it.
+pub fn at(t: i64) -> Tm {
     let mut tm = Tm::default();
     unsafe {
         tzset();

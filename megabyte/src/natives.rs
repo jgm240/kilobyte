@@ -72,6 +72,8 @@ pub trait Native {
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look);
     /// These say whether it has to be drawn again.
     fn key(&mut self, k: &Key) -> bool;
+    /// A key was let go; None: all of them, somebody else has the keyboard now.
+    fn released(&mut self, _: Sym) {}
     /// `x`, `y` from its top left corner; `r` is its size.
     fn mouse(&mut self, m: Mouse, x: i32, y: i32, r: Rect) -> bool;
     fn tick(&mut self) -> bool {
@@ -116,6 +118,10 @@ pub trait Native {
     /// What it shows, as text (for the tests).
     fn dump(&self) -> String {
         String::new()
+    }
+    /// The process it shows, if it is one of another program.
+    fn process(&self) -> Option<u32> {
+        None
     }
     /// The folder or file it shows, to find it again.
     fn shows(&self) -> Option<PathBuf> {
@@ -173,6 +179,10 @@ mb:cards|accessories|Flashcards|Learn words, or anything with question and answe
 mb:piano|media|Piano|Play with the mouse or the keyboard; it teaches four songs|Pi|M
 mb:recorder|media|Recorder|Record your voice|Re|M
 mb:breathe|accessories|Breathe|A quiet minute|Br|S
+mb:rewind|main|Rewind|Your files as they were an hour, a day or a month ago|«R|L
+mb:phone|main|From My Phone|Photos and files from your phone, and to it|Ph|M
+mb:visit|internet|Visit Somebody|Your pet goes to another Megabyte computer, with a few words from you|Vi|M
+mb:maker|games|Build a Game|Draw somebody, put blocks where they belong, press Play|BG|L
 mb:puzzle|games|Picture Puzzle|Slide the pieces until the picture is whole|PP|M
 mb:merge|games|Merge|Push numbers together until they are huge|2^|M
 mb:bricks|games|Bricks|A ball, a bat and a wall|==|M
@@ -302,6 +312,10 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:piano" => Box::new(more::Piano::new()),
         "mb:recorder" => Box::new(more::Recorder::new()),
         "mb:breathe" => Box::new(more::Breathe::new()),
+        "mb:rewind" => Box::new(crate::rewind::Rewind::new(path)),
+        "mb:phone" => Box::new(crate::phone::Phone::new(path)),
+        "mb:maker" => Box::new(crate::maker::Maker::new(path)),
+        "mb:visit" => Box::new(crate::visit::Visit::new(settings)),
         "mb:puzzle" => Box::new(play::Puzzle::new(3, sys::now().day as usize)),
         "mb:merge" => Box::new(play::Merge::new()),
         "mb:bricks" => Box::new(play::Bricks::new()),
@@ -567,6 +581,8 @@ impl Files {
                     }
                 }
             }
+            "earlier" => self.asks.extend(files.into_iter().take(1).map(|f| Ask::With("mb:rewind", f))),
+            "phone" => self.asks.extend(files.into_iter().filter(|f| f.is_file()).map(|f| Ask::With("mb:phone", f))),
             "trash" if !files.is_empty() => self.asks.push(Ask::Discard(files)),
             "rename" => {
                 if let Some(e) = self.sel.first().and_then(|i| self.list.get(*i)) {
@@ -776,7 +792,7 @@ impl Native for Files {
                     if self.sel.is_empty() {
                         v.extend([item("New folder", "folder"), item(if self.hidden { "Hide hidden files" } else { "Show hidden files" }, "hidden")]);
                     } else {
-                        v.extend([item("Open", "open"), item("Open with…", "with"), item("Copy", "copy"), item("Cut", "cut"), item("Rename", "rename"), item("Throw away", "trash")]);
+                        v.extend([item("Open", "open"), item("Open with…", "with"), item("Copy", "copy"), item("Cut", "cut"), item("Rename", "rename"), item("Throw away", "trash"), item("Earlier versions…", "earlier"), item("Send to my phone", "phone")]);
                     }
                     if self.held.is_some() {
                         v.push(item("Paste", "paste"));
@@ -1854,4 +1870,17 @@ mod tests {
             n.tick();
         }
     }
+}
+
+/// (HOME is one for the whole process: a test that needs it has it alone, and empty.)
+#[cfg(test)]
+pub fn tests_home() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let home = std::env::temp_dir().join(format!("mb-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join("Desktop/Folder")).unwrap();
+    std::env::set_var("HOME", &home);
+    std::env::remove_var("XDG_CONFIG_HOME");
+    one
 }

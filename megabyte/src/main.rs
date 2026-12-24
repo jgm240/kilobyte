@@ -22,16 +22,23 @@ mod games;
 mod gfx;
 mod icons;
 mod json;
+mod inside;
 mod keys;
+mod living;
 mod lock;
 mod look;
+mod maker;
 mod more;
 mod natives;
 mod office;
 mod pets;
+mod phone;
+mod visit;
 mod voice;
 mod play;
 mod png;
+mod qr;
+mod rewind;
 mod splash;
 mod sys;
 mod talk;
@@ -318,6 +325,12 @@ fn script(text: &str) -> i32 {
                 let began = Instant::now();
                 let c = match kind {
                     "wall" => fine::paint(name, &l, w, h),
+                    // (living/MONTH/SKY, and the time in minutes)
+                    n if n.starts_with("living/") => {
+                        let v: Vec<&str> = n.split('/').collect();
+                        let m = living::Moment::at((t * 10.0) as i32, v[1].parse().unwrap_or(6), 15);
+                        Some(living::paint(w, h, &m, &living::Air::of(living::named(v[2]).unwrap_or(more::Sky::Sun), 5.0, &m)))
+                    }
                     "pixels" => Some(look::wallpaper(name, &l, w, h)),
                     "saver" => {
                         let mut s = three::Scene::new(w, h);

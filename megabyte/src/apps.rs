@@ -35,7 +35,8 @@ pub fn draw_tools(c: &mut Canvas, r: Rect, labels: &[&str], y: i32, l: &Look, on
     }
 }
 pub fn tool_at(labels: &[&str], y: i32, x: i32, my: i32) -> Option<usize> {
-    tools(labels, 8, y).iter().position(|q| q.contains(x, my))
+    // (a gap between them is no button)
+    tools(labels, 8, y).iter().position(|q| q.contains(x, my)).filter(|i| !labels[*i].is_empty())
 }
 
 /// A question over a program: what it is about, and the form.

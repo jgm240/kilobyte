@@ -674,7 +674,7 @@ fn report(t: &str) -> Option<Report> {
     Some(Report { place: l[0].into(), what: what.trim().into(), degrees: degrees.into(), more: l.get(2).unwrap_or(&"").to_string(), days: days.collect() })
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Sky {
+pub enum Sky {
     Sun,
     Some,
     Cloud,
@@ -682,6 +682,12 @@ enum Sky {
     Snow,
     Storm,
     Fog,
+}
+/// The weather now, as far as it is known, and the degrees (Celsius).
+pub fn weather_now() -> Option<(Sky, f32)> {
+    let r = kilobyte_setting("tiles/weather").as_deref().and_then(report)?;
+    let n: f32 = r.degrees.trim_end_matches(|c: char| !c.is_ascii_digit()).parse().ok()?;
+    Some((sky_for(&r.what), if r.degrees.ends_with('F') { (n - 32.0) / 1.8 } else { n }))
 }
 fn sky_for(t: &str) -> Sky {
     let t = t.to_lowercase();

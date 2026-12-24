@@ -1302,7 +1302,7 @@ impl Sudoku {
                     (self.v[self.cur], self.notes[self.cur]) = (self.right[self.cur], 0);
                 }
             }
-            i => *self = Sudoku::new(i - 4),
+            i => *self = Sudoku::new(i.saturating_sub(4)),
         }
     }
     fn digits(r: Rect) -> impl Iterator<Item = (Rect, u8)> {

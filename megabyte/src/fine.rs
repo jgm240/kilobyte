@@ -82,6 +82,10 @@ fn ridge(x: f32, seed: i32) -> f32 {
 
 /// What a wallpaper of this name looks like at `w` x `h`, or None: there is none.
 pub fn paint(name: &str, l: &Look, w: i32, h: i32) -> Option<Canvas> {
+    if name == "living" {
+        // (it is one of large pixels)
+        return Some(crate::living::now(w, h, ""));
+    }
     let mut c = Canvas::new(w, h);
     let wide = w as f32 / h.max(1) as f32;
     let one = 1.0 / h.max(1) as f32;

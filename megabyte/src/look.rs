@@ -129,8 +129,9 @@ pub fn category_colour(cat: &str) -> Color {
     }
 }
 
-pub const WALLPAPERS: [(&str, &str); 24] = [
-    ("hills", "Hills"), ("mountains", "Mountains"), ("beach", "Beach"), ("forest", "Forest"), ("meadow", "Meadow"), ("desert", "Desert"),
+pub const WALLPAPERS: [(&str, &str); 25] = [
+    ("living", "Living valley"),
+        ("hills", "Hills"), ("mountains", "Mountains"), ("beach", "Beach"), ("forest", "Forest"), ("meadow", "Meadow"), ("desert", "Desert"),
     ("balloons", "Balloons"), ("sky", "Sky"), ("aurora", "Northern lights"), ("underwater", "Under water"), ("space", "Space"), ("city", "City at night"),
     ("gadgets", "Everything flies"), ("floppies", "Floppy disks"), ("sticks", "Flash drives"), ("drives", "Hard drives"), ("ssds", "SSDs"), ("discs", "Discs"),
     ("cassettes", "Cassettes"), ("circuit", "Circuit"), ("grid", "Neon grid"), ("blocks", "Blocks"), ("weave", "Weave"), ("plain", "Plain"),
@@ -234,7 +235,7 @@ pub fn hash(x: i32, y: i32) -> u32 {
 }
 
 /// Whole numbers in, a hilly line out (0..1024), without floating point noise.
-fn ridge(x: i32, step: i32, seed: i32) -> i32 {
+pub fn ridge(x: i32, step: i32, seed: i32) -> i32 {
     let step = step.max(1);
     let (i, f) = (x.div_euclid(step), x.rem_euclid(step));
     let v = |i: i32| (hash(i, seed) & 1023) as i32;
@@ -284,6 +285,9 @@ fn hill(c: &mut Canvas, base: i32, high: i32, step: i32, seed: i32, col: Color, 
 
 /// The wallpaper `name`, drawn with pixels twice as large.
 pub fn wallpaper(name: &str, l: &Look, w: i32, h: i32) -> Canvas {
+    if name == "living" {
+        return crate::living::now(w, h, "");
+    }
     if !matches!(name, "hills" | "city" | "sky" | "blocks" | "weave" | "plain") {
         if let Some(c) = crate::fine::pixels(name, l, w, h) {
             return c;

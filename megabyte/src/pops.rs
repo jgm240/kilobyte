@@ -672,6 +672,9 @@ impl Desk {
     }
     fn pet_at(&self, x: i32, y: i32) -> Option<usize> {
         self.pets.iter().rposition(|p| {
+            if p.gone {
+                return false;
+            }
             let z = self.layer(p);
             p.place().contains(x, y) && (z == usize::MAX || !self.rail_box().contains(x, y) && !self.windows.iter().skip(z).any(|w| self.visible(w) && w.part(x, y).is_some()))
         })
@@ -680,6 +683,16 @@ impl Desk {
         if b == 3 {
             let mut v: Vec<(String, Do)> = self.pets[i].menu().into_iter().map(|(t, w)| (t, Do::Pet(i, w))).collect();
             v.push(("Change your pet…".into(), Do::Start("Settings:Pet".into())));
+            if self.pets[i].guest.is_some() {
+                // (somebody else's: nothing to change about it)
+                v.truncate(v.len() - 1);
+                v.push(("Go home now".into(), Do::Pet(i, "home")));
+                if let Some(f) = self.pets[i].guest.as_ref().and_then(|g| g.file.clone()) {
+                    v.push(("Take what it brought".into(), Do::Take(f)));
+                }
+                return self.open_menu(v, self.pointer.0, self.pointer.1);
+            }
+            v.push(("Visit somebody…".into(), Do::Start("mb:visit".into())));
             v.push(("Send home".into(), Do::Set("cat", "0")));
             return self.open_menu(v, self.pointer.0, self.pointer.1);
         }
@@ -786,13 +799,18 @@ impl Desk {
         let bottom = self.windows.iter().rposition(|w| !w.minimised && w.space == space && w.rect.inset(crate::gfx::radius().max(2)).and(clip) == clip);
         if bottom.is_none() {
             c.blit(&self.wall.px, self.wall.w, self.wall.h, 0, 0);
+            if let Some(f) = self.valley.as_ref().and_then(|v| v.falling.as_ref()) {
+                f.draw(c);
+            }
             self.draw_desktop(c, &l);
         }
         let hover = self.hover_part;
+        let snow: HashMap<u32, i32> = self.windows.iter().map(|w| (w.id, self.snow_on(w.id))).collect();
         let layers: Vec<usize> = self.pets.iter().map(|p| self.layer(p)).collect();
         for (i, w) in self.windows.iter_mut().enumerate().skip(bottom.unwrap_or(0)).filter(|(_, w)| !w.minimised && w.space == space) {
             let on = Some(w.id) == self.focus;
             w.draw(c, &l, &self.theme, on, hover.filter(|(id, _)| *id == w.id).map(|(_, p)| p));
+            living::cover(c, w.rect, snow[&w.id], w.id as i32);
             self.pets.iter().zip(&layers).filter(|(_, z)| **z == i + 1).for_each(|(p, _)| p.draw(c, &l));
         }
         if let Some(r) = self.snap {
@@ -804,6 +822,7 @@ impl Desk {
             self.draw_rail(c, &l);
         }
         self.pets.iter().zip(&layers).filter(|(_, z)| **z == usize::MAX).for_each(|(p, _)| p.draw(c, &l));
+        self.draw_inside(c, &l);
         if let Some(r) = self.pop_rect() {
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
                 c.shadow(r, corner(r), SHADOW, l.line);
@@ -865,6 +884,7 @@ impl Desk {
                 c.text(x, y, t, if on { l.on_accent } else { 0xffffff });
             }
         }
+        self.draw_prints(c);
         self.pets.iter().filter(|k| self.layer(k) == 0).for_each(|k| k.draw(c, l));
         // the weather and the news
         let a = self.work();
@@ -1279,18 +1299,10 @@ impl Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    /// (HOME is one for the whole process.)
-    static ONE: Mutex<()> = Mutex::new(());
 
     fn desk(w: i32, h: i32) -> (Desk, std::sync::MutexGuard<'static, ()>) {
-        let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let home = std::env::temp_dir().join(format!("mb-home-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join("Desktop/Folder")).unwrap();
-        std::env::set_var("HOME", &home);
-        std::env::remove_var("XDG_CONFIG_HOME");
+        let one = crate::natives::tests_home();
+        let home = home();
         let mut d = Desk::new(w, h, home.join("sock"));
         d.kilobyte = false;
         d.tick();
@@ -1568,6 +1580,91 @@ mod tests {
         }
         d.change("night", "1");
         assert!(d.warm == 2 && d.wants.contains(&Want::Warm(2)));
+    }
+
+    #[test]
+    fn snow_lies_down_and_animals_leave_their_prints() {
+        let (mut d, _one) = desk(1280, 800);
+        d.change("living_sky", "snow");
+        d.change("wallpaper", "living");
+        assert!(d.valley.as_ref().is_some_and(|v| v.falling.is_some() && v.air.white == 1.0));
+        d.start("mb:calc");
+        d.windows[0].place(Rect::new(400, 300, 300, 300));
+        d.change("cat", "1");
+        let id = d.windows[0].id;
+        let end = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < end {
+            d.tick();
+            d.compose();
+        }
+        // half a minute later
+        let v = d.valley.as_mut().unwrap();
+        v.next = Instant::now();
+        if let Some(t) = Instant::now().checked_sub(Duration::from_secs(100)) {
+            v.snow.get_mut(&id).unwrap().since = t;
+            d.tick();
+            d.compose();
+            assert_eq!(d.snow_on(id), 7);
+            assert!(crate::gfx::luma(d.canvas.get(550, 297) & 0xffffff) > 200);
+            // shaken off
+            d.windows[0].place(Rect::new(420, 300, 300, 300));
+            d.valley.as_mut().unwrap().next = Instant::now();
+            d.tick();
+            assert_eq!(d.snow_on(id), 0);
+        }
+        d.change("living_sky", "sun");
+        assert!(d.valley.as_ref().is_some_and(|v| v.falling.is_none()));
+        d.change("wallpaper", "hills");
+        assert!(d.valley.is_none());
+        d.compose();
+    }
+
+    #[test]
+    fn guests_come_bring_something_and_go() {
+        let (mut d, _one) = desk(1280, 800);
+        let t = crate::visit::Traveller { kind: "duck".into(), coat: 1, name: "Quax".into(), size: 4 };
+        let g = pets::Guest { visit: "v".into(), from: "x".into(), who: "Ann".into(), file: None, until: Instant::now() + Duration::from_secs(99), strokes: 0, treats: 0 };
+        d.pets.push(Pet::guest(&t, &d.settings, g).unwrap());
+        d.pets[0].tell("Hello!");
+        let end = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < end { d.tick(); d.compose(); }
+        let q = d.pets[0].place();
+        click(&mut d, q.x + q.w / 2, q.y + q.h / 2, 1);
+        assert_eq!(d.pets[0].guest.as_ref().unwrap().strokes, 1);
+        // one's own animals may change, the guest stays
+        d.change("cat", "1");
+        assert_eq!(d.pets.len(), 2);
+        d.change("cat", "0");
+        assert_eq!(d.pets.len(), 1);
+        d.act(Do::Pet(0, "home"));
+        let end = Instant::now() + Duration::from_secs(12);
+        while !d.pets.is_empty() && Instant::now() < end { d.tick(); d.compose(); std::thread::sleep(Duration::from_millis(5)); }
+        assert!(d.pets.is_empty());
+    }
+
+    #[test]
+    fn one_can_look_inside() {
+        let (mut d, _one) = desk(1280, 800);
+        d.start("mb:calc");
+        d.open_term("Terminal", "Terminal", "M", &["sleep".into(), "20".into()], None);
+        let key_i = Key { sym: Sym::Char('i'), mods: SUPER, repeat: false };
+        d.input(Input::Key(key_i));
+        let id = d.focus.unwrap();
+        let n = d.inside.as_ref().unwrap().all[&id].clone();
+        assert!(n.command.contains("sleep") && d.inside.as_ref().unwrap().desk.is_some(), "{:?}", n);
+        d.compose();
+        std::thread::sleep(Duration::from_millis(950));
+        d.tick();
+        d.compose();
+        key(&mut d, "a");
+        assert!(d.inside.is_none());
+        // held down: gone when it is let go
+        d.input(Input::Key(key_i));
+        d.input(Input::Released(Sym::Char('i')));
+        assert!(d.inside.is_some());
+        d.input(Input::Key(Key { repeat: true, ..key_i }));
+        d.input(Input::Released(Sym::Char('i')));
+        assert!(d.inside.is_none());
     }
 
     #[test]

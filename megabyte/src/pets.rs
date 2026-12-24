@@ -720,7 +720,24 @@ enum Mood {
     Climb,
     Fall,
 }
+/// An animal of somebody else's.
+pub struct Guest {
+    pub visit: String,
+    pub from: String,
+    pub who: String,
+    /// What it brought, until it is taken.
+    pub file: Option<std::path::PathBuf>,
+    pub until: Instant,
+    pub strokes: i64,
+    pub treats: i64,
+}
 pub struct Pet {
+    pub guest: Option<Guest>,
+    /// It is visiting somebody: which visit, since when.
+    pub out: Option<(String, Instant)>,
+    /// On its way to the edge of the screen, and over it.
+    leaving: bool,
+    pub gone: bool,
     kind: &'static Kind,
     coat: usize,
     pub name: String,
@@ -783,6 +800,12 @@ pub fn of(s: &Settings) -> Vec<Pet> {
 const FALLS: i32 = 7;
 const BITES: i32 = 4;
 
+/// One's own (first) animal, for a journey.
+pub fn traveller(s: &Settings) -> Option<crate::visit::Traveller> {
+    let p = of(s).into_iter().next()?;
+    Some(crate::visit::Traveller { kind: p.kind.id.into(), coat: p.coat, name: p.name, size: p.size })
+}
+
 /// What it said lately is not said again so soon.
 const REMEMBERS: usize = 40;
 
@@ -791,12 +814,55 @@ impl Pet {
         let now = Instant::now();
         let size = s.int("pet_size", 4).clamp(2, 6);
         let mut p = Pet {
+            guest: None, out: None, leaving: false, gone: false,
             kind, coat, name, size, temper: s.int("pet_temper", 1).clamp(0, 2) as usize, talks: s.int("pet_talk", 1).clamp(0, 2) as usize, follows: s.int("pet_follow", 0) == 1, sounds: s.int("pet_sound", 0) == 1, climbs: s.int("pet_climb", 1) == 1,
             world: World::default(), on: On::Ground, x: [0.55, 0.25, 0.8][i % 3], at: (0.0, 0.0), n: size, plan: None, ladder: None, speed: (0.0, 0.0), from: (0.0, None), dropped: false,
             right: i == 1, mood: Mood::Sit, until: now + Duration::from_secs(4 + 2 * i as u64), next: now, step: 0, says: None, speak_at: now, last: vec![], ball: 0.5, meal: 0, strokes: 0, dice: Dice::new(),
         };
         p.speak_later();
         p
+    }
+    /// Somebody else's animal comes in at the edge.
+    pub fn guest(t: &crate::visit::Traveller, s: &Settings, g: Guest) -> Option<Pet> {
+        let kind = KINDS.iter().find(|k| k.id == t.kind)?;
+        let mut p = Pet::new(kind, t.coat, t.name.clone(), s, 1);
+        (p.size, p.n, p.guest) = (t.size.clamp(2, 6), t.size.clamp(2, 6), Some(g));
+        p.enter();
+        Some(p)
+    }
+    fn enter(&mut self) {
+        let left = self.dice.roll(2) == 0;
+        (self.on, self.x, self.right) = (On::Ground, if left { 0.0 } else { 1.0 }, left);
+        (self.leaving, self.gone, self.plan, self.ladder) = (false, false, None, None);
+        self.mood(Mood::Walk, 7);
+    }
+    /// To the edge of the screen and away (on this visit, or home).
+    pub fn leave(&mut self, visit: Option<String>) {
+        if let Some(v) = visit {
+            self.out = Some((v, Instant::now()));
+        }
+        if !self.leaving {
+            self.leaving = true;
+            self.right = self.x > 0.5;
+        }
+    }
+    pub fn come_home(&mut self) {
+        self.out = None;
+        self.enter();
+    }
+    /// Its name; a guest also says where it lives.
+    fn called(&self) -> String {
+        self.guest.as_ref().map_or(self.name.clone(), |g| format!("{}, {}'s", self.name, g.who))
+    }
+    /// Words of its own.
+    pub fn tell(&mut self, t: &str) {
+        let words = t.split(' ').count() as u64;
+        self.says = Some((wrap(t, 240), Instant::now() + Duration::from_millis(5000 + 400 * words)));
+        self.speak_later();
+    }
+    /// Where it puts its foot down, when it walks on the ground.
+    pub fn treads(&self) -> Option<i32> {
+        (self.on == On::Ground && !self.gone && matches!(self.mood, Mood::Walk | Mood::Go | Mood::Play)).then_some(self.at.0 as i32)
     }
     fn speak_later(&mut self) {
         let wait = [1 << 30, 150, 40][self.talks] + self.dice.roll([1, 200, 50][self.talks]) as u64;
@@ -854,6 +920,14 @@ impl Pet {
     /// Something is done with it: "stroke", "treat", "play", "tip", "talk", "climb", "sleep".
     pub fn act(&mut self, what: &str) {
         let k = self.kind;
+        if let Some(g) = &mut self.guest {
+            match what {
+                "treat" => g.treats += 1,
+                "stroke" => g.strokes += 1,
+                "home" => return self.leave(None),
+                _ => {}
+            }
+        }
         // (nobody is called away from the table)
         let eats = self.mood == Mood::Eat && what != "treat";
         match what {
@@ -1097,7 +1171,7 @@ impl Pet {
     fn bubble(&self) -> Option<Rect> {
         let (lines, _) = self.says.as_ref()?;
         let (a, q, feet) = (self.world.a, self.place(), self.at.1 as i32);
-        let w = lines.iter().map(|t| text_width(t)).max().unwrap_or(0).max(text_width(&self.name)) + 24;
+        let w = lines.iter().map(|t| text_width(t)).max().unwrap_or(0).max(text_width(&self.called())) + 24;
         let h = 17 * lines.len() as i32 + 32;
         let y = feet - 18 * self.n - h - 4;
         let mut b = Rect::new((q.x + q.w / 2 - w / 2).clamp(a.x + 6, (a.right() - w - 8).max(a.x + 6)), y, w, h);
@@ -1178,6 +1252,9 @@ impl Pet {
     /// Whether it looks different now. `away`: nobody has touched anything for
     /// a while; `pointer`: where that is; `quiet`: it should not begin to talk.
     pub fn tick(&mut self, away: bool, pointer: (i32, i32), quiet: bool) -> bool {
+        if self.gone {
+            return false;
+        }
         let now = Instant::now();
         let mut new = false;
         // a ladder nobody needs any more
@@ -1221,6 +1298,24 @@ impl Pet {
             }
         }
         // (what it stood on may be gone while it falls)
+        if self.leaving && !self.busy() {
+            if self.on != On::Ground {
+                self.fall((0.0, -8.0), false);
+                self.from.1 = Some(self.on);
+                return true;
+            }
+            // straight to the edge
+            let far = 11.0 * quick.max(0.8) / self.world.perch(On::Ground, self.size).map_or(800.0, |p| p.span());
+            self.mood = Mood::Walk;
+            self.next = now + Duration::from_millis(110);
+            self.step += 1;
+            self.x += if self.right { far } else { -far };
+            if !(0.0..=1.0).contains(&self.x) {
+                self.x = self.x.clamp(0.0, 1.0);
+                (self.gone, self.says) = (true, None);
+            }
+            return true;
+        }
         let Some(here) = self.world.perch(self.on, self.size).or_else(|| self.world.perch(On::Ground, self.size)) else { return new };
         // towards the pointer, when that is near
         let to = here.part(pointer.0 as f32);
@@ -1376,7 +1471,7 @@ impl Pet {
 
     pub fn draw(&self, c: &mut Canvas, l: &Look) {
         let q = self.place();
-        if !self.room().hits(c.clip()) {
+        if self.gone || !self.room().hits(c.clip()) {
             return;
         }
         let (n, feet) = (self.n, self.at.1 as i32);
@@ -1444,7 +1539,7 @@ impl Pet {
                     c.fill(Rect::new(x - 5 + i, b.bottom() - 1 + i, 11 - 2 * i, 1), l.panel);
                 }
             }
-            c.text(b.x + 12, b.y + 7, &self.name, l.accent);
+            c.text(b.x + 12, b.y + 7, &self.called(), l.accent);
             for (i, t) in lines.iter().enumerate() {
                 c.text(b.x + 12, b.y + 24 + 17 * i as i32, t, l.text);
             }
@@ -1454,13 +1549,14 @@ impl Pet {
 
 // --- their page in Settings -----------------------------------------------------------------------------------
 type Row = (&'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
-const ROWS: [Row; 8] = [
+const ROWS: [Row; 9] = [
     ("pet_size", "How large", "4", &[("2", "Tiny"), ("3", "Small"), ("4", "Medium"), ("6", "Large")]),
     ("pet_temper", "Temperament", "1", &[("0", "Sleepy"), ("1", "As it comes"), ("2", "Lively")]),
     ("pet_talk", "Says something", "1", &[("0", "When stroked"), ("1", "Now and then"), ("2", "Often")]),
     ("pet_friends", "Friends", "0", &[("0", "None"), ("1", "One"), ("2", "Two")]),
     ("pet_climb", "Climbs on windows", "1", &[("0", "No"), ("1", "Yes")]),
     ("pet_follow", "Comes to the pointer", "0", &[("0", "No"), ("1", "Yes")]),
+    ("pet_visits", "Visits", "0", &[("0", "Off"), ("1", "On")]),
     ("pet_sound", "Sounds", "0", &[("0", "Off"), ("1", "On")]),
     ("", "", "", &[]),
 ];

@@ -579,6 +579,9 @@ impl Native for XApp {
         let _ = x.flush();
         false
     }
+    fn process(&self) -> Option<u32> {
+        self.child.as_ref().map(|c| c.id())
+    }
     fn lively(&self) -> bool {
         self.changed || matches!(self.state, State::Server(_))
     }

@@ -657,6 +657,13 @@ pub fn noise(what: &str) -> Vec<u8> {
             (x, 0.3)
         }
         "step" => (struck(&[(560.0 * k, 0.009, 0.8), (1310.0 * k, 0.005, 0.5)], 0.05, 0.4, &mut r), 0.13),
+        // (two short tones, the second higher)
+        "coin" => {
+            let mut x = struck(&[(1175.0 * k, 0.03, 0.5), (2350.0 * k, 0.015, 0.2)], 0.0, 0.0, &mut r);
+            let y = struck(&[(1760.0 * k, 0.07, 0.5), (3520.0 * k, 0.03, 0.15)], 0.0, 0.0, &mut r);
+            put(&mut x, 0.06, &y, 1.0);
+            (x, 0.2)
+        }
         "ball" => (struck(&[(150.0 * k, 0.03, 1.0), (310.0 * k, 0.018, 0.4), (820.0 * k, 0.006, 0.25)], 0.5, 0.2, &mut r), 0.26),
         _ => (stamp(&mut r), 0.38),
     };
@@ -712,7 +719,7 @@ mod tests {
                 assert_ne!(voice(k.id, what), { std::thread::sleep(std::time::Duration::from_millis(2)); voice(k.id, what) });
             }
         }
-        for n in ["wood", "step", "ball", "land"] {
+        for n in ["wood", "step", "ball", "land", "coin"] {
             let x = samples(&noise(n));
             assert!(power(&x) > 0.001 && x.len() < RATE, "{}", n);
         }

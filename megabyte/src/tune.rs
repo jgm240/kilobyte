@@ -70,6 +70,8 @@ pub const TABS: &[Tab] = &[
     Tab { id: "Desk", title: "Desktop and windows", help: "Icons, a changing wallpaper, windows", rows: &[
         row("desk_icons", "My files, Trash and Help", "Their pictures on the desktop", "1", Switch),
         row("shuffle", "Change the wallpaper by itself", "Another one of the scenes", "0", Choice(&[("0", "Never"), ("day", "Daily"), ("hour", "Hourly"), ("ten", "10 min")])),
+        row("living_sky", "Weather in the living valley", "The wallpaper Living valley: as outside, or as you like it", "auto", Choice(&[("auto", "As outside"), ("sun", "Sun"), ("rain", "Rain"), ("snow", "Snow"), ("fog", "Fog")])),
+        row("rewind", "Keep versions of my files", "For Rewind: Documents, Desktop and Pictures, once an hour", "1", Switch),
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
         row("shadows", "Shadows", "Under windows and menus", "1", Switch),
         row("first", "Programs opens with", "", "start", Choice(&[("start", "Start here"), ("all", "All programs")])),

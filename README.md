@@ -357,6 +357,19 @@ no X or Wayland.
   ladders to climb onto windows and into the dock, rides along when a window is moved
   and falls when it is closed. Their voices are synthesized each time anew, folds, breath
   and mouth (`megabyte/src/voice.rs`); there are no recordings.
+- **Rewind** (`rewind.rs`): Documents, Desktop and Pictures as they were an hour, a
+  day or a month ago. Versions are kept by themselves, once an hour in which something
+  changed; the days of the encrypted Backup can be looked at, too.
+- **Living valley** (`living.rs`): a wallpaper that follows the time of day, the season,
+  the moon and the weather outside. Snow lies down on the windows.
+- **Pet visits** (`visit.rs`, off at first): a pet walks to another Megabyte computer in the
+  same network, with a few words and a file. UDP port 47475 finds them; nothing
+  leaves the network.
+- **From My Phone** (`phone.rs`, `qr.rs`): photos and files from a phone and to it, over a
+  small web page that exists only while the window is open, behind a QR code.
+- **Build a Game** (`maker.rs`): draw a hero, place blocks, press Play.
+- **See inside** (Super+I, `inside.rs`): which process every window is, its memory, its
+  open files and its connections.
 - **Your own picture** (`megabyte/src/face.rs`) for the lock screen and Programs:
   ready-made, drawn on a grid, or cut from a photo (also saved as `~/.face`).
 - **Settings** has pages of its own (`megabyte/src/tune.rs`: mouse, messages, clock, night

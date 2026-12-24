@@ -20,7 +20,7 @@ const FBIOGET_VSCREENINFO: u64 = 0x4600;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Input {
     Key(Key),
-    /// A key let go (only the modifiers are of interest).
+    /// A key let go (games want to know; a letter is always the small one).
     Released(Sym),
     /// The pointer is here now.
     Move(i32, i32),
@@ -479,6 +479,12 @@ impl Inputs {
             return;
         }
         if v == 0 {
+            if !self.map.is_caps(code) && code != 69 {
+                let sym = self.map.sym(code, 0, false, self.num);
+                if !matches!(sym, Sym::None | Sym::Dead(_)) {
+                    out.push(Input::Released(sym));
+                }
+            }
             return;
         }
         if self.map.is_caps(code) {
@@ -670,7 +676,7 @@ mod tests {
         let mut d = dev(Kind::Relative);
         let e = feed(&mut i, &mut d, &[(1, 42, 1), (1, 30, 1), (1, 30, 0), (1, 42, 0), (1, 30, 1), (1, 103, 2)]);
         let k = |sym, mods, repeat| Input::Key(Key { sym, mods, repeat });
-        assert_eq!(e, [k(Sym::Char('A'), SHIFT, false), Input::Released(Sym::None), k(Sym::Char('a'), 0, false), k(Sym::Up, 0, true)]);
+        assert_eq!(e, [k(Sym::Char('A'), SHIFT, false), Input::Released(Sym::Char('a')), Input::Released(Sym::None), k(Sym::Char('a'), 0, false), k(Sym::Up, 0, true)]);
         i.dead = Some('"');
         let e = feed(&mut i, &mut d, &[(1, 22, 1)]);
         assert_eq!(e, [k(Sym::Char('ü'), 0, false)]);

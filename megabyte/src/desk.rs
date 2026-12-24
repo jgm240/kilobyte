@@ -3,7 +3,10 @@
 use crate::console::{Input, WALL};
 use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
 use crate::easy;
+use crate::living;
+use crate::more;
 use crate::pets::{self, On, Pet, World};
+use crate::visit;
 use crate::form::Form;
 use crate::icons;
 use crate::json::Json;
@@ -16,6 +19,7 @@ use crate::sys;
 use crate::three::Saver;
 use crate::tune;
 use crate::window::{outer, Body, Over, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, PAD, SHADOW};
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -115,6 +119,8 @@ enum Do {
     Shot,
     Set(&'static str, &'static str),
     With(&'static str, PathBuf),
+    /// What a guest brought.
+    Take(PathBuf),
     /// Something with one of the animals.
     Pet(usize, &'static str),
     Copy(u32),
@@ -258,6 +264,8 @@ pub struct Desk {
     /// Settings pages and recent files, found by the search in Programs.
     extra: Vec<App>,
     pets: Vec<Pet>,
+    valley: Option<Valley>,
+    inside: Option<Inside>,
     warm: i32,
     trash_full: bool,
     /// When the wallpaper changed by itself.
@@ -328,6 +336,8 @@ impl Desk {
             fine_wall: None,
             extra: vec![],
             pets: vec![],
+            valley: None,
+            inside: None,
             warm: 0,
             trash_full: false,
             shuffled: now,
@@ -342,7 +352,7 @@ impl Desk {
             dying: vec![],
             kilobyte: Path::new(LIB).is_dir(),
         };
-        d.pets = pets::of(&d.settings);
+        d.new_pets();
         d.make_wall();
         d.read_apps();
         d.hurt_all();
@@ -483,6 +493,10 @@ impl Desk {
         if self.focus != id {
             for f in [self.focus, id].into_iter().flatten() {
                 self.hurt_window(f);
+            }
+            // (keys held down are not its any more)
+            if let Some(n) = self.focused().and_then(|w| w.native()) {
+                n.released(Sym::None);
             }
             self.focus = id;
         }
@@ -809,6 +823,9 @@ impl Desk {
             "html" | "htm" => "Web",
             _ => "",
         };
+        if ext == "kbgame" && !choose {
+            return self.open_native("mb:maker", Some(p));
+        }
         if let Some(n) = self.native_for(own).filter(|_| !choose) {
             return self.open_native(&n, Some(p));
         }
@@ -1003,6 +1020,13 @@ impl Desk {
                     self.hurt_all();
                 }
             }
+            Do::Take(f) => {
+                if let Some(p) = visit::take(&f) {
+                    self.pets.iter_mut().filter_map(|p| p.guest.as_mut()).filter(|g| g.file.as_ref() == Some(&f)).for_each(|g| g.file = None);
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    self.note_with("Taken", &format!("{} is in Documents, Received.", fit(&name, 200)), 12, Some(("Open it".into(), Do::Open(p, false))));
+                }
+            }
             Do::Set(k, v) => self.change(k, v),
             Do::With(n, p) => self.open_native(n, Some(&p)),
             Do::Copy(id) => self.copy_from(id),
@@ -1139,10 +1163,14 @@ impl Desk {
                 self.settings.unset(k);
                 self.ask("Start afresh", "All settings of the desktop as they were at first? Your files, your notes and your programs stay.", "As at first", Do::Reset);
             }
-            "cat" | "pet_kind" | "pet_coat" | "pet_name" | "pet_size" | "pet_temper" | "pet_talk" | "pet_friends" | "pet_follow" | "pet_climb" | "pet_sound" => {
-                self.pets = pets::of(&self.settings);
-                self.hurt_all();
+            "cat" | "pet_kind" | "pet_coat" | "pet_name" | "pet_size" | "pet_temper" | "pet_talk" | "pet_friends" | "pet_follow" | "pet_climb" | "pet_sound" | "pet_visits" => self.new_pets(),
+            "living_sky" => {
+                if self.valley.is_some() {
+                    self.paint_valley();
+                    self.hurt_all();
+                }
             }
+            "rewind" => {}
             "face" => self.hurt_all(),
             "desk_icons" => {
                 self.icons_seen = None;
@@ -1212,6 +1240,10 @@ impl Desk {
         };
         self.fine_wall = Some(None);
         let name = self.settings.get("wallpaper", "hills");
+        if name == "living" {
+            return self.paint_valley();
+        }
+        self.valley = None;
         if name == "picture" {
             let path = self.settings.get("picture", "");
             match &self.wall_picture {
@@ -1528,7 +1560,7 @@ impl Desk {
             "clip" => self.set_clip(j.get("text").text()),
             "set" => {
                 let (k, v) = (j.get("key").text(), j.get("value").text());
-                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_climb", "pet_sound", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
+                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_climb", "pet_sound", "pet_visits", "living_sky", "rewind", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
                     return Some("1".into());
                 }
                 self.change(&k, &v);
@@ -1617,7 +1649,7 @@ impl Desk {
             Body::Native(n) => n.fd().is_some() && n.lively(),
             Body::Term(t) => t.over.as_ref().is_some_and(|o| o.native.fd().is_some() && o.native.lively()),
         });
-        if self.saver.is_some() { 8 } else if pixels { 12 } else if lively || self.pets.iter().any(|p| p.lively()) { 40 } else { 150 }
+        if self.saver.is_some() { 8 } else if pixels { 12 } else if lively || self.pets.iter().any(|p| p.lively()) { 40 } else if self.valley.as_ref().is_some_and(|v| v.falling.is_some()) { 60 } else { 150 }
     }
 
     pub fn tick(&mut self) {
@@ -1695,6 +1727,9 @@ impl Desk {
             }
         }
         if self.saver.is_none() && self.lock.is_none() {
+            self.visits();
+            self.valley_tick();
+            self.inside_tick();
             let away = self.last_input.elapsed() > Duration::from_secs(90);
             let world = self.world();
             // (behind a window over all of the desktop nobody sees them)
@@ -1704,6 +1739,7 @@ impl Desk {
                 let old = self.pets[i].room();
                 let moved = self.pets[i].settle(&world);
                 if self.pets[i].tick(away, at, quiet) || moved {
+                    self.step_in_snow(i);
                     self.pets[i].settle(&world);
                     if over.is_none_or(|z| self.layer(&self.pets[i]) > z) {
                         self.hurt(old);
@@ -1818,6 +1854,9 @@ impl Desk {
             }
             self.read_desktop();
             self.idle();
+            if self.kilobyte && self.settings.get("rewind", "1") == "1" {
+                crate::rewind::hourly();
+            }
         }
     }
 
@@ -1904,7 +1943,16 @@ impl Desk {
                 }
             }
             Input::Released(Sym::Alt) => self.finish_switch(),
-            Input::Released(_) => {}
+            Input::Released(s) => {
+                // (held for a while it goes when the key does, a short press leaves it there)
+                if s == Sym::Char('i') && self.inside.as_ref().is_some_and(|i| i.stays) {
+                    self.inside = None;
+                    self.hurt_all();
+                }
+                if let Some(n) = self.focused().and_then(|w| w.native()) {
+                    n.released(s);
+                }
+            }
         }
     }
 
@@ -2077,6 +2125,9 @@ impl Desk {
     }
 
     fn pressed(&mut self, b: u8) {
+        if self.inside.take().is_some() {
+            return self.hurt_all();
+        }
         self.super_alone = false;
         let (x, y) = self.pointer;
         let (t, lx, ly, lb) = self.last_click;
@@ -2218,6 +2269,10 @@ impl Desk {
             return;
         }
         self.super_alone = false;
+        if self.inside.is_some() && !(k.mods & SUPER != 0 && matches!(k.sym, Sym::Char('i' | 'I'))) {
+            self.inside = None;
+            return self.hurt_all();
+        }
         if let Some(n) = console_key(k) {
             return self.wants.push(Want::SwitchConsole(n));
         }
@@ -2336,6 +2391,8 @@ impl Desk {
                 ('e', _) => self.start("mb:files"),
                 ('l', _) => self.lock(None),
                 ('h', _) => self.start("mb:help"),
+                ('i', _) if !k.repeat => self.look_inside(),
+                ('i', _) => if let Some(i) = &mut self.inside { i.stays = true },
                 ('f', _) => self.start("Find"),
                 ('d', _) => {
                     // the desktop alone, and back
@@ -2489,4 +2546,5 @@ impl Drop for Desk {
     }
 }
 
+include!("around.rs");
 include!("pops.rs");
