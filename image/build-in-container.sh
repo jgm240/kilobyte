@@ -276,7 +276,8 @@ stage_base() {
         install -D -m 644 /src/image/keys/bananas-archive-keyring.gpg "$BANANAS_KEY"
         echo "deb [signed-by=$BANANAS_KEY] $BANANAS_MIRROR unstable-bananas main" > /etc/apt/sources.list.d/bananas.list
     fi
-    tools mmdebstrap ca-certificates curl
+    # (python3: mmdebstrap's filter for --dpkgopt=path-exclude needs it)
+    tools mmdebstrap ca-certificates curl python3
 
     # Leave out what this Debian release does not have, with a warning.
     # (One list of every package name: asking apt about each package takes
