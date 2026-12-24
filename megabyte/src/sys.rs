@@ -24,7 +24,8 @@ extern "C" {
     fn ptsname_r(fd: c_int, buf: *mut c_char, n: usize) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn poll(fds: *mut PollFd, n: c_ulong, ms: c_int) -> c_int;
-    fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: c_long) -> *mut c_void;
+    // (a graphics card's memory may lie beyond what 32 bits can count)
+    fn mmap64(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
     fn setsid() -> c_int;
     fn killpg(pg: c_int, sig: c_int) -> c_int;
@@ -127,7 +128,7 @@ impl Map {
         Map::at(fd, len, write, 0)
     }
     pub fn at(fd: RawFd, len: usize, write: bool, offset: u64) -> io::Result<Map> {
-        let p = unsafe { mmap(std::ptr::null_mut(), len, if write { 3 } else { 1 }, 1, fd, offset as c_long) };
+        let p = unsafe { mmap64(std::ptr::null_mut(), len, if write { 3 } else { 1 }, 1, fd, offset as i64) };
         if p as isize == -1 { Err(io::Error::last_os_error()) } else { Ok(Map { p: p as *mut u8, len }) }
     }
     pub fn write(&mut self, at: usize, d: &[u8]) {

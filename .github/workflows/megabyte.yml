@@ -1,6 +1,6 @@
 # Megabyte's desktop for Kilobyte Update: after a change to its source on the
-# megabyte branch, it is tested and compiled for 64-bit PCs and the Raspberry
-# Pi, and the programs are committed to megabyte/bin on the same branch. Until
+# megabyte branch, it is tested and compiled for 64-bit and 32-bit PCs and the
+# Raspberry Pi, and the programs are committed to megabyte/bin on the same branch. Until
 # then the updater asks to wait (megabyte/bin/source-id is not the source's).
 name: Megabyte
 on:
@@ -33,8 +33,24 @@ jobs:
           name: megabyte-${{ matrix.arch }}
           path: megabyte/bin/megabyte-${{ matrix.arch }}
           retention-days: 7
+  # (GitHub's own steps do not run in a 32-bit container, so it is only used for
+  # the compiling itself)
+  compile32:
+    name: compile i386
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src i386/debian:trixie bash -c '
+              apt-get update -qq && apt-get install -y -qq --no-install-recommends rustc cargo gcc libc6-dev >/dev/null &&
+              tools/build-megabyte.sh'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: megabyte-i386
+          path: megabyte/bin/megabyte-i386
+          retention-days: 7
   commit:
-    needs: compile
+    needs: [compile, compile32]
     if: github.ref == 'refs/heads/megabyte'
     runs-on: ubuntu-latest
     steps:

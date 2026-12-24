@@ -7,7 +7,7 @@
 #   v1.6               64-bit and 32-bit PC, CD version, Raspberry Pi (all three)
 #   mac-v1.6           the Mac version
 #   kilobyteink-v1.6   KilobytEink (Kindle)
-#   megabyte-v1.6      Megabyte (64-bit PC)
+#   megabyte-v1.6      Megabyte (64-bit and 32-bit PC)
 # A tag whose release already has files builds nothing (Run workflow below
 # replaces them). The version in the tag must be Kilobyte's (KB_VERSION in
 # rootfs/usr/lib/kilobyte/lib.sh).
@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       versions:
-        description: "Versions, separated by spaces: pc-amd64 pc-i386 cd mac pi-arm64 pi-armhf pi-armel kindle wsl-amd64 wsl-arm64 megabyte megabyte-pi"
+        description: "Versions, separated by spaces: pc-amd64 pc-i386 cd mac pi-arm64 pi-armhf pi-armel kindle wsl-amd64 wsl-arm64 megabyte megabyte-i386 megabyte-pi"
         default: "pc-amd64"
         type: string
       release:
@@ -59,7 +59,7 @@ jobs:
               case $tag in
                   mac-v*)         versions="mac" title="Kilobyte for Mac" ;;
                   kilobyteink-v*) versions="kindle" title="KilobytEink" ;;
-                  megabyte-v*)    versions="megabyte" title="Megabyte" ;;
+                  megabyte-v*)    versions="megabyte megabyte-i386" title="Megabyte" ;;
                   v*)             versions="pc-amd64 pc-i386 cd pi-arm64 pi-armhf pi-armel" title="Kilobyte" ;;
               esac
           else
@@ -90,6 +90,7 @@ jobs:
                   cd)        e='"args":"--arch i386 --cd","runner":"ubuntu-24.04","qemu":""' ;;
                   mac)       e='"args":"--mac","runner":"ubuntu-24.04","qemu":""' ;;
                   megabyte)  e='"args":"--megabyte","runner":"ubuntu-24.04","qemu":""' ;;
+                  megabyte-i386) e='"args":"--megabyte --arch i386","runner":"ubuntu-24.04","qemu":""' ;;
                   megabyte-pi) e='"args":"--megabyte --arch arm64","runner":"ubuntu-24.04-arm","qemu":""' ;;
                   wsl-amd64) e='"args":"--wsl","runner":"ubuntu-24.04","qemu":""' ;;
                   pi-arm64)  e='"args":"--arch arm64","runner":"ubuntu-24.04-arm","qemu":""' ;;
@@ -147,7 +148,7 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Does it start? (pictures of its screen)
-        if: matrix.name == 'megabyte'
+        if: matrix.name == 'megabyte' || matrix.name == 'megabyte-i386'
         continue-on-error: true
         run: |
           sudo apt-get update -qq
@@ -155,12 +156,13 @@ jobs:
           sudo chmod 666 /dev/kvm || true
           iso=$(ls out/megabyte-*.iso)
           tools/boot-pictures.sh "$iso" pictures bios &
-          tools/boot-pictures.sh "$iso" pictures uefi &
+          # (the 32-bit ISO has 32-bit UEFI only, which this emulator's firmware is not)
+          case $iso in *i386*) ;; *) tools/boot-pictures.sh "$iso" pictures uefi & ;; esac
           wait
       - uses: actions/upload-artifact@v4
-        if: matrix.name == 'megabyte'
+        if: matrix.name == 'megabyte' || matrix.name == 'megabyte-i386'
         with:
-          name: megabyte-start-pictures
+          name: ${{ matrix.name }}-start-pictures
           path: pictures
           if-no-files-found: ignore
           retention-days: 7
