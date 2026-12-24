@@ -1,8 +1,10 @@
 // The Megabyte page: the start-up picture, the twelve looks and the pets.
 // The colours, the animals and what they say are Megabyte's own
-// (megabyte/src/look.rs, pets.rs and splash.rs on the megabyte branch).
+// (megabyte/src/look.rs, pets.rs and splash.rs on the megabyte branch);
+// the animals are in pets.js.
 (function () {
   "use strict";
+  var PETS = window.MEGABYTE_PETS;
   var LOOKS = [
     {"id": "dusk", "name": "Dusk", "panel": "2d2a47", "well": "201d35", "line": "0f0d1c", "edge": "4a4570", "text": "f6ecd9", "dim": "a79fc4", "accent": "ff7a59", "on_accent": "2a0f14", "idle": "423d66", "sky": ["1a1633", "3a2358", "7a3068", "d65a5e", "ffb067"], "hills": ["4b2a5e", "2c1f49", "171430"], "glow": "ffe3a3"},
     {"id": "paper", "name": "Paper", "panel": "f1e6cf", "well": "fffaf0", "line": "3a3042", "edge": "ffffff", "text": "2c2436", "dim": "857890", "accent": "2f8f83", "on_accent": "fffaf0", "idle": "d5c6ab", "sky": ["8cc9cf", "a9d8d0", "cfe6cf", "f3ecc8", "fbe0ae"], "hills": ["9dbb8a", "6f9b78", "477a69"], "glow": "fffbe8"},
@@ -16,16 +18,6 @@
     {"id": "cocoa", "name": "Cocoa", "panel": "3c2a24", "well": "2a1c18", "line": "140c0a", "edge": "66493e", "text": "fbeedd", "dim": "c2a28e", "accent": "f0b060", "on_accent": "2c1804", "idle": "56403a", "sky": ["24161a", "4a2a2c", "7d443a", "c07a4c", "f5cf8a"], "hills": ["5c3a30", "3e2622", "211311"], "glow": "ffe9b8"},
     {"id": "slate", "name": "Slate", "panel": "2a2e36", "well": "1d2026", "line": "0b0d10", "edge": "4b5260", "text": "eef1f6", "dim": "9ea7b6", "accent": "6aa8ff", "on_accent": "061a33", "idle": "3d434e", "sky": ["12151c", "222a38", "3c4a60", "708098", "c8d2dc"], "hills": ["3a4456", "262e3c", "141a24"], "glow": "f4f7ff"},
     {"id": "contrast", "name": "Contrast", "panel": "000000", "well": "000000", "line": "6a6a6a", "edge": "ffffff", "text": "ffffff", "dim": "d0d0d0", "accent": "ffe600", "on_accent": "000000", "idle": "303030", "sky": ["000000", "0a0a0a", "141414", "222222", "3a3a3a"], "hills": ["262626", "161616", "080808"], "glow": "ffffff"}
-  ];
-  var PETS = [
-    {"name": "Cat", "art": ["................", "#.........#...#.", "#o#......#o#.#o#", ".#o#.....#ooooo#", ".#o#....#oeoooeo", "..#o####ooooopoo", "..#ososososowww#", "..#ooooooooo###.", "..#owwwwwwoo#...", "..#oo####oo#....", "..#o#....#o#....", "..##.....##.....", ".#o#.#o##o#.....", ".##..##.##......", "...#o#...#o#....", "...##....##....."], "coat": ["#f0a04b", "#c9702f", "#fff3dc"], "pet": "Mochi", "quick": 1.0, "says": ["Purrrrr.", "A little to the left. Yes. There.", "Behind the ear, please.", "Do not stop.", "You may do that for exactly nine more seconds.", "Prrrr… you will do.", "That is enough. No, wait. Go on.", "My engine is running.", "I opened a window once. Now I sit in it.", "The mouse here does not taste of anything. I checked.", "Save now and then. Ctrl+S! I would, if I had thumbs.", "I am not sleeping. I am looking at the inside of my eyelids."]},
-    {"name": "Dog", "art": ["................", "#........####...", "##......#ossso#.", ".#o#....#soeoo##", "..#o####ssooooo#", "..#ooooosoowww#.", "..#oooooooo###..", "..#owwwwwoo#....", "..#oooooooo#....", "..#oo####oo#....", "..#o#....#o#....", "..##.....##.....", ".#o#....#o#.....", ".##.....##......", "...#o#....#o#...", "...##.....##...."], "coat": ["#b8763c", "#7a4a24", "#f4e0c0"], "pet": "Bello", "quick": 1.35, "says": ["More! More! More!", "Oh yes. Belly too?", "My leg does that by itself!", "You are my favourite. Everybody is. But you more.", "Wag wag wag wag.", "I love this. I love you. I love that chair.", "Again?", "This is the best hand in the world.", "You are back! You were gone for a whole minute!", "Is it walk time? Is it now? Now?", "I guarded the desktop. Nobody took anything.", "Who is a good computer? You are!"]},
-    {"name": "Penguin", "art": ["................", ".....#####......", "....#ooooo#.....", "....#owewe#.....", "....#owyyy#.....", "...#oowwwoo#....", "..#oowwwwwoo#...", "..#oowwwwwoo#...", "..#o#wwwww#o#...", "...##wwwww##....", "....#######.....", "....yyy.yyy.....", "....#######.....", "...yyy..yyy.....", "....#######.....", ".....yyy..yyy..."], "coat": ["#2a2e44", "#1a1c2c", "#ffffff"], "pet": "Pip", "quick": 0.7, "says": ["Honk honk.", "Careful with the suit.", "Warm hands. Unusual. Nice.", "I shall lean on you a little.", "Flap flap flap!", "You may join the colony.", "My feet are doing the happy dance.", "Hm. Yes. Very good.", "I am always dressed for the occasion.", "I would run, but then I would fall. So I waddle.", "Your computer is nicely cool. Well done.", "Do you know who invented sliding? We did."]},
-    {"name": "Rabbit", "art": [".........##.##..", "........#o##o#..", "........#p##p#..", "........#oooo##.", "........#ooeooo#", "..######ooooopp#", ".#oooooooowww##.", "wwooooooooww#...", "ww#osoooooo#....", "..#osssoooo#....", "..#ooo###oo#....", "...####..###....", "..#oo#..#oo#....", ".####....###....", "...#ooo#oo#.....", "....###.###....."], "coat": ["#f6f2ee", "#d8ccc4", "#ffffff"], "pet": "Hops", "quick": 1.5, "says": ["So soft, I know.", "Between the ears. Yes.", "I flop over now. That is a compliment.", "My heart goes very fast. It always does.", "Gentle. Thank you.", "Chatter, chatter. That is my purring.", "Again, from nose to tail.", "You have quiet hands.", "Hop, hop. That is how I scroll.", "I am all ears. Literally.", "Did you hear that? I did. I hear everything.", "I multiplied two numbers. They became forty."]},
-    {"name": "Fox", "art": ["..........#...#.", ".........#o#.#o#", ".........#ooooo#", "###.....#oeoooeo", "#ww#####ooooowww", "#woooooosooowww#", ".#oooooooooo###.", "..##ooowwwoo#...", "....#oo###oo#...", "....#s#..#s#....", "....#s#..#s#....", "....##...##.....", "...#s#....#s#...", "...##.....##....", ".....#s##s#.....", ".....##.##......"], "coat": ["#e8702c", "#4a2c24", "#ffffff"], "pet": "Reineke", "quick": 1.25, "says": ["You found the good spot. Clever.", "Mind the tail. It is precious.", "I allow this. Tell nobody.", "Heh. That tickles.", "Hmm. We could be friends.", "Yip.", "My fur is winter quality, you know.", "I trust you a little more now.", "Psst. Right-click. That is where the clever things are.", "I know a shortcut. I know all of them: look in Help.", "The grapes were not sour. I simply had the wrong password.", "Trust, but look at the address first."]},
-    {"name": "Duck", "art": ["................", ".........####...", "........#oooo#..", "........#ooeoyy.", "........#oooyyyy", ".##.....#ooo#...", "#oo######ooo#...", "#ooosssooooo#...", ".#oossssoooo#...", "..##ooooooo#....", "....#######.....", "......yy.yy.....", "....#######.....", ".....yy...yy....", "....#######.....", ".......yyyy....."], "coat": ["#f5cf42", "#d8a628", "#fff4c0"], "pet": "Quax", "quick": 0.9, "says": ["Quack quack quack!", "Against the feathers? With them, please.", "That deserves a wiggle.", "Fluffy, am I not?", "I shall float on that all day.", "Wiggle wiggle.", "You have good hands for a goose.", "Hm-quack.", "Quack.", "Tell me your problem, slowly, from the beginning. … There, you see? You found it yourself.", "Calm on top, paddling below. Like you.", "Water off my back. Try it with rude emails."]},
-    {"name": "Hedgehog", "art": ["................", "................", "................", "....s.s.s.s.....", "..s#s#s#s#s#s...", ".s#sssssssss#...", ".#ssosssossss##.", "s#sssssssssoooo#", ".#sosssossoeooo.", ".#ssssssooooooo#", "..#ooooooooo##..", "...##.##.##.....", "..#ooooooooo##..", "..##..##..##....", "..#ooooooooo##..", "....##.##.##...."], "coat": ["#f0d8b0", "#7a5638", "#fff4e0"], "pet": "Iggy", "quick": 0.6, "says": ["With the spines, please, not against them.", "I unrolled for you. That is rare.", "Snuffle. That means thank you.", "Careful. Good. Very good.", "My belly is soft. That is a secret.", "Nobody ever does that.", "Hmmmm.", "You are braver than most.", "I am prickly outside and nice inside.", "Snuffle, snuffle. Something smells of new files.", "When it is all too much, roll up for a minute. Breathe helps.", "Slowly. There is no hurry on this desktop."]},
-    {"name": "Turtle", "art": ["................", "................", "................", "....######......", "...#sosossos#...", "..#soosoosoo#...", ".#soosoosoos###.", ".#ssssssssss#ww#", "..##########wwew", ".#wwwwwwwwwwwww#", "..#ww#....#ww#..", "..####....####..", ".#ww#......#ww#.", ".####......####.", "...#ww#..#ww#...", "...####..####..."], "coat": ["#8fcf4a", "#3f8a3c", "#d0dc8c"], "pet": "Schildi", "quick": 0.35, "says": ["Oh. … That is nice.", "On the shell I feel it a minute later. … There it is.", "Thank you, young one.", "A little further back. No hurry.", "Mmmmmm.", "I shall remember this for eighty years.", "My shell shines now.", "You have patience. I like that.", "Hello. … I began to say that yesterday.", "I am one hundred and four. In my day we had one window.", "I carry my house with me. You have a USB stick.", "The hare is faster. The hare is also asleep."]}
   ];
 
   var still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -171,37 +163,105 @@
   wear(first);
 
   // --- the pets ---------------------------------------------------------------------------------
+  // (step 3: it bites, and the front of it is a little lower)
   function animal(canvas, k, step, right) {
-    var g = canvas.getContext("2d"), rows = k.art.slice(0, 10).concat(k.art.slice(10 + step * 2, 12 + step * 2));
+    var bites = step === 3, g = canvas.getContext("2d");
+    if (bites) step = 0;
+    var rows = k.art.slice(0, 10).concat(k.art.slice(10 + step * 2, 12 + step * 2));
     var ink = { "#": "#2a1d2e", o: k.coat[0], s: k.coat[1], w: k.coat[2], e: "#16121c", p: "#e8798f", y: "#f5a030" };
     canvas.width = 16; canvas.height = 12;
     rows.forEach(function (r, y) {
-      for (var x = 0; x < 16; x++) if (ink[r[x]]) { g.fillStyle = ink[r[x]]; g.fillRect(right ? x : 15 - x, y, 1, 1); }
+      for (var x = 0; x < 16; x++) if (ink[r[x]]) { g.fillStyle = ink[r[x]]; g.fillRect(right ? x : 15 - x, y + (bites && x >= 8 && y < 10 ? 1 : 0), 1, 1); }
     });
   }
-  var meadow = document.querySelector(".meadow"), pet = document.querySelector(".pet"), body = pet.querySelector("canvas");
-  var says = document.querySelector(".says"), kinds = document.querySelector(".kinds");
-  var kind = PETS[0], x = 60, right = true, rest = 0, quiet = 0, said = -1;
+  function $(q) { return document.querySelector(q); }
+  var meadow = $(".meadow"), pet = $(".pet"), body = $(".pet canvas"), says = $(".says"), kinds = $(".kinds");
+  var ladder = $(".ladder"), ball = $(".ball"), win = $(".ledge"), up = $("#climb"), treat = $("#treat");
+  // where it is: x its left side, y its feet over the lower edge; high: on the window
+  var kind = PETS[0], x = 60, y = 12, right = true, rest = 0, quiet = 0, said = [], high = false;
+  // what it does: "walk", "eat", "go" (to the ladder), "build", "climb", "ball"
+  var does = "walk", grown = 0, goal = 0, throws = 0;
+  var WIDE = 96, FOOT = 12;
+  function ledge() { return { left: win.offsetLeft, right: win.offsetLeft + win.offsetWidth, top: meadow.clientHeight - win.offsetTop }; }
+  function range() { var l = ledge(); return high ? [l.left, l.right - WIDE] : [0, meadow.clientWidth - WIDE]; }
+  // Its food in front of its nose: it falls, then bite after bite is gone.
+  var bowl = $(".food"), meal = 0, bitten = -1;
+  function hex(c, to, f) { return css(mix(rgb(c.slice(1)), to, f)); }
+  function serve(high, eaten, crumbs) {
+    var g = bowl.getContext("2d"), f = kind.food, DARK = [42, 29, 46], LIGHT = [255, 255, 255];
+    var ink = { "#": "#2a1d2e", o: f.c, s: hex(f.c, DARK, 0.35), w: hex(f.c, LIGHT, 0.5), g: "#5fae3c", b: "#7a4a24", e: "#16121c" };
+    bowl.width = 8; bowl.height = 6;
+    f.a.forEach(function (r, j) {
+      for (var i = 0; i < 8; i++) if (ink[r[i]] && (right ? i : 7 - i) >= eaten) { g.fillStyle = ink[r[i]]; g.fillRect(i - (right ? eaten : -eaten), j, 1, 1); }
+    });
+    for (var n = 0; n < crumbs; n++) {
+      var at = Math.random() * 4 | 0;
+      g.fillStyle = f.c; g.fillRect(right ? at : 7 - at, 5 - (Math.random() * 4 | 0), 1, 1);
+    }
+    bowl.hidden = false;
+    bowl.style.transform = "translate(" + (x + (right ? 90 : -42) | 0) + "px," + -(y + high | 0) + "px)";
+  }
+  function feed() {
+    if (still || does !== "walk") { say(kind.fed); stay(); return; }
+    var r = range();
+    if (right ? x + 90 + 48 > r[1] + WIDE : x - 42 < r[0]) right = !right;
+    says.textContent = ""; quiet = 0; rest = 0; meal = 0; bitten = -1; does = "eat";
+  }
   function place() {
-    pet.style.transform = "translateX(" + (x | 0) + "px)";
+    pet.style.transform = "translate(" + (x | 0) + "px," + -(y | 0) + "px)";
+    says.style.bottom = Math.min(y + 84, meadow.clientHeight - says.offsetHeight - 4) + "px";
     var room = meadow.clientWidth - says.offsetWidth - 8;
     says.style.transform = "translateX(" + Math.max(8, Math.min(room, x)) + "px)";
   }
-  function speak() {
-    var n;
-    do { n = Math.random() * kind.says.length | 0; } while (n === said);
-    said = n;
+  function say(from) {
+    var fresh = from.filter(function (t) { return said.indexOf(t) < 0; });
+    var t = (fresh.length ? fresh : from)[Math.random() * (fresh.length || from.length) | 0];
+    said.push(t); if (said.length > 40) said.shift();
     says.textContent = "";
     var b = document.createElement("b");
-    b.textContent = kind.pet; says.appendChild(b); says.appendChild(document.createTextNode(kind.says[n]));
-    rest = quiet = performance.now() + 4500;
-    animal(body, kind, 0, right); place();
+    b.textContent = kind.pet; says.appendChild(b); says.appendChild(document.createTextNode(t));
+    quiet = performance.now() + 2600 + 60 * t.length;
+    place();
+  }
+  function stay() { if (does === "walk") { rest = quiet; animal(body, kind, 0, right); } }
+  function rungs(n) {
+    var l = ledge(), h = l.top - FOOT;
+    grown = Math.max(0, Math.min(h, n));
+    ladder.hidden = grown <= 0;
+    ladder.style.left = l.left - 38 + "px"; ladder.style.bottom = FOOT + "px"; ladder.style.height = grown + "px";
+    return grown >= h;
+  }
+  function arrive(top) {
+    high = top; does = "walk"; y = top ? ledge().top : FOOT;
+    var r = range(); x = Math.max(r[0], Math.min(r[1], x)); right = top;
+    up.textContent = top ? "Come down" : "Climb up";
+    if (top) say(kind.high);
+    stay(); place();
+  }
+  function climb() {
+    if (does !== "walk") return;
+    if (still) { x = ledge().left; arrive(!high); return; }
+    say(high ? ["Coming down!", "That was nice. Back to the ground.", "Enough fresh air for now.", "Make way below!"] : kind.climbs);
+    does = "go"; rest = 0;
+  }
+  function play() {
+    if (does === "eat") return;
+    say(kind.plays);
+    if (still || does !== "walk" || high) { stay(); return; }
+    does = "ball"; rest = 0; throws = 3; toss();
+  }
+  function toss() {
+    var end = meadow.clientWidth - 30;
+    goal = x < end / 2 ? end * (0.7 + 0.3 * Math.random()) : end * 0.3 * Math.random();
+    ball.hidden = false; ball.style.left = (goal | 0) + "px";
   }
   function choose(k) {
-    kind = k; said = -1;
+    if (does === "eat") { does = "walk"; bowl.hidden = true; }
+    kind = k; said = [];
     kinds.querySelectorAll("button").forEach(function (b, i) { b.setAttribute("aria-pressed", PETS[i] === k ? "true" : "false"); });
     pet.setAttribute("aria-label", "Stroke " + k.pet + " the " + k.name.toLowerCase());
-    speak();
+    treat.textContent = "Give " + k.treat;
+    animal(body, kind, 0, right); say(k.says); stay();
   }
   PETS.forEach(function (k) {
     var b = document.createElement("button"), c = document.createElement("canvas");
@@ -210,24 +270,68 @@
     b.addEventListener("click", function () { choose(k); });
     kinds.appendChild(b);
   });
-  pet.addEventListener("click", speak);
+  // stroked twice, then it has something to say
+  var strokes = 0;
+  pet.addEventListener("click", function () { if (does === "eat") return; say(++strokes % 3 ? kind.stroked : high ? kind.high : kind.says); stay(); });
+  $("#talk").addEventListener("click", function () { if (does === "eat") return; say(high && Math.random() < 0.5 ? kind.high : kind.says); stay(); });
+  treat.addEventListener("click", feed);
+  $("#ball").addEventListener("click", play);
+  up.addEventListener("click", climb);
   choose(PETS[0]);
+  window.addEventListener("resize", function () {
+    if (does !== "walk") { ball.hidden = true; high = false; }
+    bowl.hidden = true; does = "walk"; y = high ? ledge().top : FOOT; rungs(0);
+    var r = range(); x = Math.max(r[0], Math.min(r[1], x)); place();
+    up.textContent = high ? "Come down" : "Climb up";
+  });
 
+  function step(to, far) {        // true: it is there
+    if (Math.abs(to - x) <= far) { x = to; return true; }
+    right = to > x; x += right ? far : -far;
+    return false;
+  }
   var before = 0;
   function tick(now) {
     requestAnimationFrame(tick);
     if (now - before < 33) return;
-    var dt = Math.min(0.1, (now - before) / 1000);
+    var dt = Math.min(0.1, (now - before) / 1000), pace = Math.max(0.6, kind.quick), foot = ledge().left - 38 + 14 - WIDE / 2;
     before = now;
     if (shown) draw(hero, time());
     if (quiet && now > quiet) { says.textContent = ""; quiet = 0; }
-    if (now < rest) return;
-    x += (right ? 1 : -1) * 34 * kind.quick * dt;
-    var end = meadow.clientWidth - 96;
-    if (x > end) { x = end; right = false; } else if (x < 0) { x = 0; right = true; }
-    else if (Math.random() < 0.003) { right = !right; }
-    else if (Math.random() < 0.004) { rest = now + 2500; animal(body, kind, 0, right); place(); return; }
-    animal(body, kind, 1 + (now / 1000 * 5 * kind.quick | 0) % 2, right);
+    // (a ladder nobody needs any more)
+    if (does === "walk" && grown > 0) rungs(grown - 400 * dt);
+    if (does === "walk" && now < rest) return;
+    var feet = 1 + (now / 1000 * 5 * pace | 0) % 2;
+    if (does === "eat") {
+      // half a second it falls, then four bites
+      meal += dt;
+      var part = Math.floor((meal - 0.5) / 0.22);
+      feet = part >= 0 && part % 2 ? 3 : 0;
+      if (part >= 9) { bowl.hidden = true; does = "walk"; say(kind.fed); stay(); return; }
+      if (part < 0) serve(260 * (1 - meal / 0.5) * (1 - meal / 0.5), 0, 0);
+      else if (part !== bitten) { bitten = part; serve(0, Math.ceil(part / 2) * 2, part % 2 ? 4 : 0); }
+    } else if (does === "go") {
+      if (step(high ? ledge().left : Math.max(0, foot), 60 * pace * dt)) { does = "build"; right = !high; }
+    } else if (does === "build") {
+      feet = 0;
+      if (rungs(grown + 260 * dt)) { does = "climb"; x = foot; }
+    } else if (does === "climb") {
+      y += (high ? -1 : 1) * 46 * pace * dt;
+      if (!high && y >= ledge().top) { x = ledge().left; arrive(true); return; }
+      if (high && y <= FOOT) { arrive(false); return; }
+    } else if (does === "ball") {
+      if (step(goal - WIDE / 2 + 15, 190 * pace * dt)) {
+        if (--throws) toss(); else { ball.hidden = true; does = "walk"; say(kind.plays); stay(); }
+      }
+    } else {
+      var r = range(), dice = Math.random();
+      x += (right ? 1 : -1) * 34 * kind.quick * dt;
+      if (x > r[1]) { x = r[1]; right = false; } else if (x < r[0]) { x = r[0]; right = true; }
+      else if (dice < 0.003) right = !right;
+      else if (dice < 0.007) { rest = now + 2500; feet = 0; }
+      else if (dice < 0.0095) climb();
+    }
+    animal(body, kind, feet, right);
     place();
   }
   if (still) redraw(); else requestAnimationFrame(tick);
