@@ -385,6 +385,9 @@ no X or Wayland.
   command line, brings the start-up messages back
   (`/usr/lib/kilobyte/boot-style`).
 
+There is an experimental version for [Macs with M1 and M2 chips](docs/apple-silicon.md),
+not yet tried on a real Mac.
+
 Build it with `./build.sh --megabyte`. Where it cannot run (no graphics driver),
 Kilobyte's text-mode windows start instead. After a crash it starts again by
 itself, unless that happens three times within a minute. `megabyte --script FILE` runs it
