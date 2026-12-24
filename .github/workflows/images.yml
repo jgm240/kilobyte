@@ -159,7 +159,14 @@ jobs:
           case $iso in *apple*)
               # (an ARM computer with UEFI, not a Mac: only the system itself)
               sudo apt-get install -y -qq --no-install-recommends qemu-system-arm qemu-efi-aarch64 > /dev/null
-              tools/boot-pictures.sh "$iso" pictures arm; exit 0 ;;
+              sudo apt-get install -y -qq fdisk dosfstools > /dev/null
+              mkdir -p pictures
+              tools/boot-pictures.sh "$iso" pictures arm &
+              sudo tests/install-apple.sh "$iso" pretended-mac 2>&1 | tee pictures/setup.txt || true
+              sudo cp pretended-mac/kilobyte-install.log pictures/ || true
+              sudo chown -R "$USER" pretended-mac pictures
+              tools/boot-pictures.sh pretended-mac/disk pictures arm-disk
+              wait; exit 0 ;;
           esac
           tools/boot-pictures.sh "$iso" pictures bios &
           # (the 32-bit ISO has 32-bit UEFI only, which this emulator's firmware is not)

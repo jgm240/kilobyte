@@ -3,7 +3,7 @@
 # whether it really starts (GitHub does this for Megabyte, see
 # .github/workflows/images.yml):
 #
-#   tools/boot-pictures.sh IMAGE.iso OUT-DIR [bios|uefi|arm]
+#   tools/boot-pictures.sh IMAGE.iso OUT-DIR [bios|uefi|arm|arm-disk]
 #
 # Needs qemu-system-x86_64 (and OVMF for uefi); quick only with /dev/kvm.
 set -euo pipefail
@@ -16,12 +16,18 @@ if [ "$how" = uefi ]; then
     args+=(-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd)
 fi
 run=qemu-system-x86_64 times="3 8 10 12 14 17 20 24 28 33 40 50 65 90"
-if [ "$how" = arm ]; then
-    # A 64-bit ARM computer with UEFI. Without an accelerator it is slow.
+if [ "$how" = arm ] || [ "$how" = arm-disk ]; then
+    # A 64-bit ARM computer with UEFI, from a stick or from the disk of
+    # tests/install-apple.sh. Without an accelerator it is slow.
     run=qemu-system-aarch64 times="10 30 60 90 120 160 200 250 300 360 420 500 600"
     fw=/usr/share/AAVMF/AAVMF_CODE.fd
-    args=(-M virt -cpu max -m 3072 -smp 4 -bios "$fw" -drive "if=none,id=cd,file=$iso,format=raw,readonly=on" -device virtio-scsi-pci -device scsi-cd,drive=cd
-          -device virtio-gpu-pci -display none -serial "file:$out/arm-serial.txt" -monitor "unix:$sock,server,nowait" -nic user,model=virtio-net-pci -device qemu-xhci -device usb-kbd -device usb-tablet)
+    args=(-M virt -cpu max -m 3072 -smp 4 -bios "$fw"
+          -device virtio-gpu-pci -display none -serial "file:$out/$how-serial.txt" -monitor "unix:$sock,server,nowait" -nic user,model=virtio-net-pci -device qemu-xhci -device usb-kbd -device usb-tablet)
+    if [ "$how" = arm ]; then
+        args+=(-drive "if=none,id=cd,file=$iso,format=raw,readonly=on" -device virtio-scsi-pci -device scsi-cd,drive=cd)
+    else
+        args+=(-drive "if=none,id=hd,file=$iso,format=raw,snapshot=on" -device virtio-blk-pci,drive=hd,logical_block_size=4096,physical_block_size=4096)
+    fi
     [ ! -w /dev/kvm ] || args+=(-enable-kvm -cpu host)
 fi
 $run "${args[@]}" &
