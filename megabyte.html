@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Text browsers (ELinks, Lynx, w3m...) get the text version, html/: those
+     without JavaScript by the refresh below, the others by the script. ?graphical stays. -->
+<noscript><meta http-equiv="refresh" content="0; url=html/megabyte.html"></noscript>
+<script>
+if (!/[?&]graphical\b/.test(location.search) &&
+    (/\b(ELinks|Links|Lynx|w3m|NetSurf|Dillo|Browsh)\b/i.test(navigator.userAgent) || !document.querySelector || !window.fetch || !window.CSS)) {
+  try { location.replace("html/megabyte.html"); } catch (e) { location.href = "html/megabyte.html"; }
+}
+</script>
+<title>Megabyte</title>
+<meta name="description" content="Megabyte is Kilobyte with a desktop of real pixels: its own window system, its own pixel font, programs for every day, and a pet.">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/megabyte.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="megabyte.css?v=e391a72">
+</head>
+<body>
+<a class="sr" href="html/megabyte.html">Text version of this page</a>
+<nav class="dock" aria-label="Kilobyte's website">
+  <a class="brand" href="./">← Kilobyte</a>
+  <a href="download.html">Download</a>
+  <a href="try.html">Try it</a>
+  <a href="transition.html">Transition</a>
+  <a href="themes.html">Themes</a>
+  <a href="megabyte.html" aria-current="page">Megabyte</a>
+  <a href="https://github.com/jgm240/kilobyte/tree/megabyte">GitHub</a>
+</nav>
+
+<header class="hero">
+  <canvas id="start" aria-hidden="true"></canvas>
+  <div>
+    <h1>Megabyte</h1>
+    <p>Kilobyte, with a desktop of real pixels.</p>
+    <span class="btns">
+      <a class="btn go" href="#get">Get Megabyte</a>
+      <a class="btn" href="#looks">Look around</a>
+    </span>
+  </div>
+</header>
+
+<main>
+  <section id="looks">
+    <h2>Choose a look</h2>
+    <p class="lead">Megabyte comes with twelve. Click one, and this page wears it, too.</p>
+    <div class="looks" role="group" aria-label="Look"></div>
+    <img class="desk" id="desk" src="mb/desk-dusk.webp" width="1280" height="800" alt="Megabyte's desktop">
+  </section>
+
+  <section class="pair">
+    <div>
+      <h2>What it is</h2>
+      <p>Kilobyte draws its desktop with coloured text. Megabyte is the same small Linux system, made
+        from Debian, with a desktop for everybody who would rather have windows, icons and a mouse.</p>
+      <p>The desktop is its own: one program, written in Rust without other libraries, that draws every
+        window, letter and icon itself. There is no X or Wayland under it. Even the pixel font was
+        drawn for it, and it is the one you are reading.</p>
+    </div>
+    <dl>
+      <dt>Colours</dt><dd>Twelve looks, and any accent colour you like</dd>
+      <dt>Wallpapers</dt><dd>24, in large pixels or as fine as your screen</dd>
+      <dt>The dock</dt><dd>Left, right, top or bottom</dd>
+      <dt>Windows</dt><dd>Round or square corners; drag one to the edge and it fills half of the screen</dd>
+      <dt>Night light</dt><dd>Warmer colours in the evening</dd>
+      <dt>Desktops</dt><dd>Four, next to the clock</dd>
+    </dl>
+  </section>
+
+  <section class="pair wide">
+    <img class="win" src="mb/all.webp" width="640" height="520" loading="lazy"
+      alt="Programs: a search field, groups such as Everyday, Internet and Games on the left, and the icons of the programs">
+    <div>
+      <h2>Programs</h2>
+      <dl>
+        <dt>Work</dt><dd>Files, Editor, Spreadsheet, Email, Calendar, To Do, Journal, Notes, Print</dd>
+        <dt>Internet</dt><dd>Browser (Firefox ESR, for the whole web), a small and quick Web, Chat, Messenger, News, Online Videos</dd>
+        <dt>Media</dt><dd>Music, Video Player, Pictures, Camera, Podcasts, Recorder, Piano</dd>
+        <dt>Every day</dt><dd>Pixel Paint, Weather, Calculator, Converter, World Clock, Flashcards, Typing Tutor</dd>
+        <dt>Games</dt><dd>Solitaire, Chess, Sudoku, Mines, Reversi, Snake, Moon Buggy, Bricks, Pairs, Four in a Row</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="pair wide">
+    <div>
+      <h2>And more to get</h2>
+      <p>Get Programs has free programs from Debian for letters, photos, music and learning. Choose
+        one, type your password, and it opens in a window like all the others.</p>
+      <p>Programs for DOS and for Windows run in a window as well.</p>
+    </div>
+    <img class="win" src="mb/shop.webp" width="702" height="532" loading="lazy"
+      alt="Get Programs: a list of programs, each with a sentence about it, its size and the button Get">
+  </section>
+
+  <section class="pair wide">
+    <img class="win" src="mb/help.webp" width="722" height="502" loading="lazy"
+      alt="Help: questions such as Copy and paste on the left, the answer to Find my way around on the right">
+    <div>
+      <h2>New to computers?</h2>
+      <p>At the first start, Megabyte shows you around and asks what is comfortable: how large the
+        text is, where the dock goes, what you look like.</p>
+      <p>After that, Help answers “How do I…?”, with a button that opens the right thing. And in
+        Programs you just type what you want: “letter”, “wifi”, “12*7”.</p>
+    </div>
+  </section>
+
+  <section id="pets">
+    <h2>Take a pet home</h2>
+    <p class="lead">One of these can live on your desktop. It walks, naps, plays ball and has opinions. Click it to stroke it.</p>
+    <div class="kinds" role="group" aria-label="Animal"></div>
+    <div class="meadow">
+      <canvas id="ground" aria-hidden="true"></canvas>
+      <p class="says" role="status"></p>
+      <button class="pet" type="button"><canvas></canvas></button>
+    </div>
+  </section>
+
+  <section id="savers">
+    <h2>While you make tea</h2>
+    <p class="lead">The screen savers are in 3D, and your processor draws them alone: no graphics card needed.</p>
+    <ul class="shelf">
+      <li><img src="mb/saver-gadgets.webp" width="960" height="600" loading="lazy" alt="Flash drives, cassettes, discs and floppy disks fly by"><span>Everything flies</span></li>
+      <li><img src="mb/saver-aquarium.webp" width="960" height="600" loading="lazy" alt="Striped fish between water plants"><span>Aquarium</span></li>
+      <li><img src="mb/saver-city.webp" width="960" height="600" loading="lazy" alt="A street between tall houses with lit windows at night"><span>Night flight</span></li>
+      <li><img src="mb/saver-balloons.webp" width="960" height="600" loading="lazy" alt="Hot-air balloons over hills at sunset"><span>Balloons</span></li>
+      <li><img src="mb/saver-floppies.webp" width="960" height="600" loading="lazy" alt="Floppy disks in many colours fly by"><span>Floppy disks</span></li>
+      <li><img src="mb/saver-tunnel.webp" width="960" height="600" loading="lazy" alt="A tunnel of colourful squares"><span>Tunnel</span></li>
+    </ul>
+  </section>
+
+  <section id="wallpapers">
+    <h2>Wallpapers</h2>
+    <p class="lead">These, too, are drawn by Megabyte itself, to fit your screen and your look.</p>
+    <ul class="shelf">
+      <li><img src="mb/wall-mountains.webp" width="960" height="600" loading="lazy" alt="Mountains at sunset, mirrored in a lake"><span>Mountains</span></li>
+      <li><img src="mb/wall-circuit.webp" width="960" height="600" loading="lazy" alt="A circuit board with chips and small lights"><span>Circuit</span></li>
+      <li><img src="mb/wall-meadow.webp" width="960" height="600" loading="lazy" alt="A flower meadow with a windmill"><span>Meadow</span></li>
+    </ul>
+  </section>
+
+  <section id="get">
+    <h2>Get Megabyte</h2>
+    <p>Megabyte is new and still changing. So far it has been tested in virtual machines, so do not
+      make it your only system yet.</p>
+    <p>There is no ready-made download at the moment. With Git and Docker you can build the ISO for
+      64-bit PCs yourself:</p>
+    <pre data-copy>git clone -b megabyte https://github.com/jgm240/kilobyte
+cd kilobyte
+./build.sh --megabyte</pre>
+    <p>It is then in the folder <span style="white-space:nowrap">“out”</span>. Start it in a virtual machine, or write it to a USB stick. It runs
+      from there without touching the hard disk, until you choose “Install Megabyte”.</p>
+    <p>Kilobyte itself is ready to <a href="download.html">download</a>, for PCs, Macs and every Raspberry Pi.</p>
+  </section>
+</main>
+
+<footer>
+  <p>Megabyte is free software under the GNU General Public License, version 3 or later. It is not
+    affiliated with the makers of the programs it can run.
+    <a href="https://github.com/jgm240/kilobyte/tree/megabyte">Source code</a> · <a href="html/megabyte.html">Text version</a></p>
+</footer>
+<script src="megabyte.js?v=e391a72"></script>
+</body>
+</html>
