@@ -645,21 +645,51 @@ impl Desk {
         Rect::new(a.x + 12 + i / rows * 96, a.y + 12 + i % rows * 84, 88, 76)
     }
 
+    // --- the pets -----------------------------------------------------------------------------------
+    /// What they can climb on.
+    fn world(&self) -> World {
+        let a = self.work();
+        let windows: Vec<(u32, Rect)> = self.windows.iter().filter(|w| self.visible(w)).map(|w| (w.id, w.rect)).collect();
+        // the free place in the dock: after the programs, before the small desktops
+        let (b, up) = (self.rail_box(), self.upright());
+        let (mut from, mut to) = (0, if up { b.h } else { b.w });
+        for (r, hit) in self.rail() {
+            let (lo, hi) = if up { (r.y, r.bottom()) } else { (r.x, r.right()) };
+            if matches!(hit, Hit::Programs | Hit::App(_)) { from = from.max(hi) } else { to = to.min(lo) }
+        }
+        let free = if up { Rect::new(b.x + 1, from + 2, RAIL - 2, to - from - 8) } else { Rect::new(from + 6, b.y + 2, to - from - 12, RAIL - 5) };
+        let covered = windows.iter().any(|w| w.1.and(a) == a);
+        World { a, windows, dock: (free.w > 0 && free.h > 0).then_some(free), covered }
+    }
+    /// How far in front one is: 0 on the desktop, 1 on the lowest window.
+    fn layer(&self, p: &Pet) -> usize {
+        let of = |on: On| match on {
+            On::Ground => 0,
+            On::Window(id) => self.index(id).map_or(0, |i| i + 1),
+            On::Dock => usize::MAX,
+        };
+        p.stands().into_iter().map(of).max().unwrap_or(0)
+    }
+    fn pet_at(&self, x: i32, y: i32) -> Option<usize> {
+        self.pets.iter().rposition(|p| {
+            let z = self.layer(p);
+            p.place().contains(x, y) && (z == usize::MAX || !self.rail_box().contains(x, y) && !self.windows.iter().skip(z).any(|w| self.visible(w) && w.part(x, y).is_some()))
+        })
+    }
+    fn pet_pressed(&mut self, i: usize, b: u8) {
+        if b == 3 {
+            let mut v: Vec<(String, Do)> = self.pets[i].menu().into_iter().map(|(t, w)| (t, Do::Pet(i, w))).collect();
+            v.push(("Change your pet…".into(), Do::Start("Settings:Pet".into())));
+            v.push(("Send home".into(), Do::Set("cat", "0")));
+            return self.open_menu(v, self.pointer.0, self.pointer.1);
+        }
+        self.hurt(self.pets[i].room());
+        self.pets[i].act("stroke");
+        self.hurt(self.pets[i].room());
+    }
+
     fn desktop_pressed(&mut self, b: u8, twice: bool) {
         let (x, y) = self.pointer;
-        let a = self.work();
-        if let Some(i) = self.pets.iter().rposition(|k| k.place(a).contains(x, y)) {
-            if b == 3 {
-                let mut v: Vec<(String, Do)> = self.pets[i].menu().into_iter().map(|(t, w)| (t, Do::Pet(i, w))).collect();
-                v.push(("Change your pet…".into(), Do::Start("Settings:Pet".into())));
-                v.push(("Send home".into(), Do::Set("cat", "0")));
-                return self.open_menu(v, x, y);
-            }
-            let old = self.pets[i].room(a);
-            self.pets[i].act("stroke");
-            let r = old.or(self.pets[i].room(a));
-            return self.hurt(r);
-        }
         let i = (0..self.icons.len()).find(|i| self.icon_rect(*i).contains(x, y));
         for k in [self.icon_sel, i].into_iter().flatten() {
             self.hurt(self.icon_rect(k));
@@ -759,9 +789,11 @@ impl Desk {
             self.draw_desktop(c, &l);
         }
         let hover = self.hover_part;
-        for w in self.windows.iter_mut().skip(bottom.unwrap_or(0)).filter(|w| !w.minimised && w.space == space) {
+        let layers: Vec<usize> = self.pets.iter().map(|p| self.layer(p)).collect();
+        for (i, w) in self.windows.iter_mut().enumerate().skip(bottom.unwrap_or(0)).filter(|(_, w)| !w.minimised && w.space == space) {
             let on = Some(w.id) == self.focus;
             w.draw(c, &l, &self.theme, on, hover.filter(|(id, _)| *id == w.id).map(|(_, p)| p));
+            self.pets.iter().zip(&layers).filter(|(_, z)| **z == i + 1).for_each(|(p, _)| p.draw(c, &l));
         }
         if let Some(r) = self.snap {
             let r = r.inset(8);
@@ -771,6 +803,7 @@ impl Desk {
         if self.rail_box().hits(clip) {
             self.draw_rail(c, &l);
         }
+        self.pets.iter().zip(&layers).filter(|(_, z)| **z == usize::MAX).for_each(|(p, _)| p.draw(c, &l));
         if let Some(r) = self.pop_rect() {
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
                 c.shadow(r, corner(r), SHADOW, l.line);
@@ -832,7 +865,7 @@ impl Desk {
                 c.text(x, y, t, if on { l.on_accent } else { 0xffffff });
             }
         }
-        self.pets.iter().for_each(|k| k.draw(c, self.work(), l));
+        self.pets.iter().filter(|k| self.layer(k) == 0).for_each(|k| k.draw(c, l));
         // the weather and the news
         let a = self.work();
         let mut y = a.y + 14;
@@ -1507,7 +1540,8 @@ mod tests {
         assert!(d.notes.is_empty() && d.windows[0].app == "mb:calc");
         d.act(Do::Close(d.windows[0].id));
         d.change("cat", "1");
-        let q = d.pets[0].place(d.work());
+        d.tick();
+        let q = d.pets[0].place();
         click(&mut d, q.x + 10, q.y + 10, 1);
         d.compose();
         click(&mut d, q.x + 10, q.y + 10, 3);
@@ -1517,6 +1551,21 @@ mod tests {
         d.change("pet_friends", "2");
         d.change("cat", "1");
         assert_eq!(d.pets.len(), 3);
+        // up onto a window, wherever the dock is; the window can still be used
+        for side in ["left", "top", "right", "bottom"] {
+            d.change("dock", side);
+            d.start("mb:calc");
+            let id = d.windows[0].id;
+            d.windows[0].place(Rect::new(500, 300, 300, 300));
+            for _ in 0..200 {
+                d.tick();
+                d.compose();
+                (0..3).for_each(|i| if i % 2 == 0 { d.pets[i].act("climb") } else { d.pets[i].act("talk") });
+            }
+            assert!(d.world().dock.is_some_and(|k| d.rail_box().or(k) == d.rail_box() && !d.rail().iter().any(|(r, _)| r.hits(k))), "{}", side);
+            click(&mut d, 500 + 300 - 6 - 14, 300 + 14, 1);
+            assert!(d.index(id).is_none());
+        }
         d.change("night", "1");
         assert!(d.warm == 2 && d.wants.contains(&Want::Warm(2)));
     }

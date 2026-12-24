@@ -353,7 +353,9 @@ no X or Wayland.
   (`more.rs`) and games (`play.rs`).
 - **A desktop pet** (`megabyte/src/pets.rs`): a cat, a dog, a penguin, a rabbit, a
   fox, a duck, a hedgehog or a turtle, each with its own coats and sayings. It
-  has a name, a temperament and friends; it likes to be stroked, fed and played with.
+  has a name, a temperament and friends; it likes to be stroked, fed and played with. It puts up
+  ladders to climb onto windows and into the dock, rides along when a window is moved
+  and falls when it is closed.
 - **Your own picture** (`megabyte/src/face.rs`) for the lock screen and Programs:
   ready-made, drawn on a grid, or cut from a photo (also saved as `~/.face`).
 - **Settings** has pages of its own (`megabyte/src/tune.rs`: mouse, messages, clock, night

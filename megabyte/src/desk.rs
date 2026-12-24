@@ -3,7 +3,7 @@
 use crate::console::{Input, WALL};
 use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
 use crate::easy;
-use crate::pets::{self, Pet};
+use crate::pets::{self, On, Pet, World};
 use crate::form::Form;
 use crate::icons;
 use crate::json::Json;
@@ -1139,7 +1139,7 @@ impl Desk {
                 self.settings.unset(k);
                 self.ask("Start afresh", "All settings of the desktop as they were at first? Your files, your notes and your programs stay.", "As at first", Do::Reset);
             }
-            "cat" | "pet_kind" | "pet_coat" | "pet_name" | "pet_size" | "pet_temper" | "pet_talk" | "pet_friends" | "pet_follow" | "pet_sound" => {
+            "cat" | "pet_kind" | "pet_coat" | "pet_name" | "pet_size" | "pet_temper" | "pet_talk" | "pet_friends" | "pet_follow" | "pet_climb" | "pet_sound" => {
                 self.pets = pets::of(&self.settings);
                 self.hurt_all();
             }
@@ -1528,7 +1528,7 @@ impl Desk {
             "clip" => self.set_clip(j.get("text").text()),
             "set" => {
                 let (k, v) = (j.get("key").text(), j.get("value").text());
-                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_sound", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
+                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_climb", "pet_sound", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
                     return Some("1".into());
                 }
                 self.change(&k, &v);
@@ -1617,7 +1617,7 @@ impl Desk {
             Body::Native(n) => n.fd().is_some() && n.lively(),
             Body::Term(t) => t.over.as_ref().is_some_and(|o| o.native.fd().is_some() && o.native.lively()),
         });
-        if self.saver.is_some() { 8 } else if pixels { 12 } else if lively { 40 } else { 150 }
+        if self.saver.is_some() { 8 } else if pixels { 12 } else if lively || self.pets.iter().any(|p| p.lively()) { 40 } else { 150 }
     }
 
     pub fn tick(&mut self) {
@@ -1695,15 +1695,20 @@ impl Desk {
             }
         }
         if self.saver.is_none() && self.lock.is_none() {
-            let (a, away) = (self.work(), self.last_input.elapsed() > Duration::from_secs(90));
-            // (with a window over all of the desktop nobody sees them)
-            let hidden = self.windows.iter().any(|w| self.visible(w) && w.restore.is_some());
-            let (at, quiet) = (self.pointer, self.set_on("quiet") || hidden);
+            let away = self.last_input.elapsed() > Duration::from_secs(90);
+            let world = self.world();
+            // (behind a window over all of the desktop nobody sees them)
+            let over = self.windows.iter().rposition(|w| self.visible(w) && w.rect.and(world.a) == world.a);
+            let (at, quiet) = (self.pointer, self.set_on("quiet") || over.is_some());
             for i in 0..self.pets.len() {
-                let old = self.pets[i].room(a);
-                if self.pets[i].tick(a, away, at, quiet) && !hidden {
-                    let r = old.or(self.pets[i].room(a));
-                    self.hurt(r);
+                let old = self.pets[i].room();
+                let moved = self.pets[i].settle(&world);
+                if self.pets[i].tick(away, at, quiet) || moved {
+                    self.pets[i].settle(&world);
+                    if over.is_none_or(|z| self.layer(&self.pets[i]) > z) {
+                        self.hurt(old);
+                        self.hurt(self.pets[i].room());
+                    }
                 }
             }
         }
@@ -2089,6 +2094,9 @@ impl Desk {
         }
         if self.pop.is_some() && self.pop_pressed(x, y, b) {
             return;
+        }
+        if let Some(i) = self.pet_at(x, y) {
+            return self.pet_pressed(i, b);
         }
         if self.rail_box().contains(x, y) {
             return self.rail_pressed(b);
