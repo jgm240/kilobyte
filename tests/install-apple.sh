@@ -47,6 +47,8 @@ esac
 exit 0
 D
 chmod 755 "$S/usr/local/bin/dialog"
+# FROM_HERE=1: Setup as it is in this folder, not as in the image.
+[ -z "${FROM_HERE:-}" ] || for f in usr/sbin/kilobyte-install usr/lib/kilobyte/{lib,setup-apple,setup-questions}.sh; do cp "rootfs/$f" "$S/$f"; done
 
 F=5896192 N=8521728           # the free space, as tests/setup-apple.sh finds it
 ESP="5768006 128000"          # (the boot part gets files: it is looked at as files)

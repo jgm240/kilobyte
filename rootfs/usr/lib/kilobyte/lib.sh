@@ -41,7 +41,8 @@ kb_theme_alias() {
 # the theme editor are called my-NAME and are kept in $KB_CONF/themes.
 kb_theme_find() {
     local t="${KB_THEME:-}"
-    [ -n "$t" ] || { read -r t < "$KB_CONF/theme"; } 2>/dev/null
+    # (none was ever chosen: that is no error, Setup runs with set -e)
+    [ -n "$t" ] || { read -r t < "$KB_CONF/theme"; } 2>/dev/null || true
     kb_theme_alias "$t"; t=$KB_T
     case $t in
         my-*/* | */*) t="" ;;

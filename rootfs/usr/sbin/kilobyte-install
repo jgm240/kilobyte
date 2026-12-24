@@ -260,7 +260,7 @@ progress() { printf 'XXX\n%d\n\n  %s\nXXX\n' "$1" "$2"; log "== $1% $2"; }
 in_target() { chroot "$TARGET" "$@" >> "$LOG" 2>&1; }
 
 install_system() {
-    set -e
+    set -eE              # (E: failures inside functions are told, too)
     trap 'echo "failed at line $LINENO" > "$STATUS"' ERR
 
     swapoff -a 2>/dev/null || true
