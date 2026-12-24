@@ -14,6 +14,7 @@ ok() { if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1   ($2)"; fails=$(
 export APPLE_DT=$T/dt
 mkdir -p "$T"/{dt/chosen,iso,squash,up,work,sys,esp,root}
 mac
+[ -b "${L}p4" ] || { echo "FAIL  no pretended disk could be made"; exit 1; }
 mount "${L}p4" "$T/esp"; mkdir -p "$T/esp/m1n1" "$T/esp/asahi"
 head -c 300000 /dev/urandom > "$T/esp/m1n1/boot.bin"; echo "from the Mac" > "$T/esp/asahi/keep"
 umount "$T/esp"
@@ -58,7 +59,7 @@ cp "$S/var/log/kilobyte-install.log" "$T/" 2>/dev/null
 ok "Setup says that it is done" '[ "$(cat "$S/run/kilobyte-install.status")" = ok ]'
 [ ! -s "$S/pretend/progress" ] || grep -A2 XXX "$S/pretend/progress" | grep '^  ' | uniq | tail -n 4
 for d in run proc sys dev; do umount -R -l "$S/$d"; done
-umount "$S" "$T/squash" "$T/iso"; sync
+umount -l "$S" "$T/squash" "$T/iso"; sync
 ok "not one byte of the others is different" '[ "$(sums $ESP $F $N)" = "$before" ]'
 ok "the other partitions are in the table as before" '[ "$(sfdisk --dump "$L" | grep -v "name=\"megabyte\"")" = "$table" ]'
 mount -o ro "${L}p4" "$T/esp"; mount -o ro "${L}p6" "$T/root"
@@ -66,7 +67,7 @@ find "$T/esp" -type f | sed "s|$T/esp/|  boot part: |"
 ok "the boot part has a boot loader" '[ -s "$T/esp/EFI/BOOT/BOOTAA64.EFI" ]'
 ok "and still what was there" 'grep -qx "from the Mac" "$T/esp/asahi/keep" && [ -s "$T/esp/m1n1/boot.bin" ]'
 ok "the system is there" '[ -s "$T/root/boot/grub/grub.cfg" ] && ls "$T"/root/boot/vmlinuz-*asahi* > /dev/null && [ -d "$T/root/home/ada" ]'
-ok "without the live user" '! grep -q "^user:" "$T/root/etc/passwd"'
+ok "without the live user" '[ -s "$T/root/etc/passwd" ] && ! grep -q "^user:" "$T/root/etc/passwd"'
 ok "the kernel starts from the right partition" 'grep -q "root=UUID=$(blkid -s UUID -o value "${L}p6")" "$T/root/boot/grub/grub.cfg"'
 ok "both are in fstab" 'grep -q "$(blkid -s UUID -o value "${L}p4").*/boot/efi" "$T/root/etc/fstab" && grep -q "$(blkid -s UUID -o value "${L}p6")" "$T/root/etc/fstab"'
 umount "$T/esp" "$T/root"
