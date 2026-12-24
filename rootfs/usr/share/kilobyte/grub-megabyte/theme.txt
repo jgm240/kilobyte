@@ -14,18 +14,20 @@ terminal-border: "0"
 
 + boot_menu {
     left = 50%-300
-    top = 54%
+    top = 53%
     width = 600
-    height = 34%
+    height = 37%
     item_font = "Unifont Regular 16"
     item_color = "#f6ecd9"
     selected_item_font = "Unifont Regular 16"
     selected_item_color = "#2a0f14"
+    # (the others get an invisible frame of the same size, or the lines are not evenly apart)
+    item_pixmap_style = "item_*.png"
     selected_item_pixmap_style = "sel_*.png"
     menu_pixmap_style = "menu_*.png"
     item_height = 22
     item_padding = 12
-    item_spacing = 8
+    item_spacing = 6
     icon_width = 0
     icon_height = 0
     item_icon_space = 0
