@@ -157,17 +157,16 @@ jobs:
           sudo chmod 666 /dev/kvm || true
           iso=$(ls out/megabyte-*.iso)
           case $iso in *apple*)
-              # (an ARM computer with UEFI, not a Mac: only the system itself)
-              sudo apt-get install -y -qq --no-install-recommends qemu-system-arm qemu-efi-aarch64 > /dev/null
-              mkdir -p pictures
-              tools/boot-pictures.sh "$iso" pictures arm &
-              # (in Debian: the tools here are older, and cannot make a disk like a Mac's)
-              docker run --rm --privileged -v /dev:/dev -v "$PWD:/src" -w /src debian:trixie bash -c \
-                  'apt-get update -qq; apt-get install -y -qq fdisk python3 e2fsprogs dosfstools udev >/dev/null 2>&1
-                   tests/install-apple.sh "$1" pretended-mac' - "$iso" 2>&1 | tee pictures/setup.txt || true
+              # (an ARM computer with UEFI, not a Mac: only the system itself. In
+              # Debian 13: the emulator here, 8.2, hangs with this kernel, and the
+              # disk tools cannot make a disk like a Mac's.)
+              mkdir -p pictures pretended-mac
+              debian() { docker run --rm --privileged -v /dev:/dev -v "$PWD:/src" -w /src debian:trixie bash -c "apt-get update -qq; apt-get install -y -qq --no-install-recommends $1 > /dev/null 2>&1; $2"; }
+              emulator="qemu-system-arm qemu-efi-aarch64 ipxe-qemu socat ffmpeg"
+              debian "$emulator" "tools/boot-pictures.sh $iso pictures arm" &
+              debian "fdisk python3 e2fsprogs dosfstools udev" "tests/install-apple.sh $iso pretended-mac" 2>&1 | tee pictures/setup.txt || true
               sudo cp pretended-mac/kilobyte-install.log pictures/ || true
-              sudo chown "$USER" pretended-mac pretended-mac/disk pictures pictures/* || true
-              tools/boot-pictures.sh pretended-mac/disk pictures arm-disk
+              debian "$emulator" "tools/boot-pictures.sh pretended-mac/disk pictures arm-disk"
               wait; exit 0 ;;
           esac
           tools/boot-pictures.sh "$iso" pictures bios &
