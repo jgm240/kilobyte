@@ -222,62 +222,65 @@ impl Desk {
             }
         }
     }
-    fn draw_inside(&self, c: &mut Canvas, l: &Look) {
-        let Some(i) = &self.inside else { return };
+    /// Over one window, right after it was drawn: what lies on it covers this, too.
+    fn draw_inside(i: &Inside, w: &Window, c: &mut Canvas) {
         const GREEN: Color = 0x7dffb0;
-        let room = |kb: u64| if kb > 1 << 20 { format!("{:.1} GB", kb as f32 / 1048576.0) } else { format!("{} MB", (kb + 512) / 1024) };
         let old = c.clip();
-        for (k, w) in self.windows.iter().enumerate().filter(|(_, w)| self.visible(w)) {
-            let r = w.rect;
-            // (only as much as is not under another window: the shade falls once)
-            if self.windows[k + 1..].iter().any(|o| self.visible(o) && o.rect.and(r) == r) {
-                continue;
-            }
-            c.shade(r, 0x04100a, 205);
-            for y in (r.y + 34..r.bottom()).step_by(4) {
-                c.shade(Rect::new(r.x, y, r.w, 1), GREEN, 14);
-            }
-            c.frame(r, 2, GREEN);
-            c.push_clip(r.inset(8));
-            let mut lines: Vec<(String, String)> = vec![];
-            match i.all.get(&w.id) {
-                Some(n) => {
-                    lines.push(("Program".into(), format!("{}  (number {}{})", n.name, n.pid, if n.many > 1 { format!(", {} processes", n.many) } else { String::new() })));
-                    lines.push(("Memory".into(), room(n.memory)));
-                    lines.push(("Processor".into(), format!("{} %", n.busy)));
-                    lines.push(("Network".into(), match n.talks { 0 => "silent".into(), 1 => "1 connection".into(), k => format!("{} connections", k) }));
-                    lines.push(("Started as".into(), n.command.clone()));
-                    let h = home().display().to_string();
-                    for (k, f) in n.files.iter().take(6).enumerate() {
-                        lines.push((if k == 0 { "Has open" } else { "" }.into(), f.replacen(&h, "~", 1)));
-                    }
-                    if n.files.is_empty() {
-                        lines.push(("Has open".into(), "no files".into()));
-                    }
-                }
-                None => {
-                    lines.push(("Program".into(), "part of the desktop itself".into()));
-                    lines.push(("Its name".into(), w.app.clone()));
-                    if let Some(p) = match &w.body { Body::Native(n) => n.shows(), _ => None } {
-                        lines.push(("Shows".into(), p.display().to_string()));
-                    }
-                }
-            }
-            c.text_big(r.x + 16, r.y + 14, &w.title, 0xffffff, if r.w > 380 { 2 } else { 1 });
-            for (k, (a, b)) in lines.iter().enumerate() {
-                let y = r.y + 58 + 19 * k as i32;
-                c.text(r.x + 16, y, a, mix(GREEN, 0x04100a, 90));
-                c.text_fit(r.x + 100, y, r.w - 116, b, GREEN);
-            }
-            c.set_clip(old);
+        let r = w.rect;
+        if !r.hits(old) {
+            return;
         }
+        c.shade(r, 0x04100a, 205);
+        for y in (r.y + 34..r.bottom()).step_by(4) {
+            c.shade(Rect::new(r.x, y, r.w, 1), GREEN, 14);
+        }
+        c.frame(r, 2, GREEN);
+        c.push_clip(r.inset(8));
+        let mut lines: Vec<(String, String)> = vec![];
+        match i.all.get(&w.id) {
+            Some(n) => {
+                lines.push(("Program".into(), format!("{}  (number {}{})", n.name, n.pid, if n.many > 1 { format!(", {} processes", n.many) } else { String::new() })));
+                lines.push(("Memory".into(), kilobytes(n.memory)));
+                lines.push(("Processor".into(), format!("{} %", n.busy)));
+                lines.push(("Network".into(), match n.talks { 0 => "silent".into(), 1 => "1 connection".into(), k => format!("{} connections", k) }));
+                lines.push(("Started as".into(), n.command.clone()));
+                let h = home().display().to_string();
+                for (k, f) in n.files.iter().take(6).enumerate() {
+                    lines.push((if k == 0 { "Has open" } else { "" }.into(), f.replacen(&h, "~", 1)));
+                }
+                if n.files.is_empty() {
+                    lines.push(("Has open".into(), "no files".into()));
+                }
+            }
+            None => {
+                lines.push(("Program".into(), "part of the desktop itself".into()));
+                lines.push(("Its name".into(), w.app.clone()));
+                if let Some(p) = match &w.body { Body::Native(n) => n.shows(), _ => None } {
+                    lines.push(("Shows".into(), p.display().to_string()));
+                }
+            }
+        }
+        c.text_big(r.x + 16, r.y + 14, &w.title, 0xffffff, if r.w > 380 { 2 } else { 1 });
+        for (k, (a, b)) in lines.iter().enumerate() {
+            let y = r.y + 58 + 19 * k as i32;
+            c.text(r.x + 16, y, a, mix(GREEN, 0x04100a, 90));
+            c.text_fit(r.x + 100, y, r.w - 116, b, GREEN);
+        }
+        c.set_clip(old);
+    }
+    fn draw_inside_all(&self, c: &mut Canvas, l: &Look) {
+        const GREEN: Color = 0x7dffb0;
+        let Some(i) = &self.inside else { return };
         // the computer as a whole
         if let Some(n) = &i.desk {
             let a = self.work();
-            let t = [format!("This desktop: {}, {} % busy", room(n.memory), n.busy), format!("{} processes on this computer", i.seen.count()), "Any key puts this away".into()];
+            let t = [format!("This desktop: {}, {} % busy", kilobytes(n.memory), n.busy), format!("{} processes on this computer", i.seen.count()), "Any key puts this away".into()];
             let r = Rect::new(a.right() - 280, a.y + 12, 268, 72);
             c.chip_line(r, GREEN, mix(l.line, 0x04100a, 200));
             t.iter().enumerate().for_each(|(k, t)| { c.text(r.x + 14, r.y + 9 + 19 * k as i32, t, if k == 2 { mix(GREEN, 0x04100a, 90) } else { GREEN }); });
         }
     }
+}
+fn kilobytes(kb: u64) -> String {
+    if kb > 1 << 20 { format!("{:.1} GB", kb as f32 / 1048576.0) } else { format!("{} MB", (kb + 512) / 1024) }
 }

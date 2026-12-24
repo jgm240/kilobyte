@@ -811,6 +811,9 @@ impl Desk {
             let on = Some(w.id) == self.focus;
             w.draw(c, &l, &self.theme, on, hover.filter(|(id, _)| *id == w.id).map(|(_, p)| p));
             living::cover(c, w.rect, snow[&w.id], w.id as i32);
+            if let Some(i) = &self.inside {
+                Desk::draw_inside(i, w, c);
+            }
             self.pets.iter().zip(&layers).filter(|(_, z)| **z == i + 1).for_each(|(p, _)| p.draw(c, &l));
         }
         if let Some(r) = self.snap {
@@ -822,7 +825,7 @@ impl Desk {
             self.draw_rail(c, &l);
         }
         self.pets.iter().zip(&layers).filter(|(_, z)| **z == usize::MAX).for_each(|(p, _)| p.draw(c, &l));
-        self.draw_inside(c, &l);
+        self.draw_inside_all(c, &l);
         if let Some(r) = self.pop_rect() {
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
                 c.shadow(r, corner(r), SHADOW, l.line);
