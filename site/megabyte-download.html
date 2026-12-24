@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Text browsers (ELinks, Lynx, w3m...) get the text version, html/: those
+     without JavaScript by the refresh below, the others by the script. ?graphical stays. -->
+<noscript><meta http-equiv="refresh" content="0; url=html/megabyte-download.html"></noscript>
+<script>
+if (!/[?&]graphical\b/.test(location.search) &&
+    (/\b(ELinks|Links|Lynx|w3m|NetSurf|Dillo|Browsh)\b/i.test(navigator.userAgent) || !document.querySelector || !window.fetch || !window.CSS)) {
+  try { location.replace("html/megabyte-download.html"); } catch (e) { location.href = "html/megabyte-download.html"; }
+}
+</script>
+<title>Download Megabyte</title>
+<meta name="description" content="Download Megabyte for 64-bit and 32-bit PCs: ISO and USB stick images, and how to start them.">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/megabyte.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="megabyte.css">
+</head>
+<body>
+<a class="sr" href="html/megabyte-download.html">Text version of this page</a>
+<nav class="dock" aria-label="Megabyte">
+  <a href="megabyte.html">Megabyte</a>
+  <a href="megabyte.html#features">Features</a>
+  <a href="megabyte.html#programs">Programs</a>
+  <a href="megabyte.html#pets">Pets</a>
+  <a href="megabyte.html#keys">Keys</a>
+  <a href="megabyte-download.html" aria-current="page">Download</a>
+  <a href="https://github.com/jgm240/kilobyte/tree/megabyte">GitHub</a>
+  <a class="back" href="./">← Back to Kilobyte</a>
+</nav>
+
+<main class="page">
+  <section>
+    <h1>Download</h1>
+    <p class="lead" id="release">The newest version of Megabyte, from GitHub.</p>
+    <h2 class="small">What will it run on?</h2>
+    <div class="picks" role="group" aria-label="Computer">
+      <button class="btn" type="button" data-pc="amd64">64-bit PC</button>
+      <button class="btn" type="button" data-pc="i386">32-bit PC</button>
+      <button class="btn" type="button" data-pc="vm">Virtual machine</button>
+    </div>
+    <div class="answer" id="answer" role="status">Loading…</div>
+    <p class="note">Not sure whether a PC is 64-bit? Most since 2007 are. Windows says it in Settings &gt; System &gt; About;
+      on Linux, <code>uname -m</code> says x86_64.</p>
+  </section>
+
+  <section id="stick">
+    <h2>Write it to a USB stick</h2>
+    <p>The stick needs 2 GB or more, and <b>everything on it is erased</b>.</p>
+    <dl>
+      <dt>Any system</dt><dd><a href="https://etcher.balena.io/">balenaEtcher</a>, or Raspberry Pi Imager with “Use custom”: choose the file, choose the stick, write.</dd>
+      <dt>macOS</dt><dd>Find the stick by its size, then write to it. A wrong number erases the wrong disk.</dd>
+    </dl>
+    <pre data-copy>diskutil list external physical</pre>
+    <pre data-copy>diskutil unmountDisk /dev/diskN</pre>
+    <pre data-copy>sudo dd if="$HOME/Downloads/megabyte-1.5-amd64.iso" of=/dev/rdiskN bs=4m status=progress</pre>
+    <dl><dt>Linux</dt><dd><code>lsblk</code> shows which one the stick is</dd></dl>
+    <pre data-copy>sudo dd if="$HOME/Downloads/megabyte-1.5-amd64.iso" of=/dev/sdX bs=4M status=progress conv=fsync</pre>
+  </section>
+
+  <section id="start" class="pair" style="align-items: start">
+    <div>
+      <h2>Start it</h2>
+      <p>Switch the PC on and press the key for its boot menu, often F12, F11, F8 or Esc. Choose the stick.
+        If it does not start, switch Secure Boot off in the BIOS settings.</p>
+      <p>“Megabyte (live)” runs from the stick and leaves the hard disk alone. What you save there is gone
+        when you switch it off.</p>
+    </div>
+    <div>
+      <h2>Keep it</h2>
+      <p>“Install Megabyte” copies it to a disk; it asks which one before it changes anything. Save your
+        files somewhere else first.</p>
+      <p>Later, Settings &gt; Updates brings new versions, so you do not need a new stick.</p>
+    </div>
+  </section>
+
+  <section id="files">
+    <h2>All files</h2>
+    <ul class="files" id="list"><li>Asking GitHub…</li></ul>
+    <p>Next to each file there is one with <code>.sha256</code> on the
+      <a href="https://github.com/jgm240/kilobyte/releases">release page</a>. It shows whether your download is whole:</p>
+    <pre data-copy>shasum -a 256 -c megabyte-1.5-amd64.iso.sha256</pre>
+  </section>
+
+  <section id="build">
+    <h2>Build it yourself</h2>
+    <p>With Git and Docker. The ISO is then in the folder “out”.</p>
+    <pre data-copy>git clone -b megabyte https://github.com/jgm240/kilobyte
+cd kilobyte
+./build.sh --megabyte</pre>
+    <p>With <code>--arch i386</code> at the end it is the one for 32-bit PCs.</p>
+  </section>
+
+  <section id="young">
+    <h2>Before you begin</h2>
+    <p>Megabyte is new. It has been tested in virtual machines, not on many real computers. Try it from the
+      stick first, and keep a copy of anything you would miss.</p>
+    <p>For a Raspberry Pi, an Intel Mac or a Kindle there is <a href="download.html">Kilobyte</a>.</p>
+  </section>
+</main>
+<footer>
+  <p>Megabyte is free software under the GNU General Public License, version 3 or later. It is not
+    affiliated with the makers of the programs it can run.
+    <a href="https://github.com/jgm240/kilobyte/tree/megabyte">Source code</a> · <a href="html/megabyte-download.html">Text version</a></p>
+  <p><a class="btn" href="./">← Back to Kilobyte</a></p>
+</footer>
+<script src="mbdownload.js"></script>
+</body>
+</html>

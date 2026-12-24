@@ -13,7 +13,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
 }
 </script>
 <title>Megabyte</title>
-<meta name="description" content="Megabyte is Kilobyte with a desktop of real pixels: its own window system, its own pixel font, programs for every day, and a pet.">
+<meta name="description" content="Megabyte is Kilobyte with a desktop of real pixels: its own window system, its own pixel font, programs for every day, files that go back in time, and a pet.">
 <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -23,14 +23,15 @@ if (!/[?&]graphical\b/.test(location.search) &&
 </head>
 <body>
 <a class="sr" href="html/megabyte.html">Text version of this page</a>
-<nav class="dock" aria-label="Kilobyte's website">
-  <a class="brand" href="./">← Kilobyte</a>
-  <a href="download.html">Download</a>
-  <a href="try.html">Try it</a>
-  <a href="transition.html">Transition</a>
-  <a href="themes.html">Themes</a>
+<nav class="dock" aria-label="Megabyte">
   <a href="megabyte.html" aria-current="page">Megabyte</a>
+  <a href="#features">Features</a>
+  <a href="#programs">Programs</a>
+  <a href="#pets">Pets</a>
+  <a href="#keys">Keys</a>
+  <a href="megabyte-download.html">Download</a>
   <a href="https://github.com/jgm240/kilobyte/tree/megabyte">GitHub</a>
+  <a class="back" href="./">← Back to Kilobyte</a>
 </nav>
 
 <header class="hero">
@@ -39,7 +40,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
     <h1>Megabyte</h1>
     <p>Kilobyte, with a desktop of real pixels.</p>
     <span class="btns">
-      <a class="btn go" href="#get">Get Megabyte</a>
+      <a class="btn go" href="megabyte-download.html">Download</a>
       <a class="btn" href="#looks">Look around</a>
     </span>
   </div>
@@ -72,17 +73,76 @@ if (!/[?&]graphical\b/.test(location.search) &&
     </dl>
   </section>
 
+  <section id="features" class="pair wide">
+    <div>
+      <h2>Pull time back</h2>
+      <p>Megabyte keeps versions of your documents and pictures by itself, every hour in which something
+        changed. In Rewind you pull a slider, and the folder shows how it was then. What is gone today
+        is marked, and one click brings it back.</p>
+      <p>Nothing you have now is ever overwritten. If you have set up Backup, its days are on the slider, too.</p>
+    </div>
+    <img class="win" src="mb/rewind.webp" width="820" height="592" loading="lazy"
+      alt="Rewind: the folder Documents as it was yesterday morning, a letter with the mark changed since, and a slider through time">
+  </section>
+
+  <section id="valley">
+    <h2>A valley that lives</h2>
+    <p class="lead">The sun rises in this wallpaper when it rises outside. The moon has its phase, the trees change
+      with the seasons, and it rains or snows when it does where you are. Pull through a day:</p>
+    <img class="desk day" id="day" src="mb/day/winter-12.webp" width="960" height="540" alt="A valley of pixels with mountains, trees and a small house">
+    <div class="pull">
+      <input type="range" id="hour" min="0" max="11" step="1" value="6" aria-label="Time of day">
+      <output id="clock" for="hour">12:00</output>
+      <span class="btns" role="group" aria-label="Season" id="seasons"></span>
+    </div>
+    <p style="margin-top: 24px">When it snows, the snow lies down on your windows until you move them, and your pet leaves
+      footprints. In December the little house has lights.</p>
+  </section>
+
   <section class="pair wide">
+    <img class="win" src="mb/phone.webp" width="722" height="474" loading="lazy"
+      alt="From My Phone: a QR code, and the words Point your phone here">
+    <div>
+      <h2>Photos from your phone</h2>
+      <p>Point the camera of your phone at the pattern, choose photos, done. No cable, no app and no
+        account: they go straight to your computer, over your own network.</p>
+      <p>It works the other way round, too. The page on your phone exists only while the window is open.</p>
+    </div>
+  </section>
+
+  <section class="pair wide">
+    <div>
+      <h2>Build a game</h2>
+      <p>Draw who runs through it, or take one of the pets. Put down ground, coins, springs, ladders,
+        spikes and things that walk about. Then press Play.</p>
+      <p>A game can have eight rooms, and it is one small file that you can give to a friend.</p>
+    </div>
+    <img class="win" src="mb/play.webp" width="802" height="523" loading="lazy"
+      alt="Build a Game: a cat runs through a level with bricks, coins and a purple walker">
+  </section>
+
+  <section class="pair wide">
+    <img class="win" src="mb/inside.webp" width="1280" height="800" loading="lazy"
+      alt="See inside: over every window stands its program, memory, processor, network and open files, in green">
+    <div>
+      <h2>See inside</h2>
+      <p>Press the logo key and I, and every window tells you what is behind it: which program it is,
+        how much memory it takes, which files it has open, and whether it talks to the network.</p>
+      <p>For the curious, and for the moment when something is slow.</p>
+    </div>
+  </section>
+
+  <section id="programs" class="pair wide">
     <img class="win" src="mb/all.webp" width="640" height="520" loading="lazy"
       alt="Programs: a search field, groups such as Everyday, Internet and Games on the left, and the icons of the programs">
     <div>
       <h2>Programs</h2>
       <dl>
-        <dt>Work</dt><dd>Files, Editor, Spreadsheet, Email, Calendar, To Do, Journal, Notes, Print</dd>
+        <dt>Work</dt><dd>Files, Rewind, Editor, Spreadsheet, Email, Calendar, To Do, Journal, Notes, Print</dd>
         <dt>Internet</dt><dd>Browser (Firefox ESR, for the whole web), a small and quick Web, Chat, Messenger, News, Online Videos</dd>
         <dt>Media</dt><dd>Music, Video Player, Pictures, Camera, Podcasts, Recorder, Piano</dd>
         <dt>Every day</dt><dd>Pixel Paint, Weather, Calculator, Converter, World Clock, Flashcards, Typing Tutor</dd>
-        <dt>Games</dt><dd>Solitaire, Chess, Sudoku, Mines, Reversi, Snake, Moon Buggy, Bricks, Pairs, Four in a Row</dd>
+        <dt>Games</dt><dd>Build a Game, Solitaire, Chess, Sudoku, Mines, Reversi, Snake, Moon Buggy, Bricks, Pairs, Four in a Row</dd>
       </dl>
     </div>
   </section>
@@ -112,7 +172,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
 
   <section id="pets">
     <h2>Take a pet home</h2>
-    <p class="lead">One of these can live on your desktop. It walks, naps, plays ball, and climbs onto your windows with a ladder. Click it to stroke it, and hear it: even the voices are made by Megabyte, without recordings.</p>
+    <p class="lead">One of these can live on your desktop. It walks, naps, plays ball, and climbs onto your windows with a ladder. Click it to stroke it, and hear it: even the voices are made by Megabyte, without recordings. And if a friend on your network has Megabyte, too, your pet can walk off your screen and onto theirs, with a few words or a file.</p>
     <div class="kinds" role="group" aria-label="Animal"></div>
     <div class="meadow">
       <canvas id="ground" aria-hidden="true"></canvas>
@@ -155,18 +215,58 @@ if (!/[?&]graphical\b/.test(location.search) &&
     </ul>
   </section>
 
+  <section id="keys">
+    <h2>Keys</h2>
+    <p class="lead">Everything works with the mouse. These are quicker. The logo key is the one between Ctrl and Alt.</p>
+    <div class="cols">
+      <dl class="keys">
+        <dt>Logo</dt><dd>Programs. Then just type</dd>
+        <dt>Logo + ← →</dt><dd>Window to a side of the screen</dd>
+        <dt>Logo + ↑ ↓</dt><dd>Window large, and small again</dd>
+        <dt>Alt + Tab</dt><dd>From window to window</dd>
+        <dt>Logo + 1 to 4</dt><dd>The four desktops</dd>
+        <dt>Logo + D</dt><dd>Only the desktop, and back</dd>
+      </dl>
+      <dl class="keys">
+        <dt>Logo + I</dt><dd>See inside</dd>
+        <dt>Logo + E</dt><dd>Files</dd>
+        <dt>Logo + Enter</dt><dd>Terminal</dd>
+        <dt>Logo + L</dt><dd>Lock the screen</dd>
+        <dt>Ctrl + Space</dt><dd>Find anything</dd>
+        <dt>F1</dt><dd>Help for what you are doing</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section id="runs" class="pair" style="align-items: start">
+    <div>
+      <h2>Runs on</h2>
+      <dl>
+        <dt>64-bit PCs</dt><dd>Most PCs and laptops since about 2007</dd>
+        <dt>32-bit PCs</dt><dd>Older ones, from the Pentium 4 on</dd>
+        <dt>Virtual machines</dt><dd>To have a look without changing anything</dd>
+      </dl>
+    </div>
+    <div>
+      <h2>Other computers</h2>
+      <p>Megabyte is still young. For a Raspberry Pi, a Mac with an Intel processor, a Kindle, or a PC from the 1990s there is
+        <a href="./">Kilobyte</a>, its older sister in text mode.</p>
+    </div>
+  </section>
+
+  <section id="everyone">
+    <h2>For everyone</h2>
+    <p>Text, pointer and buttons can be made larger, and one of the looks is for people who do not see well. Who does not see
+      the screen presses S in the boot menu: Megabyte then speaks from the first moment on, in Kilobyte's text
+      mode, and B adds a braille display.</p>
+  </section>
+
   <section id="get">
     <h2>Get Megabyte</h2>
     <p>Megabyte is new and still changing. So far it has been tested in virtual machines, so do not
-      make it your only system yet.</p>
-    <p>There is no ready-made download at the moment. With Git and Docker you can build the ISO for
-      64-bit PCs yourself:</p>
-    <pre data-copy>git clone -b megabyte https://github.com/jgm240/kilobyte
-cd kilobyte
-./build.sh --megabyte</pre>
-    <p>It is then in the folder <span style="white-space:nowrap">“out”</span>. Start it in a virtual machine, or write it to a USB stick. It runs
-      from there without touching the hard disk, until you choose “Install Megabyte”.</p>
-    <p>Kilobyte itself is ready to <a href="download.html">download</a>, for PCs, Macs and every Raspberry Pi.</p>
+      make it your only system yet. It runs from a USB stick without touching your hard disk, until you
+      choose “Install Megabyte”.</p>
+    <p class="btns" style="justify-content: flex-start"><a class="btn go" href="megabyte-download.html">Download</a> <a class="btn" href="./">← Back to Kilobyte</a></p>
   </section>
 </main>
 
@@ -174,6 +274,7 @@ cd kilobyte
   <p>Megabyte is free software under the GNU General Public License, version 3 or later. It is not
     affiliated with the makers of the programs it can run.
     <a href="https://github.com/jgm240/kilobyte/tree/megabyte">Source code</a> · <a href="html/megabyte.html">Text version</a></p>
+  <p><a class="btn" href="./">← Back to Kilobyte</a></p>
 </footer>
 <script src="pets.js"></script>
 <script src="megabyte.js"></script>

@@ -208,7 +208,8 @@ sudo dd if=kilobyte-1.5-amd64-mac-usb.img of=/dev/rdiskN bs=4m</pre>
   fetch("https://api.github.com/repos/jgm240/kilobyte/releases?per_page=20")
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (releases) {
-      releases = releases.filter(function (r) { return !r.draft && !r.prerelease; });
+      // (Megabyte has a page of its own)
+      releases = releases.filter(function (r) { return !r.draft && !r.prerelease && r.tag_name.indexOf("megabyte-") !== 0; });
       var html = "", versions = {};
       KINDS.forEach(function (k) {
         for (var i = 0; i < releases.length; i++) {

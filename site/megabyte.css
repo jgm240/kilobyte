@@ -27,7 +27,7 @@
 @media (min-resolution: 3dppx) and (max-width: 700px) { :root { --px: 1.3333px; } }
 
 * { box-sizing: border-box; }
-html { background: var(--well); scroll-behavior: smooth; }
+html { background: var(--well); scroll-behavior: smooth; scroll-padding-top: 40px; }
 body {
   margin: 0; background: var(--well); color: var(--text);
   font: var(--t)/1.5 "Megabyte Pixel", ui-monospace, Menlo, Consolas, monospace;
@@ -59,11 +59,12 @@ p { margin: 0 0 1em; max-width: 34em; text-wrap: pretty; }
 .dock a { padding: 4px 12px; border-radius: 6px; color: var(--text); text-decoration: none; white-space: nowrap; }
 .dock a:hover { background: var(--well); }
 .dock a[aria-current="page"] { background: var(--accent); color: var(--on-accent); }
-.dock .brand { padding-left: 4px; margin-right: 8px; }
+.dock .back { margin-left: auto; border: 1px solid var(--accent); }
 @media (min-resolution: 2dppx) and (min-width: 1100px) { .dock { font-size: 24px; line-height: 32px; } }
 @media (max-width: 700px) {
   .dock { position: static; padding: 8px; gap: 0; }
   .dock a { padding: 8px; }
+  .dock .back { margin: 4px 0 0; }
 }
 
 /* The start-up picture: sky, sun, hills and the sign (megabyte.js). */
@@ -97,6 +98,31 @@ main > section { max-width: 1312px; margin: 0 auto; padding: 96px 16px 0; }
 .looks button::before { content: ""; position: absolute; left: .7em; top: 50%; width: .75em; height: .75em; margin-top: -.375em; background: var(--dot); }
 .looks button[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--accent); }
 .desk { width: 100%; aspect-ratio: 1280 / 800; border: 1px solid var(--line); background: var(--sky); }
+
+/* The living valley: a day to pull through. */
+.day { aspect-ratio: 16 / 9; image-rendering: pixelated; }
+.pull { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin-top: 12px; }
+.pull input { flex: 1 1 320px; min-width: 0; height: 32px; accent-color: var(--accent); }
+.pull output { min-width: 3.4em; }
+.pull .btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+
+/* The download page. */
+.page > section:first-child { padding-top: 56px; }
+h2.small { font-size: var(--t); line-height: 1.5; color: var(--accent); margin: 32px 0 12px; }
+.picks { display: flex; flex-wrap: wrap; gap: 12px; }
+.picks .btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.answer { margin: 16px 0; padding: 20px 24px; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--edge); border-radius: 6px; }
+.answer p:last-child { margin: 0; }
+.answer .btn { margin: 0 12px 12px 0; }
+.note { color: var(--dim); }
+.files { list-style: none; margin: 0 0 24px; padding: 0; }
+.files li { padding: 12px 0; border-bottom: 1px solid var(--edge); display: flex; flex-wrap: wrap; gap: 0 24px; justify-content: space-between; }
+code { font-family: "Kilobyte VGA", ui-monospace, Menlo, Consolas, monospace; }
+pre + dl { margin-top: 24px; }
+.cols { display: grid; gap: 0 64px; }
+@media (min-width: 900px) { .cols { grid-template-columns: 1fr 1fr; } }
+.keys { display: grid; grid-template-columns: 9.5em 1fr; gap: 6px 16px; }
+.keys dd { margin: 0; }
 
 /* A window of Megabyte's next to words about it. */
 .pair { display: grid; gap: 32px 64px; align-items: center; }

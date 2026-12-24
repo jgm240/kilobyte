@@ -143,6 +143,10 @@
     var set = { "--panel": l.panel, "--well": l.well, "--line": l.line, "--edge": l.edge, "--text": l.text, "--dim": l.dim,
       "--accent": l.accent, "--on-accent": l.on_accent, "--sky": l.sky[1] };
     for (var k in set) document.documentElement.style.setProperty(k, "#" + set[k]);
+    // (the download page wears it, too)
+    var all = {};
+    for (var q in set) all[q] = "#" + set[q];
+    try { localStorage.setItem("megabyte-colours", JSON.stringify(all)); } catch (e) { /* not kept */ }
     desk.src = "mb/desk-" + l.id + ".webp";
     desk.alt = "Megabyte's desktop in the look " + l.name + ": a dock on the left, the windows Documents and Pixel Paint with a red heart, and a ginger cat walking along the lower edge";
     looks.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", b.value === l.id ? "true" : "false"); });
@@ -373,6 +377,35 @@
     place();
   }
   if (still) redraw(); else requestAnimationFrame(tick);
+
+  // --- the living valley: a picture for every second hour of a day in each season ----------------
+  var day = $("#day"), hour = $("#hour"), seasons = $("#seasons");
+  var SEASONS = ["spring", "summer", "autumn", "winter"], month = new Date().getMonth(), season = SEASONS[Math.floor(((month + 10) % 12) / 3)];
+  function show() {
+    var h = hour.value * 2, two = (h < 10 ? "0" : "") + h;
+    $("#clock").textContent = two + ":00";
+    hour.setAttribute("aria-valuetext", two + ":00");
+    day.src = "mb/day/" + season + "-" + two + ".webp";
+    day.alt = "The living valley in " + season + " at " + two + ":00";
+    seasons.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", b.value === season ? "true" : "false"); });
+  }
+  // (all of a day at once, so that nothing jumps while one pulls)
+  var had = {};
+  function fetchDay() {
+    if (had[season]) return;
+    had[season] = [];
+    for (var h = 0; h < 24; h += 2) { var i = new Image(); i.src = "mb/day/" + season + "-" + (h < 10 ? "0" : "") + h + ".webp"; had[season].push(i); }
+  }
+  SEASONS.forEach(function (s) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "btn"; b.value = s; b.textContent = s.charAt(0).toUpperCase() + s.slice(1);
+    b.addEventListener("click", function () { season = s; fetchDay(); show(); });
+    seasons.appendChild(b);
+  });
+  hour.value = Math.floor(new Date().getHours() / 2);
+  hour.addEventListener("input", function () { fetchDay(); show(); });
+  $("#valley").addEventListener("pointerenter", fetchDay, { once: true });
+  show();
 
   // Copy buttons on commands.
   document.querySelectorAll("pre[data-copy]").forEach(function (pre) {
