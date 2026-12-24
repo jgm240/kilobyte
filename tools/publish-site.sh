@@ -23,7 +23,7 @@ rsync -a --exclude try --exclude .DS_Store site/ "$W/"
 # keep the old ones for a while, and new pages with an old style.css look
 # broken.
 rev=$(git rev-parse --short HEAD)
-perl -pi -e 's/(href|src)="((?:style\.css|[a-z]+\.js))"/$1="$2?v='"$rev"'"/g' "$W"/*.html
+perl -pi -e 's/(href|src)="((?:[a-z]+\.(?:css|js)))"/$1="$2?v='"$rev"'"/g' "$W"/*.html
 mkdir -p "$W/try"
 [ -d out/web-vm/v86 ] && rsync -a --delete out/web-vm/v86/ "$W/try/v86/"
 if [ -f out/web-vm/disk/manifest.json ]; then

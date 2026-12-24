@@ -1,0 +1,152 @@
+/* The Megabyte page, drawn like Megabyte: its own pixel font (made from
+   megabyte/font/megabyte.txt on the megabyte branch) and the colours of its
+   looks. megabyte.js puts another look's colours into the variables. */
+
+@font-face {
+  font-family: "Megabyte Pixel";
+  src: url("fonts/megabyte.woff") format("woff");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Kilobyte VGA";
+  src: url("fonts/kilobyte-vga16.woff2") format("woff2"), url("fonts/kilobyte-vga16.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  /* Dusk */
+  --panel: #2d2a47; --well: #201d35; --line: #0f0d1c; --edge: #4a4570;
+  --text: #f6ecd9; --dim: #a79fc4; --accent: #ff7a59; --on-accent: #2a0f14;
+  --ground: #171430; --sky: #3a2358;
+  /* One pixel of the font: a whole number of the screen's own. */
+  --px: 1px;
+  --t: calc(var(--px) * 16);
+}
+@media (min-resolution: 2dppx) { :root { --px: 1.5px; } }
+@media (min-resolution: 2dppx) and (max-width: 700px) { :root { --px: 1.25px; } }
+@media (min-resolution: 3dppx) and (max-width: 700px) { :root { --px: 1.3333px; } }
+
+* { box-sizing: border-box; }
+html { background: var(--well); scroll-behavior: smooth; }
+body {
+  margin: 0; background: var(--well); color: var(--text);
+  font: var(--t)/1.5 "Megabyte Pixel", ui-monospace, Menlo, Consolas, monospace;
+  -webkit-font-smoothing: none; font-synthesis: none;
+}
+a { color: var(--accent); text-underline-offset: 3px; }
+img { display: block; max-width: 100%; height: auto; }
+canvas { image-rendering: pixelated; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+::selection { background: var(--accent); color: var(--on-accent); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.sr:focus { position: fixed; left: 8px; top: 8px; z-index: 9; width: auto; height: auto; clip: auto; padding: 8px 16px; background: var(--panel); }
+
+h1, h2, h3 { font-weight: normal; margin: 0; text-wrap: balance; }
+h1 { font-size: 64px; line-height: 64px; }
+h2 { font-size: 48px; line-height: 48px; margin-bottom: 24px; }
+h3 { font-size: var(--t); color: var(--accent); }
+p { margin: 0 0 1em; max-width: 34em; text-wrap: pretty; }
+@media (max-width: 700px) { h2 { font-size: 32px; line-height: 32px; margin-bottom: 16px; } }
+
+/* The dock, along the top. */
+.dock {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -1px 0 var(--edge);
+  font-size: 16px; line-height: 24px;
+}
+.dock a { padding: 4px 12px; border-radius: 6px; color: var(--text); text-decoration: none; white-space: nowrap; }
+.dock a:hover { background: var(--well); }
+.dock a[aria-current="page"] { background: var(--accent); color: var(--on-accent); }
+.dock .brand { padding-left: 4px; margin-right: 8px; }
+@media (min-resolution: 2dppx) and (min-width: 1100px) { .dock { font-size: 24px; line-height: 32px; } }
+@media (max-width: 700px) {
+  .dock { position: static; padding: 8px; gap: 0; }
+  .dock a { padding: 8px; }
+}
+
+/* The start-up picture: sky, sun, hills and the sign (megabyte.js). */
+.hero { position: relative; height: calc(100vh - 56px); min-height: 600px; max-height: 1000px; background: var(--sky); overflow: hidden; }
+.hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero div { position: absolute; left: 0; right: 0; top: 35%; padding: 0 16px; text-align: center; }
+.hero p { margin: 16px auto 24px; max-width: 30em; }
+@media (min-width: 701px) { .hero h1 { font-size: 80px; line-height: 80px; } }
+
+.btn {
+  display: inline-block; padding: .35em 1.2em; border-radius: 6px; cursor: pointer;
+  background: var(--panel); color: var(--text); border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--edge); font: inherit; text-decoration: none;
+}
+.btn:hover { box-shadow: inset 0 0 0 2px var(--accent); }
+.btn.go { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+.btn.go:hover { box-shadow: inset 0 0 0 2px var(--on-accent); }
+.btns { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+
+main > section { max-width: 1312px; margin: 0 auto; padding: 96px 16px 0; }
+@media (max-width: 700px) { main > section { padding-top: 64px; } }
+
+/* Looks: a button each, in its own colours. */
+.looks { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: 0 0 16px; }
+@media (max-width: 1000px) { .looks { grid-template-columns: repeat(4, 1fr); } }
+@media (max-width: 700px) { .looks { grid-template-columns: repeat(3, 1fr); } }
+.looks button {
+  font: inherit; cursor: pointer; padding: .3em .6em .3em 2em; text-align: left; position: relative;
+  border: 1px solid var(--line); border-radius: 6px;
+}
+.looks button::before { content: ""; position: absolute; left: .7em; top: 50%; width: .75em; height: .75em; margin-top: -.375em; background: var(--dot); }
+.looks button[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--accent); }
+.desk { width: 100%; aspect-ratio: 1280 / 800; border: 1px solid var(--line); background: var(--sky); }
+
+/* A window of Megabyte's next to words about it. */
+.pair { display: grid; gap: 32px 64px; align-items: center; }
+.win { border: 1px solid var(--line); box-shadow: 6px 6px 0 color-mix(in srgb, var(--line) 60%, transparent); }
+@media (min-width: 1000px) {
+  .pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pair.wide { grid-template-columns: minmax(0, 7fr) minmax(0, 6fr); }
+  .pair .win { justify-self: end; }
+  .pair .win:first-child { justify-self: start; }
+}
+dl { margin: 0; }
+dt { color: var(--accent); }
+dd { margin: 0 0 .8em; max-width: 34em; }
+
+/* The pets' piece of ground. */
+.kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.kinds button {
+  font: inherit; cursor: pointer; padding: 8px 12px 4px; min-width: 6em; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: inset 0 1px 0 var(--edge);
+}
+.kinds button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.kinds canvas { display: block; width: 48px; height: 36px; margin: 0 auto 4px; }
+@media (max-width: 700px) { .kinds { display: grid; grid-template-columns: repeat(4, 1fr); } .kinds button { min-width: 0; padding: 8px 0 4px; } }
+.meadow { position: relative; height: 320px; border: 1px solid var(--line); overflow: hidden; background: var(--sky); }
+.meadow > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pet { position: absolute; left: 0; bottom: 12px; padding: 0; border: 0; background: none; cursor: pointer; }
+.pet canvas { display: block; width: 96px; height: 72px; }
+.says {
+  position: absolute; left: 0; bottom: 100px; width: max-content; max-width: min(20em, 90%); margin: 0; padding: .4em .8em;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--edge); border-radius: 6px;
+}
+.says b { display: block; font-weight: normal; color: var(--accent); }
+.says:empty { display: none; }
+
+.shelf { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 24px 16px; margin: 0; padding: 0; list-style: none; }
+.shelf img { width: 100%; border: 1px solid var(--line); }
+.shelf span { display: block; padding-top: 8px; }
+h2 + .lead { margin-bottom: 24px; }
+
+pre {
+  font: 16px/24px "Kilobyte VGA", ui-monospace, Menlo, Consolas, monospace; -webkit-font-smoothing: auto;
+  margin: 0 0 1em; padding: 16px; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--edge);
+}
+.copy { position: relative; max-width: 100%; }
+.copy button {
+  position: absolute; right: 8px; bottom: 8px; font: inherit; font-size: 16px; line-height: 24px; cursor: pointer;
+  padding: 0 12px; border: 0; border-radius: 6px; background: var(--accent); color: var(--on-accent);
+}
+@media (max-width: 700px) { .copy pre { padding-bottom: 48px; } }
+footer { max-width: 1312px; margin: 96px auto 0; padding: 24px 16px 48px; color: var(--dim); }
+footer p { max-width: 46em; }
+
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
