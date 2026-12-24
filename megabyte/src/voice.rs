@@ -14,7 +14,7 @@ pub enum What {
     Call,
     /// It is stroked.
     Happy,
-    /// Four bites; the first one after a fifth of a second.
+    /// Four bites, one after the other.
     Eat,
     /// It runs after a ball.
     Play,
@@ -69,6 +69,7 @@ impl Rng {
 struct Band {
     a: f32,
     b: f32,
+    high: f32,
 }
 impl Band {
     fn pass(&mut self, x: f32, hz: f32, wide: f32) -> f32 {
@@ -79,8 +80,74 @@ impl Band {
         self.a = y + g * v;
         let low = self.b + g * y;
         self.b = low + g * y;
+        self.high = v;
         y * k
     }
+    /// Only what is higher than that.
+    fn above(&mut self, x: f32, hz: f32, wide: f32) -> f32 {
+        self.pass(x, hz, wide);
+        self.high
+    }
+}
+
+/// A rougher throat, or a reed: every overtone of the folds is as strong as the
+/// ground tone, grit tears them up, the resonances have steep sides, and below
+/// `floor` there is nothing. (Without that a bark sounds like an owl.)
+struct Rough {
+    seconds: f32,
+    pitch: Curve,
+    loud: Curve,
+    breath: Curve,
+    /// 0 clear, 1 torn to pieces
+    grit: Curve,
+    mouth: &'static [(Curve, f32, f32)],
+    dark: f32,
+    floor: f32,
+    /// How much the pitch wanders.
+    wobble: f32,
+}
+fn shout(c: &Rough, r: &mut Rng) -> Vec<f32> {
+    let (higher, n) = (r.near(0.03), (c.seconds * r.near(0.06) * RATE as f32) as usize);
+    let mut bands = vec![[Band::default(); 2]; c.mouth.len()];
+    let mut low = [Band::default(); 2];
+    let (mut phase, mut swing, mut stretch, mut last) = (0.0f32, 1.0f32, 1.0f32, 0.0f32);
+    let (mut dark, mut air, mut slow, mut wander) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / n as f32;
+        wander += (r.next() - wander) * 0.002;
+        let grit = at(c.grit, t);
+        let step = at(c.pitch, t) * higher * (1.0 + wander * c.wobble) * stretch * DT;
+        phase += step;
+        if phase >= 1.0 {
+            phase -= 1.0;
+            swing = 1.0 - grit * 0.65 * r.next().abs();
+            stretch = r.near(0.003 + 0.13 * grit);
+        }
+        let edge = if phase < step { let q = phase / step; q + q - q * q - 1.0 } else if phase > 1.0 - step { let q = (phase - 1.0) / step; q * q + q + q + 1.0 } else { 0.0 };
+        let saw = 2.0 * phase - 1.0 - edge;
+        let puff = (last - saw) * swing * 0.9;
+        last = saw;
+        let white = r.next();
+        slow += (white - slow) * 0.5;
+        air += (white - air) * 0.7;
+        dark += (puff - dark) * (1.0 - (-TAU * c.dark * DT).exp());
+        let torn = grit * slow * 0.55 * (1.0 - 0.6 * phase);
+        let x = (dark * 2.2 + torn) * at(c.loud, t) + air * at(c.breath, t);
+        let mut y = 0.0;
+        for (k, (b, (hz, wide, level))) in bands.iter_mut().zip(c.mouth).enumerate() {
+            let h = at(hz, t);
+            let once = b[0].pass(x, h, *wide);
+            let v = b[1].pass(once, h, wide * 1.5) * level * 1.6;
+            y += if k % 2 == 0 { v } else { -v };
+        }
+        for b in &mut low {
+            y = b.above(y, c.floor, c.floor * 1.4);
+        }
+        out.push(y);
+    }
+    fade(&mut out, 0.002, 0.012);
+    out
 }
 
 fn sing(c: &Call, r: &mut Rng) -> Vec<f32> {
@@ -173,22 +240,50 @@ fn rush(seconds: f32, loud: Curve, hz: Curve, wide: f32, r: &mut Rng) -> Vec<f32
     fade(&mut out, 0.004, 0.02);
     out
 }
-/// A bite into something crisp: it breaks in many places, one after the other.
-fn crunch(crisp: f32, r: &mut Rng) -> Vec<f32> {
-    let mut out = vec![];
-    for i in 0..(10.0 + 14.0 * crisp) as i32 {
-        let when = 0.012 * i as f32 * r.near(0.8) * (0.45 + 0.35 * crisp);
-        let hz = (900.0 + 3600.0 * crisp) * r.near(0.6);
-        let die = 0.0012 + 0.003 * (r.next() + 1.0);
-        let n = (die * 6.0 * RATE as f32) as usize;
-        let mut b = Band::default();
-        let g: Vec<f32> = (0..n).map(|k| b.pass(r.next() * (-(k as f32) * DT / die).exp(), hz, hz * 0.7)).collect();
-        put(&mut out, when, &g, 0.9 * r.near(0.6) * (1.0 - i as f32 / 40.0));
+/// A bite into something crisp, slowly: krrrunch. Hundreds of cracks, a few large
+/// and very many small ones, in heaps and without a pitch; and nothing low, or it
+/// would be a knock on a table. `tone`: how bright (Hz).
+fn crunch(tone: f32, r: &mut Rng) -> Vec<f32> {
+    const CRACKS: Curve = &[(0.0, 500.0), (0.25, 1700.0), (0.5, 2400.0), (0.75, 1000.0), (1.0, 100.0)];
+    const LOUD: Curve = &[(0.0, 0.5), (0.4, 1.0), (0.7, 0.6), (1.0, 0.05)];
+    let n = (0.36 * r.near(0.08) * RATE as f32) as usize;
+    let mut x = vec![0.0f32; n + 800];
+    let burst = |x: &mut Vec<f32>, i: usize, a: f32, r: &mut Rng| {
+        let die = 0.0014 * (0.5 + 0.9 * a.sqrt()) * RATE as f32;
+        let (soft, mut v) = (0.65 + 0.3 * r.next(), 0.0);
+        for k in 0..((die * 6.0) as usize).min(x.len() - i) {
+            v += (r.next() - v) * soft;
+            x[i + k] += v * a * (k as f32 / 3.0).min(1.0) * (-(k as f32) / die).exp();
+        }
+    };
+    for (k, a) in [0.3, 0.15, 0.21, 0.1, 0.09].into_iter().enumerate() {
+        let i = (0.002 + 0.0016 * (k * k) as f32 * r.near(0.4)) * RATE as f32;
+        burst(&mut x, i as usize, a, r);
     }
-    // the jaw
-    let jaw = struck(&[(170.0, 0.012, 0.25)], 0.4, 0.05, r);
-    put(&mut out, 0.0, &jaw, 1.0);
-    out
+    let mut heap = 1.0;
+    let unit = |r: &mut Rng| (r.next() + 1.0) / 2.0;
+    for i in 0..n {
+        let t = i as f32 / n as f32;
+        if unit(r) < 45.0 * DT {
+            heap = 0.15 + 1.9 * unit(r) * unit(r);
+        }
+        if unit(r) < at(CRACKS, t) * heap * DT {
+            let large = (0.05 * (unit(r) + 1e-6).powf(-1.0 / 1.35)).min(1.0);
+            burst(&mut x, i, large * at(LOUD, t), r);
+        }
+    }
+    // the large ones are held back, so that the small ones are heard
+    let (mut m, mut top, mut low, mut dull) = (Band::default(), Band::default(), [Band::default(); 2], 0.0);
+    let k = 1.0 - (-TAU * 9000.0 * DT).exp();
+    for v in x.iter_mut() {
+        let y = (*v * 3.0).tanh() / 3f32.tanh();
+        let y = y + 0.8 * m.pass(y, tone, tone);
+        let y = y + 0.7 * top.pass(y, tone * 2.4, tone * 2.0);
+        dull += (y - dull) * k;
+        *v = low.iter_mut().fold(dull, |y, b| b.above(y, 750.0, 1050.0));
+    }
+    fade(&mut x, 0.0005, 0.03);
+    x
 }
 /// A mouth that opens and closes on something wet.
 fn smack(r: &mut Rng) -> Vec<f32> {
@@ -213,15 +308,17 @@ fn gulp(r: &mut Rng) -> Vec<f32> {
 }
 
 // --- the calls ----------------------------------------------------------------------------------------
-/// mi - a - ow: closed, wide open, and closed again.
-const MEOW: Call = Call {
-    seconds: 0.78,
-    pitch: &[(0.0, 430.0), (0.16, 590.0), (0.38, 690.0), (0.65, 610.0), (1.0, 390.0)],
-    loud: &[(0.0, 0.0), (0.08, 0.35), (0.2, 0.75), (0.4, 1.0), (0.7, 0.75), (0.9, 0.3), (1.0, 0.0)],
-    breath: &[(0.0, 0.02), (0.35, 0.05), (0.8, 0.06), (1.0, 0.03)],
-    mouth: &[(&[(0.0, 420.0), (0.14, 560.0), (0.36, 1350.0), (0.62, 1150.0), (1.0, 560.0)], 210.0, 1.0), (&[(0.0, 1500.0), (0.14, 2700.0), (0.36, 2450.0), (0.62, 1900.0), (1.0, 1150.0)], 330.0, 0.75), (&[(0.0, 3800.0), (0.35, 4300.0), (1.0, 3600.0)], 520.0, 0.4), (&[(0.0, 6200.0)], 900.0, 0.16)],
-    dark: 2600.0,
-    rough: 0.05,
+/// mi - a - ow: soft, the mouth nearly closed at both ends.
+const MEOW: Rough = Rough {
+    seconds: 0.55,
+    pitch: &[(0.0, 400.0), (0.25, 500.0), (0.55, 480.0), (1.0, 340.0)],
+    loud: &[(0.0, 0.0), (0.12, 0.3), (0.35, 1.0), (0.65, 0.6), (0.85, 0.22), (1.0, 0.0)],
+    breath: &[(0.0, 0.02), (0.4, 0.05), (1.0, 0.02)],
+    grit: &[(0.0, 0.06)],
+    mouth: &[(&[(0.0, 450.0), (0.12, 600.0), (0.4, 1300.0), (0.7, 950.0), (1.0, 500.0)], 560.0, 0.8), (&[(0.0, 1700.0), (0.12, 3300.0), (0.4, 2700.0), (0.75, 1700.0), (1.0, 1100.0)], 660.0, 1.3), (&[(0.0, 4600.0)], 1000.0, 0.75)],
+    dark: 2300.0,
+    floor: 300.0,
+    wobble: 0.2,
 };
 /// Short, with rolled lips: brrt?
 const TRILL: Call = Call {
@@ -233,15 +330,17 @@ const TRILL: Call = Call {
     dark: 2000.0,
     rough: 0.1,
 };
-/// A bark is a blow: at once there, hoarse, over in a sixth of a second.
-const BARK: Call = Call {
-    seconds: 0.19,
-    pitch: &[(0.0, 300.0), (0.16, 520.0), (0.4, 470.0), (1.0, 210.0)],
-    loud: &[(0.0, 0.0), (0.05, 1.0), (0.35, 0.9), (0.6, 0.4), (1.0, 0.0)],
-    breath: &[(0.0, 0.25), (0.08, 0.75), (0.4, 0.4), (1.0, 0.08)],
-    mouth: &[(&[(0.0, 430.0), (0.2, 850.0), (0.5, 760.0), (1.0, 420.0)], 260.0, 1.0), (&[(0.0, 1150.0), (0.2, 1600.0), (1.0, 1000.0)], 380.0, 0.8), (&[(0.0, 2700.0)], 600.0, 0.35), (&[(0.0, 3900.0)], 900.0, 0.18)],
-    dark: 2400.0,
-    rough: 0.75,
+/// A bark is a blow: loudest at once, torn to pieces, and its pitch only falls.
+const BARK: Rough = Rough {
+    seconds: 0.15,
+    pitch: &[(0.0, 330.0), (0.1, 300.0), (0.5, 210.0), (1.0, 130.0)],
+    loud: &[(0.0, 0.0), (0.04, 1.0), (0.3, 0.8), (0.6, 0.32), (1.0, 0.0)],
+    breath: &[(0.0, 0.5), (0.06, 0.55), (0.35, 0.2), (1.0, 0.03)],
+    grit: &[(0.0, 1.0), (0.5, 0.8), (1.0, 0.5)],
+    mouth: &[(&[(0.0, 560.0), (0.18, 980.0), (0.55, 760.0), (1.0, 430.0)], 330.0, 1.0), (&[(0.0, 1150.0), (0.2, 1650.0), (1.0, 1000.0)], 420.0, 0.75), (&[(0.0, 2700.0)], 700.0, 0.4), (&[(0.0, 3900.0)], 1000.0, 0.18)],
+    dark: 1500.0,
+    floor: 330.0,
+    wobble: 0.0,
 };
 const WHINE: Call = Call {
     seconds: 0.5,
@@ -272,24 +371,28 @@ const PENGUIN_OUT: Call = Call {
     rough: 0.45,
 };
 /// The small grunt of a rabbit that runs in circles around somebody's feet.
-const RABBIT: Call = Call {
-    seconds: 0.085,
-    pitch: &[(0.0, 260.0), (0.4, 330.0), (1.0, 220.0)],
-    loud: &[(0.0, 0.0), (0.25, 0.8), (0.6, 0.6), (1.0, 0.0)],
-    breath: &[(0.0, 0.1), (0.4, 0.2), (1.0, 0.05)],
-    mouth: &[(&[(0.0, 620.0)], 220.0, 1.0), (&[(0.0, 1900.0)], 420.0, 0.35), (&[(0.0, 3300.0)], 800.0, 0.15)],
-    dark: 1300.0,
-    rough: 0.35,
+const RABBIT: Rough = Rough {
+    seconds: 0.05,
+    pitch: &[(0.0, 300.0), (0.4, 350.0), (1.0, 260.0)],
+    loud: &[(0.0, 0.0), (0.2, 1.0), (0.6, 0.7), (1.0, 0.0)],
+    breath: &[(0.0, 0.1), (0.4, 0.15), (1.0, 0.02)],
+    grit: &[(0.0, 0.45)],
+    mouth: &[(&[(0.0, 1150.0)], 330.0, 1.0), (&[(0.0, 2700.0)], 560.0, 0.6)],
+    dark: 1500.0,
+    floor: 700.0,
+    wobble: 0.0,
 };
-/// wow-wow-wow, high and hoarse.
-const FOX: Call = Call {
-    seconds: 0.16,
-    pitch: &[(0.0, 560.0), (0.3, 930.0), (0.55, 880.0), (1.0, 480.0)],
-    loud: &[(0.0, 0.0), (0.12, 0.8), (0.4, 1.0), (0.75, 0.5), (1.0, 0.0)],
-    breath: &[(0.0, 0.1), (0.3, 0.35), (1.0, 0.15)],
-    mouth: &[(&[(0.0, 700.0), (0.35, 1350.0), (1.0, 700.0)], 300.0, 1.0), (&[(0.0, 1700.0), (0.35, 2700.0), (1.0, 1600.0)], 420.0, 0.7), (&[(0.0, 4300.0)], 800.0, 0.3)],
+/// wow - wow - wow, hoarse.
+const FOX: Rough = Rough {
+    seconds: 0.19,
+    pitch: &[(0.0, 480.0), (0.25, 620.0), (0.6, 560.0), (1.0, 330.0)],
+    loud: &[(0.0, 0.0), (0.15, 0.8), (0.45, 1.0), (0.8, 0.4), (1.0, 0.0)],
+    breath: &[(0.0, 0.35), (0.3, 0.3), (1.0, 0.05)],
+    grit: &[(0.0, 1.0)],
+    mouth: &[(&[(0.0, 600.0), (0.4, 1350.0), (1.0, 600.0)], 380.0, 1.0), (&[(0.0, 1300.0), (0.4, 2300.0), (1.0, 1300.0)], 480.0, 0.8), (&[(0.0, 3900.0)], 1000.0, 0.4)],
     dark: 2600.0,
-    rough: 0.5,
+    floor: 600.0,
+    wobble: 0.0,
 };
 const FOX_SQUEAL: Call = Call {
     seconds: 0.3,
@@ -300,15 +403,29 @@ const FOX_SQUEAL: Call = Call {
     dark: 2800.0,
     rough: 0.25,
 };
-/// A reed more than a throat: many overtones, and it talks through its nose.
-const QUACK: Call = Call {
-    seconds: 0.2,
-    pitch: &[(0.0, 215.0), (0.12, 265.0), (0.5, 245.0), (1.0, 170.0)],
-    loud: &[(0.0, 0.0), (0.06, 1.0), (0.55, 0.85), (0.85, 0.35), (1.0, 0.0)],
-    breath: &[(0.0, 0.1), (0.4, 0.12), (1.0, 0.1)],
-    mouth: &[(&[(0.0, 900.0), (0.15, 1250.0), (0.7, 1150.0), (1.0, 800.0)], 190.0, 1.0), (&[(0.0, 2000.0), (0.2, 2450.0), (1.0, 1900.0)], 300.0, 0.9), (&[(0.0, 3500.0)], 420.0, 0.6), (&[(0.0, 5200.0)], 800.0, 0.3)],
-    dark: 6000.0,
-    rough: 0.3,
+/// A reed more than a throat: it buzzes, and talks through its nose.
+const QUACK: Rough = Rough {
+    seconds: 0.22,
+    pitch: &[(0.0, 95.0), (0.15, 118.0), (0.6, 110.0), (1.0, 85.0)],
+    loud: &[(0.0, 0.0), (0.05, 0.55), (0.16, 1.0), (0.65, 0.85), (0.88, 0.35), (1.0, 0.0)],
+    breath: &[(0.0, 0.1), (0.15, 0.05), (1.0, 0.06)],
+    grit: &[(0.0, 0.7), (0.3, 0.4), (1.0, 0.7)],
+    mouth: &[(&[(0.0, 600.0), (0.2, 1100.0), (0.75, 1000.0), (1.0, 700.0)], 200.0, 1.0), (&[(0.0, 1500.0), (0.2, 2100.0), (1.0, 1700.0)], 300.0, 0.9), (&[(0.0, 3200.0)], 500.0, 0.5), (&[(0.0, 4700.0)], 900.0, 0.25)],
+    dark: 5000.0,
+    floor: 600.0,
+    wobble: 0.0,
+};
+/// Ducks among themselves.
+const CHATTER: Rough = Rough {
+    seconds: 0.099,
+    pitch: &[(0.0, 95.0), (0.15, 118.0), (0.6, 110.0), (1.0, 85.0)],
+    loud: &[(0.0, 0.0), (0.05, 0.55), (0.16, 1.0), (0.65, 0.85), (0.88, 0.35), (1.0, 0.0)],
+    breath: &[(0.0, 0.08)],
+    grit: &[(0.0, 0.7), (0.3, 0.4), (1.0, 0.7)],
+    mouth: &[(&[(0.0, 600.0), (0.2, 1100.0), (0.75, 1000.0), (1.0, 700.0)], 200.0, 1.0), (&[(0.0, 1500.0), (0.2, 2100.0), (1.0, 1700.0)], 300.0, 0.9), (&[(0.0, 3200.0)], 500.0, 0.5), (&[(0.0, 4700.0)], 900.0, 0.25)],
+    dark: 2200.0,
+    floor: 600.0,
+    wobble: 0.0,
 };
 /// Very quiet: a tortoise that lets its breath go.
 const TURTLE: Call = Call {
@@ -393,42 +510,44 @@ fn many(out: &mut Vec<f32>, c: &Call, v: &[(f32, f32)], r: &mut Rng) {
     }
 }
 
+fn shouts(out: &mut Vec<f32>, c: &Rough, v: &[(f32, f32)], r: &mut Rng) {
+    let mut t = 0.0;
+    for (wait, loud) in v {
+        t += wait * r.near(0.07);
+        let x = shout(c, r);
+        put(out, t, &x, *loud);
+    }
+}
+
 /// What an animal is to be heard with: samples from -1 to 1.
 fn heard(kind: &str, what: What, r: &mut Rng) -> Vec<f32> {
     let mut out = vec![];
     if what == What::Eat {
         for i in 0..4 {
-            let when = 0.2 + 0.42 * i as f32;
+            let when = 0.15 + 0.42 * i as f32;
             let (x, loud) = match kind {
-                "cat" => (smack(r), 0.8),
-                "penguin" => (if i == 3 { gulp(r) } else { smack(r) }, 0.9),
-                "duck" => (if i % 2 == 0 { smack(r) } else { crunch(0.15, r) }, 0.8),
-                "dog" => (crunch(0.85, r), 1.0),
-                "rabbit" => (crunch(1.0, r), 0.9),
-                "fox" => (if i % 2 == 0 { smack(r) } else { crunch(0.3, r) }, 0.8),
-                "hedgehog" => (crunch(0.7, r), 0.8),
-                _ => (crunch(0.4, r), 0.6),
+                "dog" => (crunch(1350.0, r), 1.0),
+                "rabbit" => (crunch(1600.0, r), 1.0),
+                "hedgehog" => (crunch(1800.0, r), 0.9),
+                "turtle" => (crunch(2300.0, r), 0.6),
+                "penguin" if i == 3 => (gulp(r), 0.9),
+                _ => (smack(r), 0.8),
             };
-            put(&mut out, when * r.near(0.03), &x, loud);
-            // it goes on chewing
-            if matches!(kind, "rabbit" | "dog" | "hedgehog") {
-                let x = crunch(0.45, r);
-                put(&mut out, when + 0.17, &x, 0.35);
-            }
+            put(&mut out, when * r.near(0.03), &x, loud * r.near(0.12));
         }
         return out;
     }
     match (kind, what) {
         ("cat", What::Happy) => out = purr(2.6, r),
         ("cat", What::Play) => many(&mut out, &TRILL, &[(0.0, 1.0)], r),
-        ("cat", _) => many(&mut out, &MEOW, &[(0.0, 1.0)], r),
+        ("cat", _) => shouts(&mut out, &MEOW, &[(0.0, 1.0)], r),
         ("dog", What::Happy) => {
             many(&mut out, &WHINE, &[(0.0, 0.5)], r);
             let x = sniffs(8, 0.13, 1250.0, r);
             put(&mut out, 0.55, &x, 0.8);
         }
-        ("dog", What::Play) => many(&mut out, &BARK, &[(0.0, 1.0), (0.27, 0.9), (0.27, 1.0)], r),
-        ("dog", _) => many(&mut out, &BARK, &[(0.0, 1.0), (0.36, 0.85)], r),
+        ("dog", What::Play) => shouts(&mut out, &BARK, &[(0.0, 1.0), (0.27, 0.9), (0.27, 1.0)], r),
+        ("dog", _) => shouts(&mut out, &BARK, &[(0.0, 1.0), (0.34, 0.85)], r),
         ("penguin", What::Happy) => many(&mut out, &PENGUIN_IN, &[(0.0, 0.8), (0.24, 0.9)], r),
         ("penguin", _) => {
             many(&mut out, &PENGUIN_IN, &[(0.0, 0.6), (0.27, 0.75)], r);
@@ -443,7 +562,7 @@ fn heard(kind: &str, what: What, r: &mut Rng) -> Vec<f32> {
                 t += 0.085 * r.near(0.2);
             }
         }
-        ("rabbit", What::Play) => many(&mut out, &RABBIT, &[(0.0, 1.0), (0.14, 0.9), (0.13, 1.0), (0.15, 0.7)], r),
+        ("rabbit", What::Play) => shouts(&mut out, &RABBIT, &[(0.0, 0.9), (0.11, 1.0), (0.1, 0.8), (0.13, 0.9), (0.11, 0.6)], r),
         ("rabbit", _) => {
             for (t, loud) in [(0.0, 1.0), (0.31, 0.85)] {
                 let x = stamp(r);
@@ -451,9 +570,9 @@ fn heard(kind: &str, what: What, r: &mut Rng) -> Vec<f32> {
             }
         }
         ("fox", What::Happy) => many(&mut out, &FOX_SQUEAL, &[(0.0, 0.9), (0.33, 0.7)], r),
-        ("fox", _) => many(&mut out, &FOX, &[(0.0, 0.8), (0.21, 1.0), (0.21, 0.9), (0.22, 0.6)], r),
-        ("duck", What::Happy) => many(&mut out, &QUACK, &[(0.0, 0.6), (0.24, 0.5), (0.22, 0.55), (0.23, 0.4)], r),
-        ("duck", _) => many(&mut out, &QUACK, &[(0.0, 1.0), (0.3, 0.8), (0.27, 0.62), (0.25, 0.45)], r),
+        ("fox", _) => shouts(&mut out, &FOX, &[(0.0, 0.8), (0.26, 1.0), (0.26, 0.8)], r),
+        ("duck", What::Happy) => shouts(&mut out, &CHATTER, &[(0.0, 0.6), (0.13, 0.5), (0.16, 0.65), (0.12, 0.45), (0.14, 0.4)], r),
+        ("duck", _) => shouts(&mut out, &QUACK, &[(0.0, 1.0), (0.3, 0.85), (0.27, 0.65), (0.25, 0.45)], r),
         ("hedgehog", What::Play) => out = sniffs(9, 0.08, 2100.0, r),
         ("hedgehog", _) => out = sniffs(6, 0.13, 1700.0, r),
         _ => {
@@ -470,8 +589,12 @@ fn heard(kind: &str, what: What, r: &mut Rng) -> Vec<f32> {
 /// How loud, next to the others: a tortoise does not shout.
 fn strength(kind: &str, what: What) -> f32 {
     match (kind, what) {
+        ("dog" | "rabbit" | "hedgehog", What::Eat) => 0.42,
+        ("turtle", What::Eat) => 0.26,
         (_, What::Eat) => 0.32,
         ("cat", What::Happy) => 0.42,
+        ("cat", What::Call) => 0.36,
+        ("rabbit", What::Play) | ("duck", What::Happy) => 0.3,
         ("dog" | "penguin" | "duck" | "fox", What::Call | What::Play) => 0.5,
         ("rabbit", What::Happy) => 0.22,
         ("rabbit", What::Call) => 0.6,
@@ -510,7 +633,9 @@ fn finish(mut x: Vec<f32>, loud: f32, room: f32) -> Vec<u8> {
 pub fn voice(kind: &str, what: What) -> Vec<u8> {
     let mut r = Rng(Dice::new());
     let x = heard(kind, what, &mut r);
-    finish(x, strength(kind, what), 1.0)
+    // (the rough ones close by: in a large room they would hoot again)
+    let near = matches!((kind, what), ("cat", What::Call) | ("dog" | "fox", What::Call | What::Play) | ("duck", _) | ("rabbit", What::Play) | ("dog" | "rabbit" | "hedgehog" | "turtle", What::Eat));
+    finish(x, strength(kind, what), if near { 0.3 } else { 1.0 })
 }
 /// The same, and heard. (Made aside: the desktop does not wait for it.)
 pub fn speak(kind: &'static str, what: What) {
@@ -597,8 +722,22 @@ mod tests {
     fn they_have_the_right_pitch() {
         let part = |k: &str, w: What, a: f32, b: f32| { let x = samples(&voice(k, w)); x[(a * x.len() as f32) as usize..(b * x.len() as f32) as usize].to_vec() };
         // a meow goes up and down again
-        let (a, b, c) = (pitch(&part("cat", What::Call, 0.03, 0.1), 300.0, 900.0), pitch(&part("cat", What::Call, 0.28, 0.36), 300.0, 900.0), pitch(&part("cat", What::Call, 0.7, 0.78), 300.0, 900.0));
-        assert!(b > 560.0 && b < 800.0 && a < b && c < b, "{} {} {}", a, b, c);
+        let (a, b, c) = (pitch(&part("cat", What::Call, 0.03, 0.09), 330.0, 600.0), pitch(&part("cat", What::Call, 0.2, 0.28), 330.0, 600.0), pitch(&part("cat", What::Call, 0.58, 0.66), 300.0, 600.0));
+        assert!((450.0..550.0).contains(&b) && a < b && c < b, "{} {} {}", a, b, c);
+        // no owls: hardly anything of a bark, a quack or a yip is a low tone
+        for k in ["dog", "duck", "fox"] {
+            let x = samples(&voice(k, What::Call));
+            let mut low = x.clone();
+            soften(&mut low, 220.0);
+            assert!(power(&low) < 0.25 * power(&x), "{} hoots: {} of {}", k, power(&low), power(&x));
+        }
+        // and no knocking on tables when they eat
+        for k in ["dog", "rabbit", "hedgehog", "turtle"] {
+            let x = samples(&voice(k, What::Eat));
+            let mut low = x.clone();
+            soften(&mut low, 220.0);
+            assert!(power(&low) < 0.15 * power(&x), "{} knocks: {} of {}", k, power(&low), power(&x));
+        }
         // purring: about 26 beats a second
         let x: Vec<f32> = part("cat", What::Happy, 0.1, 0.3).chunks(20).map(power).collect();
         let mean = x.iter().sum::<f32>() / x.len() as f32;
