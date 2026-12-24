@@ -175,13 +175,46 @@
     });
   }
   function $(q) { return document.querySelector(q); }
+
+  // --- what one hears: only after a click, never by itself --------------------------------------
+  // (made by Megabyte's own voices, megabyte/src/voice.rs)
+  var mute = $("#mute"), loud = true, files = {}, playing = null;
+  try { loud = localStorage.getItem("megabyte-sound") !== "off"; } catch (e) { /* not kept */ }
+  function file(name) {
+    if (!files[name]) { files[name] = new Audio("mb/sounds/" + name + ".mp3"); files[name].preload = "auto"; }
+    return files[name];
+  }
+  function hear(name) {
+    if (!loud) return;
+    var a = file(name);
+    a.currentTime = 0;
+    var p = a.play();
+    if (p) p.catch(function () { /* the browser would rather not */ });
+    return a;
+  }
+  function voice(what) {
+    if (playing) playing.pause();        // one thing at a time
+    playing = hear(kind.name.toLowerCase() + "-" + what + "-" + (Math.random() < 0.5 ? 1 : 2));
+  }
+  function ready() {        // so that nothing is late
+    if (loud) ["call", "happy", "eat", "play"].forEach(function (w) { [1, 2].forEach(function (n) { file(kind.name.toLowerCase() + "-" + w + "-" + n); }); });
+  }
+  function muted() { mute.textContent = loud ? "Sound: on" : "Sound: off"; mute.setAttribute("aria-pressed", loud ? "true" : "false"); }
+  mute.addEventListener("click", function () {
+    loud = !loud; muted();
+    try { localStorage.setItem("megabyte-sound", loud ? "on" : "off"); } catch (e) { /* not kept */ }
+    if (loud) voice("call"); else if (playing) playing.pause();
+  });
+  muted();
+
   var meadow = $(".meadow"), pet = $(".pet"), body = $(".pet canvas"), says = $(".says"), kinds = $(".kinds");
+  $("#pets").addEventListener("pointerenter", ready, { once: true });
   var ladder = $(".ladder"), ball = $(".ball"), win = $(".ledge"), up = $("#climb"), treat = $("#treat");
   // where it is: x its left side, y its feet over the lower edge; high: on the window
   var kind = PETS[0], x = 60, y = 12, right = true, rest = 0, quiet = 0, said = [], high = false;
   // what it does: "walk", "eat", "go" (to the ladder), "build", "climb", "ball"
   var does = "walk", grown = 0, goal = 0, throws = 0;
-  var WIDE = 96, FOOT = 12;
+  var noisy = false, WIDE = 96, FOOT = 12;
   function ledge() { return { left: win.offsetLeft, right: win.offsetLeft + win.offsetWidth, top: meadow.clientHeight - win.offsetTop }; }
   function range() { var l = ledge(); return high ? [l.left, l.right - WIDE] : [0, meadow.clientWidth - WIDE]; }
   // Its food in front of its nose: it falls, then bite after bite is gone.
@@ -202,7 +235,7 @@
     bowl.style.transform = "translate(" + (x + (right ? 90 : -42) | 0) + "px," + -(y + high | 0) + "px)";
   }
   function feed() {
-    if (still || does !== "walk") { say(kind.fed); stay(); return; }
+    if (still || does !== "walk") { say(kind.fed); stay(); if (still) voice("eat"); return; }
     var r = range();
     if (right ? x + 90 + 48 > r[1] + WIDE : x - 42 < r[0]) right = !right;
     says.textContent = ""; quiet = 0; rest = 0; meal = 0; bitten = -1; does = "eat";
@@ -238,15 +271,16 @@
     if (top) say(kind.high);
     stay(); place();
   }
-  function climb() {
+  function climb(asked) {
     if (does !== "walk") return;
+    noisy = asked === true;
     if (still) { x = ledge().left; arrive(!high); return; }
     say(high ? ["Coming down!", "That was nice. Back to the ground.", "Enough fresh air for now.", "Make way below!"] : kind.climbs);
     does = "go"; rest = 0;
   }
   function play() {
     if (does === "eat") return;
-    say(kind.plays);
+    say(kind.plays); voice("play");
     if (still || does !== "walk" || high) { stay(); return; }
     does = "ball"; rest = 0; throws = 3; toss();
   }
@@ -267,16 +301,16 @@
     var b = document.createElement("button"), c = document.createElement("canvas");
     b.type = "button"; animal(c, k, 0, true);
     b.appendChild(c); b.appendChild(document.createTextNode(k.name));
-    b.addEventListener("click", function () { choose(k); });
+    b.addEventListener("click", function () { choose(k); ready(); voice("call"); });
     kinds.appendChild(b);
   });
   // stroked twice, then it has something to say
   var strokes = 0;
-  pet.addEventListener("click", function () { if (does === "eat") return; say(++strokes % 3 ? kind.stroked : high ? kind.high : kind.says); stay(); });
-  $("#talk").addEventListener("click", function () { if (does === "eat") return; say(high && Math.random() < 0.5 ? kind.high : kind.says); stay(); });
+  pet.addEventListener("click", function () { if (does === "eat") return; var talk = ++strokes % 3 === 0; say(!talk ? kind.stroked : high ? kind.high : kind.says); stay(); voice(talk ? "call" : "happy"); });
+  $("#talk").addEventListener("click", function () { if (does === "eat") return; say(high && Math.random() < 0.5 ? kind.high : kind.says); stay(); voice("call"); });
   treat.addEventListener("click", feed);
   $("#ball").addEventListener("click", play);
-  up.addEventListener("click", climb);
+  up.addEventListener("click", function () { climb(true); });
   choose(PETS[0]);
   window.addEventListener("resize", function () {
     if (does !== "walk") { ball.hidden = true; high = false; }
@@ -308,19 +342,23 @@
       var part = Math.floor((meal - 0.5) / 0.22);
       feet = part >= 0 && part % 2 ? 3 : 0;
       if (part >= 9) { bowl.hidden = true; does = "walk"; say(kind.fed); stay(); return; }
+      if (part >= 0 && bitten < 0) voice("eat");
       if (part < 0) serve(260 * (1 - meal / 0.5) * (1 - meal / 0.5), 0, 0);
       else if (part !== bitten) { bitten = part; serve(0, Math.ceil(part / 2) * 2, part % 2 ? 4 : 0); }
     } else if (does === "go") {
       if (step(high ? ledge().left : Math.max(0, foot), 60 * pace * dt)) { does = "build"; right = !high; }
     } else if (does === "build") {
       feet = 0;
-      if (rungs(grown + 260 * dt)) { does = "climb"; x = foot; }
+      if (rungs(grown + 260 * dt)) { does = "climb"; x = foot; if (noisy) hear("wood"); }
     } else if (does === "climb") {
+      var rung = y / 14 | 0;
       y += (high ? -1 : 1) * 46 * pace * dt;
+      if (noisy && (y / 14 | 0) !== rung) hear("step");
       if (!high && y >= ledge().top) { x = ledge().left; arrive(true); return; }
       if (high && y <= FOOT) { arrive(false); return; }
     } else if (does === "ball") {
       if (step(goal - WIDE / 2 + 15, 190 * pace * dt)) {
+        hear("ball");
         if (--throws) toss(); else { ball.hidden = true; does = "walk"; say(kind.plays); stay(); }
       }
     } else {
