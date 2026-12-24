@@ -19,7 +19,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preload" href="fonts/megabyte.woff" as="font" type="font/woff" crossorigin>
-<link rel="stylesheet" href="megabyte.css?v=e391a72">
+<link rel="stylesheet" href="megabyte.css?v=933828e">
 </head>
 <body>
 <a class="sr" href="html/megabyte.html">Text version of this page</a>
@@ -112,12 +112,22 @@ if (!/[?&]graphical\b/.test(location.search) &&
 
   <section id="pets">
     <h2>Take a pet home</h2>
-    <p class="lead">One of these can live on your desktop. It walks, naps, plays ball and has opinions. Click it to stroke it.</p>
+    <p class="lead">One of these can live on your desktop. It walks, naps, plays ball, and climbs onto your windows with a ladder. Click it to stroke it.</p>
     <div class="kinds" role="group" aria-label="Animal"></div>
     <div class="meadow">
       <canvas id="ground" aria-hidden="true"></canvas>
-      <p class="says" role="status"></p>
+      <div class="ledge"><b>Read me</b>I am a window. Pets like to sit on me.</div>
+      <div class="ladder" hidden></div>
+      <div class="ball" hidden></div>
+      <canvas class="food" hidden></canvas>
       <button class="pet" type="button"><canvas></canvas></button>
+      <p class="says" role="status"></p>
+    </div>
+    <div class="btns acts">
+      <button class="btn" type="button" id="treat">Give a treat</button>
+      <button class="btn" type="button" id="ball">Play ball</button>
+      <button class="btn" type="button" id="climb">Climb up</button>
+      <button class="btn" type="button" id="talk">Say something</button>
     </div>
   </section>
 
@@ -164,6 +174,7 @@ cd kilobyte
     affiliated with the makers of the programs it can run.
     <a href="https://github.com/jgm240/kilobyte/tree/megabyte">Source code</a> · <a href="html/megabyte.html">Text version</a></p>
 </footer>
-<script src="megabyte.js?v=e391a72"></script>
+<script src="pets.js?v=933828e"></script>
+<script src="megabyte.js?v=933828e"></script>
 </body>
 </html>
