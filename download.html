@@ -18,7 +18,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=2e8d646">
+<link rel="stylesheet" href="style.css?v=fa4653d">
 </head>
 <body>
 <a class="sr" href="html/download.html">Text version of this page</a>
@@ -125,7 +125,7 @@ sudo dd if=kilobyte-1.5-amd64-mac-usb.img of=/dev/rdiskN bs=4m</pre>
     <a href="https://github.com/jgm240/kilobyte">Source code</a> · <a href="html/download.html" data-help="The same pages without pictures, colours or scripts, for text browsers and screen readers">Text version</a></p>
 </footer>
 <div class="status" role="status">Point at a file to see what it is for.</div>
-<script src="site.js?v=2e8d646"></script>
+<script src="site.js?v=fa4653d"></script>
 <script>
 // The files of the newest release, from GitHub's API, described for people.
 (function () {
@@ -208,7 +208,8 @@ sudo dd if=kilobyte-1.5-amd64-mac-usb.img of=/dev/rdiskN bs=4m</pre>
   fetch("https://api.github.com/repos/jgm240/kilobyte/releases?per_page=20")
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (releases) {
-      releases = releases.filter(function (r) { return !r.draft && !r.prerelease; });
+      // (Megabyte has a page of its own)
+      releases = releases.filter(function (r) { return !r.draft && !r.prerelease && r.tag_name.indexOf("megabyte-") !== 0; });
       var html = "", versions = {};
       KINDS.forEach(function (k) {
         for (var i = 0; i < releases.length; i++) {
