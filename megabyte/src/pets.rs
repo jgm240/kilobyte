@@ -8,6 +8,7 @@ use crate::keys::{Key, Sym};
 use crate::look::{Look, Settings};
 use crate::natives::{button, scroll_mark, Ask, Mouse, Native};
 use crate::sys;
+use crate::voice::{self, What};
 use crate::window::{SHADOW, TITLE_H};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -85,9 +86,9 @@ pub struct Kind {
     art: &'static Art,
     pub coats: &'static [Coat],
     food: Food,
-    /// What it likes to eat, how it sounds: a word and two tones.
+    /// What it likes to eat, and what one hears (its voice is in voice.rs).
     treat: &'static str,
-    sound: (&'static str, f32, f32),
+    sound: &'static str,
     names: &'static [&'static str],
     /// Steps a second, more or less.
     quick: f32,
@@ -103,7 +104,7 @@ pub struct Kind {
 pub const KINDS: &[Kind] = &[
     Kind {
         food: Food { colour: 0x7fb4d8, art: ["........", ".####..#", "#oooo#o#", "#eoowoo#", "#oooo#o#", ".####..#"] },
-        id: "cat", name: "Cat", art: &CAT, treat: "a little fish", sound: ("Meow!", 700.0, 520.0), quick: 1.0,
+        id: "cat", name: "Cat", art: &CAT, treat: "a little fish", sound: "Meow!", quick: 1.0,
         coats: &[("Ginger", [0xf0a04b, 0xc9702f, 0xfff3dc]), ("Black and white", [0x3a3644, 0x24202c, 0xffffff]), ("Grey", [0x9aa0b0, 0x6f7588, 0xe8ecf4]), ("White", [0xf4f0ea, 0xd4cdc4, 0xffffff]), ("Cream", [0xf0e0c8, 0x8a6a52, 0xfff8ec])],
         names: &["Mochi", "Luna", "Tiger", "Minka", "Pixel", "Frieda"],
         says: &[
@@ -152,7 +153,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         food: Food { colour: 0xe0b070, art: ["........", ".##..##.", "#oo##oo#", "#owwooo#", "#oo##oo#", ".##..##."] },
-        id: "dog", name: "Dog", art: &DOG, treat: "a biscuit", sound: ("Woof!", 320.0, 240.0), quick: 1.35,
+        id: "dog", name: "Dog", art: &DOG, treat: "a biscuit", sound: "Woof!", quick: 1.35,
         coats: &[("Brown", [0xb8763c, 0x7a4a24, 0xf4e0c0]), ("Golden", [0xe8b860, 0xb88838, 0xfff0d0]), ("Black", [0x3c3a46, 0x26242e, 0xb8785a]), ("White with spots", [0xf4f0ea, 0x4a4450, 0xffffff])],
         names: &["Bello", "Rex", "Bruno", "Lucky", "Daisy", "Waldi"],
         says: &[
@@ -202,7 +203,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         food: Food { colour: 0xaebccc, art: ["........", "........", ".#####.#", "#eoooo#o", "#wwwwooo", ".#####.#"] },
-        id: "penguin", name: "Penguin", art: &PENGUIN, treat: "a sardine", sound: ("Honk!", 210.0, 260.0), quick: 0.7,
+        id: "penguin", name: "Penguin", art: &PENGUIN, treat: "a sardine", sound: "Honk!", quick: 0.7,
         coats: &[("Black and white", [0x2a2e44, 0x1a1c2c, 0xffffff]), ("Blue", [0x3f6fb0, 0x2a4c80, 0xf4f8ff]), ("Grey, still small", [0x9aa4b4, 0x707a8c, 0xf0f2f6]), ("Pink", [0xd8789a, 0xa85272, 0xfff0f4])],
         names: &["Pip", "Frost", "Waddle", "Pablo", "Snow", "Olga"],
         says: &[
@@ -253,7 +254,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         food: Food { colour: 0xf08a30, art: ["......g.", "...##ggg", ".##oo#g.", "#ooso#..", "#sowo#..", ".####..."] },
-        id: "rabbit", name: "Rabbit", art: &RABBIT, treat: "a carrot", sound: ("Thump!", 180.0, 150.0), quick: 1.5,
+        id: "rabbit", name: "Rabbit", art: &RABBIT, treat: "a carrot", sound: "Thump!", quick: 1.5,
         coats: &[("White", [0xf6f2ee, 0xd8ccc4, 0xffffff]), ("Brown", [0xa87a54, 0x7c5638, 0xf4e6d4]), ("Grey", [0x9a9eae, 0x74788a, 0xf2f2f6]), ("Black", [0x3c3846, 0x282430, 0xc8c2d0])],
         names: &["Hops", "Clover", "Flocke", "Pepper", "Button", "Emma"],
         says: &[
@@ -303,7 +304,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         food: Food { colour: 0x9a4ad0, art: ["...g....", "..ggg...", ".##.##..", "#wo#wo#.", "#oo#oo#.", ".##.##.."] },
-        id: "fox", name: "Fox", art: &FOX, treat: "some berries", sound: ("Yip!", 620.0, 820.0), quick: 1.25,
+        id: "fox", name: "Fox", art: &FOX, treat: "some berries", sound: "Yip!", quick: 1.25,
         coats: &[("Red", [0xe8702c, 0x4a2c24, 0xffffff]), ("Arctic", [0xf0f4f8, 0xb8c4d0, 0xffffff]), ("Silver", [0x70788a, 0x343846, 0xe4e8f0]), ("Sand", [0xe0b478, 0xa87c4a, 0xfff4e0])],
         names: &["Reineke", "Ember", "Rusty", "Saffron", "Finn", "Ruby"],
         says: &[
@@ -355,7 +356,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         food: Food { colour: 0x7cc850, art: ["........", "...##...", "..#wo#..", ".######.", "#wo##wo#", ".##..##."] },
-        id: "duck", name: "Duck", art: &DUCK, treat: "some peas", sound: ("Quack!", 460.0, 380.0), quick: 0.9,
+        id: "duck", name: "Duck", art: &DUCK, treat: "some peas", sound: "Quack!", quick: 0.9,
         coats: &[("Yellow", [0xf5cf42, 0xd8a628, 0xfff4c0]), ("White", [0xf8f8f4, 0xd0d4d8, 0xffffff]), ("Brown", [0xa88058, 0x7a5a3c, 0xe8d4b8]), ("Blue", [0x6aa8e0, 0x4680b8, 0xe8f4ff])],
         names: &["Quax", "Daphne", "Puddle", "Erna", "Sir Quack", "Lotte"],
         says: &[
@@ -404,7 +405,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         food: Food { colour: 0xe0454a, art: ["...bgg..", ".##b##..", "#oowoo#.", "#ooooo#.", "#ooooo#.", ".#####.."] },
-        id: "hedgehog", name: "Hedgehog", art: &HEDGEHOG, treat: "an apple", sound: ("Snuffle.", 540.0, 500.0), quick: 0.6,
+        id: "hedgehog", name: "Hedgehog", art: &HEDGEHOG, treat: "an apple", sound: "Snuffle.", quick: 0.6,
         coats: &[("Brown", [0xf0d8b0, 0x7a5638, 0xfff4e0]), ("Blond", [0xfff0dc, 0xc8a070, 0xffffff]), ("Dark", [0xd8c0a0, 0x453830, 0xf0e4d4]), ("Autumn", [0xf4d0a8, 0xa84c28, 0xfff0dc])],
         names: &["Iggy", "Mecki", "Spike", "Nettle", "Thistle", "Bodo"],
         says: &[
@@ -454,7 +455,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         food: Food { colour: 0x7cc850, art: ["....####", "..##ooo#", ".#ooswo#", "#oosoo#.", "#osoo#..", "b####..."] },
-        id: "turtle", name: "Turtle", art: &TURTLE, treat: "a leaf", sound: ("…", 150.0, 140.0), quick: 0.35,
+        id: "turtle", name: "Turtle", art: &TURTLE, treat: "a leaf", sound: "…", quick: 0.35,
         coats: &[("Green", [0x8fcf4a, 0x3f8a3c, 0xd0dc8c]), ("Sea blue", [0x5ac0d0, 0x2c7a94, 0xc4e4d8]), ("Brown", [0xc8a060, 0x7c5a34, 0xe4d4a8]), ("Coral", [0xf08a78, 0xb04c50, 0xf8dcc0])],
         names: &["Schildi", "Tortuga", "Shelly", "Gustav", "Oma", "Moss"],
         says: &[
@@ -822,10 +823,14 @@ impl Pet {
         let from = if self.on != On::Ground && self.dice.roll(2) == 0 { k.high } else { k.says };
         self.say(from);
     }
-    fn sound(&mut self, happy: bool) {
+    fn sound(&self, what: What) {
         if self.sounds {
-            let (a, b) = (self.kind.sound.1, self.kind.sound.2);
-            crate::more::two_tones(if happy { b } else { a }, if happy { a * 1.2 } else { b });
+            voice::speak(self.kind.id, what);
+        }
+    }
+    fn noise(&self, what: &'static str) {
+        if self.sounds {
+            voice::make_noise(what);
         }
     }
     fn mood(&mut self, m: Mood, seconds: u64) {
@@ -873,7 +878,7 @@ impl Pet {
                 // (where there is no room for a ball it is only glad)
                 let room = self.world.perch(self.on, self.size).is_some_and(|p| p.span() > 30.0 * p.size as f32);
                 self.calm(if room { Mood::Play } else { Mood::Happy }, if room { 12 } else { 5 });
-                self.sound(true);
+                self.sound(What::Play);
             }
             "tip" => {
                 self.say(TIPS);
@@ -886,6 +891,7 @@ impl Pet {
             "talk" => {
                 if self.dice.roll(4) == 0 { self.say(of_the_hour()) } else { self.chat() }
                 self.calm(Mood::Sit, 9);
+                self.sound(What::Call);
             }
             "climb" => {
                 if !self.busy() && !self.set_out(self.on == On::Ground) {
@@ -903,7 +909,7 @@ impl Pet {
                     _ => self.say(TIPS),
                 }
                 self.calm(Mood::Happy, 6);
-                self.sound(true);
+                self.sound(What::Happy);
             }
         }
     }
@@ -1210,7 +1216,7 @@ impl Pet {
                     2 | 3 => self.say(of_the_hour()),
                     _ => self.chat(),
                 }
-                self.sound(false);
+                self.sound(What::Call);
                 new = true;
             }
         }
@@ -1265,6 +1271,7 @@ impl Pet {
                 self.at.0 = here.middle(self.x);
                 if (self.ball - self.x).abs() < far.max(0.035) {
                     // it kicks the ball away again
+                    self.noise("ball");
                     self.ball = if self.right { 0.98 - 0.3 * (self.dice.roll(100) as f32 / 100.0) } else { 0.02 + 0.3 * (self.dice.roll(100) as f32 / 100.0) };
                     if (self.ball - self.x).abs() < 0.12 {
                         self.ball = 1.0 - self.ball;
@@ -1301,6 +1308,7 @@ impl Pet {
                 if l.shown == l.high() {
                     self.at.0 = l.x as f32;
                     self.n = self.size;
+                    self.noise("wood");
                     self.mood(Mood::Climb, 90);
                 }
                 true
@@ -1308,6 +1316,9 @@ impl Pet {
             Mood::Climb => {
                 let Some((p, (_, top, bottom))) = self.plan.as_ref().and_then(|p| Some((p.clone(), p.ladder?))) else { return true };
                 let far = 2.0 * self.size as f32 * quick.max(0.55);
+                if self.step % 3 == 0 {
+                    self.noise("step");
+                }
                 self.at.1 += if p.up { -far } else { far };
                 if p.up && self.at.1 <= top as f32 || !p.up && self.at.1 >= bottom as f32 {
                     if let Some(l) = &mut self.ladder {
@@ -1338,6 +1349,7 @@ impl Pet {
                     let deep = p.y as f32 - self.from.0;
                     let dropped = self.dropped;
                     self.land(o);
+                    self.noise("land");
                     if dropped && deep > 60.0 {
                         self.say(FELL);
                     }
@@ -1348,7 +1360,7 @@ impl Pet {
             Mood::Eat => {
                 self.meal += 1;
                 if self.meal == FALLS {
-                    self.sound(true);
+                    self.sound(What::Eat);
                 }
                 if self.meal >= FALLS + 2 * BITES + 1 {
                     self.say(self.kind.fed);
@@ -1486,6 +1498,12 @@ impl PetPage {
     fn set(&mut self, k: &'static str, v: String) {
         self.asks.push(Ask::Set(k, v));
     }
+    /// Its voice, if they may be heard.
+    fn hear(&self) {
+        if ROWS.iter().zip(&self.v).any(|(r, v)| r.0 == "pet_sound" && v == "1") {
+            voice::speak(KINDS[self.kind].id, What::Call);
+        }
+    }
     fn animal(i: i32, r: Rect) -> Rect {
         let w = (r.w - 28 - 7 * 6) / 8;
         Rect::new(14 + i * (w + 6), HEAD + 62, w, 78)
@@ -1542,7 +1560,7 @@ impl Native for PetPage {
         if self.name.text.is_empty() {
             c.text(f.x + 14, f.y + 8, k.names[0], l.dim);
         }
-        c.text_fit(f.right() + 14, f.y + 8, r.right() - f.right() - 30, &format!("Likes {}. Says \"{}\"", k.treat, k.sound.0), l.dim);
+        c.text_fit(f.right() + 14, f.y + 8, r.right() - f.right() - 30, &format!("Likes {}. Says \"{}\"", k.treat, k.sound), l.dim);
         for (i, (key, label, _, v)) in ROWS.iter().enumerate().filter(|(_, r)| !r.0.is_empty()) {
             let _ = key;
             c.text(o.x + 18, o.y + HEAD + 264 + 40 * i as i32, label, l.text);
@@ -1609,6 +1627,7 @@ impl Native for PetPage {
                 (self.kind, self.coat) = (i, 0);
                 self.set("pet_coat", "0".into());
                 self.set("pet_kind", KINDS[i].id.into());
+                self.hear();
             }
             if !self.on {
                 self.on = true;
@@ -1622,6 +1641,9 @@ impl Native for PetPage {
                 if let Some(i) = (0..v.len()).find(|i| PetPage::choice(row as i32, *i as i32).contains(x, y)) {
                     self.v[row] = v[i].0.into();
                     self.set(k, v[i].0.into());
+                    if *k == "pet_sound" {
+                        self.hear();
+                    }
                 }
             }
         }

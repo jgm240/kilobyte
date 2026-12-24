@@ -29,6 +29,7 @@ mod more;
 mod natives;
 mod office;
 mod pets;
+mod voice;
 mod play;
 mod png;
 mod splash;
@@ -293,6 +294,18 @@ fn script(text: &str) -> i32 {
                     pass(&mut desk, 50);
                     // (as on a screen: some lay things out when they are drawn)
                     desk.render(|_, _| {});
+                }
+            }
+            // sounds as files: voice KIND call|happy|eat|play FILE, noise NAME FILE
+            ("voice" | "noise", _) => {
+                let f: Vec<&str> = rest.split_whitespace().collect();
+                let d = match f[..] {
+                    [kind, what, _] => voice::voice(kind, match what { "happy" => voice::What::Happy, "eat" => voice::What::Eat, "play" => voice::What::Play, _ => voice::What::Call }),
+                    [what, _] => voice::noise(what),
+                    _ => return bad("what, and which file?"),
+                };
+                if let Err(e) = std::fs::write(f[f.len() - 1], voice::wav(&d)) {
+                    return bad(&e.to_string());
                 }
             }
             ("dump", _) => println!("{}", desk.dump()),

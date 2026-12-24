@@ -1327,12 +1327,6 @@ pub fn chime() {
     }
     play_sound(a);
 }
-/// What an animal says, more or less.
-pub fn two_tones(a: f32, b: f32) {
-    let (mut x, y) = (tone(a, 0.16, 1), tone(b, 0.22, 1));
-    x.extend(y);
-    play_sound(x);
-}
 pub struct Piano {
     kind: usize,
     lit: Vec<(usize, Instant)>,
