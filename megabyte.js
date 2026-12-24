@@ -181,7 +181,7 @@
   var mute = $("#mute"), loud = true, files = {}, playing = null;
   try { loud = localStorage.getItem("megabyte-sound") !== "off"; } catch (e) { /* not kept */ }
   function file(name) {
-    if (!files[name]) { files[name] = new Audio("mb/sounds/" + name + ".mp3"); files[name].preload = "auto"; }
+    if (!files[name]) { files[name] = new Audio("mb/sounds/" + name + ".mp3?2"); files[name].preload = "auto"; }
     return files[name];
   }
   function hear(name) {
