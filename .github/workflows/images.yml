@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       versions:
-        description: "Versions, separated by spaces: pc-amd64 pc-i386 cd mac pi-arm64 pi-armhf pi-armel kindle wsl-amd64 wsl-arm64 megabyte megabyte-i386 megabyte-pi"
+        description: "Versions, separated by spaces: pc-amd64 pc-i386 cd mac pi-arm64 pi-armhf pi-armel kindle wsl-amd64 wsl-arm64 megabyte megabyte-i386 megabyte-apple megabyte-pi"
         default: "pc-amd64"
         type: string
       release:
@@ -91,6 +91,7 @@ jobs:
                   mac)       e='"args":"--mac","runner":"ubuntu-24.04","qemu":""' ;;
                   megabyte)  e='"args":"--megabyte","runner":"ubuntu-24.04","qemu":""' ;;
                   megabyte-i386) e='"args":"--megabyte --arch i386","runner":"ubuntu-24.04","qemu":""' ;;
+                  megabyte-apple) e='"args":"--megabyte --apple","runner":"ubuntu-24.04-arm","qemu":""' ;;
                   megabyte-pi) e='"args":"--megabyte --arch arm64","runner":"ubuntu-24.04-arm","qemu":""' ;;
                   wsl-amd64) e='"args":"--wsl","runner":"ubuntu-24.04","qemu":""' ;;
                   pi-arm64)  e='"args":"--arch arm64","runner":"ubuntu-24.04-arm","qemu":""' ;;
@@ -148,19 +149,24 @@ jobs:
           retention-days: 7
           compression-level: 0
       - name: Does it start? (pictures of its screen)
-        if: matrix.name == 'megabyte' || matrix.name == 'megabyte-i386'
+        if: startsWith(matrix.name, 'megabyte') && matrix.name != 'megabyte-pi'
         continue-on-error: true
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf socat ffmpeg > /dev/null
           sudo chmod 666 /dev/kvm || true
           iso=$(ls out/megabyte-*.iso)
+          case $iso in *apple*)
+              # (an ARM computer with UEFI, not a Mac: only the system itself)
+              sudo apt-get install -y -qq --no-install-recommends qemu-system-arm qemu-efi-aarch64 > /dev/null
+              tools/boot-pictures.sh "$iso" pictures arm; exit 0 ;;
+          esac
           tools/boot-pictures.sh "$iso" pictures bios &
           # (the 32-bit ISO has 32-bit UEFI only, which this emulator's firmware is not)
           case $iso in *i386*) ;; *) tools/boot-pictures.sh "$iso" pictures uefi & ;; esac
           wait
       - uses: actions/upload-artifact@v4
-        if: matrix.name == 'megabyte' || matrix.name == 'megabyte-i386'
+        if: startsWith(matrix.name, 'megabyte') && matrix.name != 'megabyte-pi'
         with:
           name: ${{ matrix.name }}-start-pictures
           path: pictures

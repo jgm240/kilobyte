@@ -43,9 +43,24 @@ if [ ! -d "$SRC/usr" ]; then
     exit 1
 fi
 
+# Macs with Apple's own chips: only free space, nothing is ever erased there.
+. /usr/lib/kilobyte/setup-apple.sh
+APPLE=
+is_apple && APPLE=1
+
 # --- 1. Welcome ------------------------------------------------------------
 
-kb_dialog --title " Welcome to Kilobyte Setup " --yes-label "Continue" --no-label "Cancel" --yesno "
+[ -z "$APPLE" ] || kb_dialog --title " Welcome to Setup " --yes-label "Continue" --no-label "Cancel" --yesno "
+Setup installs this system on your Mac, next to macOS.
+
+  \Zb■\Zn  It uses \Zbfree space\Zn, which the installer of Asahi Linux made
+     in macOS. Nothing that is on the disk is changed.
+  \Zb■\Zn  This is an experiment: it has only been tested without a real
+     Mac so far. Have a backup of what you cannot lose.
+  \Zb■\Zn  Settings you made in the live session are carried over.
+
+Press \ZbEnter\Zn to continue or \ZbEsc\Zn to cancel." 16 70 || abort
+[ -n "$APPLE" ] || kb_dialog --title " Welcome to Kilobyte Setup " --yes-label "Continue" --no-label "Cancel" --yesno "
 Setup installs Kilobyte on this computer's disk.
 
   \Zb■\Zn  The disk you choose is \Zb\Z1completely erased\Zn.
@@ -155,6 +170,11 @@ Windows needs at least $(gb "$WIN_MIN") of it." 18 72 9 "${sizes[@]}") || abort
     DISK=$WIN_DISK
 fi
 
+if [ -n "$APPLE" ]; then
+    MODE=apple
+    apple_choose || exit 1
+fi
+
 disks=()
 while read -r name size type tran model; do
     [ "$type" = disk ] || continue
@@ -164,7 +184,7 @@ while read -r name size type tran model; do
     disks+=("/dev/$name" "$(numfmt --to=iec --suffix=B "$size")  ${tran:-}  ${model:-disk}")
 done < <(lsblk -dnbo NAME,SIZE,TYPE,TRAN,MODEL)
 
-if [ $MODE = alongside ]; then
+if [ $MODE = alongside ] || [ $MODE = apple ]; then
     :
 elif [ ${#disks[@]} -eq 0 ]; then
     kb_msg "Setup" "\Z1No disk found to install on.\Zn\n\nKilobyte needs a disk of at least 4 GB that is not the stick it runs from." 10 60
@@ -201,6 +221,18 @@ Windows' files stay, but resizing a drive is never without risk:
 At every start a menu offers Kilobyte and Windows 98.
 
 Choose Install to start." 19 70 || abort
+elif [ $MODE = apple ]; then
+    kb_dialog --title " Ready to Install " --defaultno --yes-label "Install" --no-label "Cancel" --yesno "
+  Where         \Zb$(gib $((APPLE_SECTORS * $(blockdev --getss "$DISK"))))\Zn of free space on $DISK
+  Keyboard      $KEYMAP
+  Time zone     $TZONE
+  Computer      $HOST
+  User          $NAME (administrator), automatic login: $AUTOLOGIN
+
+One new partition is made there. macOS and all other partitions
+stay exactly as they are.
+
+Choose Install to start." 18 70 || abort
 else
     kb_dialog --title " Ready to Install " --defaultno --yes-label "Install" --no-label "Cancel" --yesno "
   Disk          \Zb$DISK\Zn ($(lsblk -dno SIZE,MODEL "$DISK" | xargs))
@@ -219,8 +251,9 @@ fi
 part() { # part DISK N -> partition device (sda -> sda3, nvme0n1 -> nvme0n1p3)
     case $1 in *[0-9]) echo "${1}p$2" ;; *) echo "$1$2" ;; esac
 }
-EFI_PART=$(part "$DISK" 2)
+[ $MODE = apple ] || EFI_PART=$(part "$DISK" 2)
 ROOT_PART=$(part "$DISK" 3)
+[ $MODE != apple ] || ROOT_PART=
 
 progress() { printf 'XXX\n%d\n\n  %s\nXXX\n' "$1" "$2"; log "== $1% $2"; }
 
@@ -231,8 +264,18 @@ install_system() {
     trap 'echo "failed at line $LINENO" > "$STATUS"' ERR
 
     swapoff -a 2>/dev/null || true
-    for p in $(lsblk -lno PATH "$DISK" | tail -n +2); do umount "$p" 2>/dev/null || true; done
-    if [ $MODE = alongside ]; then
+    [ $MODE = apple ] || for p in $(lsblk -lno PATH "$DISK" | tail -n +2); do umount "$p" 2>/dev/null || true; done
+    if [ $MODE = apple ]; then
+        progress 3 "Adding one partition in the free space..."
+        ROOT_PART=$(apple_add "$DISK" "$APPLE_FIRST" "$APPLE_SECTORS" 2>> "$LOG") || ROOT_PART=
+        log "It goes on ${ROOT_PART:-nothing}"
+        # (never format anything else)
+        if [ -z "$ROOT_PART" ] || ! apple_is_ours "$ROOT_PART" "$APPLE_FIRST" "$APPLE_SECTORS"; then
+            echo "no partition could be added: the rest of the disk is as it was" > "$STATUS"
+            exit 1
+        fi
+        progress 5 "Creating the file system..."
+    elif [ $MODE = alongside ]; then
         progress 2 "Checking the Windows drive..."
         if ! fsck.fat -n "$WIN_PART" >> "$LOG" 2>&1; then
             echo "the Windows drive has errors: run ScanDisk in Windows, then Setup again" > "$STATUS"
@@ -298,7 +341,7 @@ EOF
     wait "$cp_pid"
 
     progress 80 "Configuring the system..."
-    if [ $MODE = disk ]; then
+    if [ $MODE != alongside ]; then
         mkdir -p "$TARGET/boot/efi"
         mount "$EFI_PART" "$TARGET/boot/efi"
     fi
@@ -307,7 +350,7 @@ EOF
     {
         echo "# <file system>  <mount point>  <type>  <options>  <dump>  <pass>"
         echo "UUID=$(blkid -s UUID -o value "$ROOT_PART")  /          ext4  errors=remount-ro  0  1"
-        [ $MODE = disk ] && echo "UUID=$(blkid -s UUID -o value "$EFI_PART")  /boot/efi  vfat  umask=0077         0  2"
+        [ $MODE != alongside ] && echo "UUID=$(blkid -s UUID -o value "$EFI_PART")  /boot/efi  vfat  umask=0077         0  2"
         echo "/dev/sr0  /media/cdrom  udf,iso9660  ro,user,noauto  0  0"
     } > "$TARGET/etc/fstab"
     echo "$HOST" > "$TARGET/etc/hostname"
@@ -367,6 +410,21 @@ EOF
     local efi=x86_64-efi efi32=
     [ "$(dpkg --print-architecture)" = i386 ] && efi=i386-efi
     [ $efi = x86_64-efi ] && [ -d "$TARGET/usr/lib/grub/i386-efi" ] && efi32=i386-efi
+    if [ $MODE = apple ]; then
+        # (the partition table as it was, in case anyone ever needs it)
+        cp /var/log/partitions-before.txt "$TARGET/var/log/" 2>> "$LOG" || true
+        # Only files are added to the boot part; the Mac's own start-up menu
+        # knows it already.
+        in_target grub-install --target=arm64-efi --efi-directory=/boot/efi --bootloader-id=megabyte --removable --no-nvram
+        in_target update-grub
+        progress 98 "Finishing..."
+        sync
+        cleanup
+        progress 100 "Done."
+        echo ok > "$STATUS"
+        sleep 1
+        return 0
+    fi
     in_target grub-install --target=i386-pc "$DISK"
     # The graphics options this start needed (safe graphics, the Mac
     # version's "graphics driver off") are needed by the installed system too.
@@ -431,8 +489,8 @@ fi
 if kb_dialog --title " Kilobyte is Installed " --yes-label "Restart" --no-label "Later" --yesno "
 \ZbKilobyte is now installed on $DISK.\Zn
 
-Remove the USB stick or CD, then restart the computer.$([ $MODE = alongside ] && printf '\nA menu then chooses Kilobyte or Windows 98.')
-Log in as \Zb$NAME\Zn with the password you chose." 11 60; then
+Remove the USB stick or CD, then restart the computer.$([ $MODE = apple ] && printf '\nTo choose macOS or this system: hold the power button while the\nMac is off, until its start-up options appear.')$([ $MODE = alongside ] && printf '\nA menu then chooses Kilobyte or Windows 98.')
+Log in as \Zb$NAME\Zn with the password you chose." 13 68; then
     clear
     systemctl reboot
 fi

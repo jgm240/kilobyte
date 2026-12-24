@@ -46,6 +46,16 @@ case $ARCH in
     *) echo "unknown ARCH $ARCH" >&2; exit 2 ;;
 esac
 EFI32=${EFI32:-} FOREIGN=${FOREIGN:-} KERNEL_SUITE=${KERNEL_SUITE:-} RPI_REPO=${RPI_REPO:-}
+# Macs with Apple's chips (APPLE=1, arm64): a live ISO as for PCs, on Debian
+# testing (the kernel for them is no longer kept up for Debian 13), with the
+# kernel and U-Boot of Debian's Bananas team from their archive.
+APPLE=${APPLE:-} BANANAS=
+if [ -n "$APPLE" ]; then
+    [ "$ARCH" = arm64 ] || { echo "the version for Apple's chips is built for arm64" >&2; exit 2; }
+    SUITE=forky KIND=pc KERNEL=linux-image-asahi EFI=grub-efi-arm64-bin RPI_REPO= BANANAS=1
+fi
+BANANAS_MIRROR=https://bananas-archive.debian.net/bananas-archive
+BANANAS_KEY=/etc/apt/keyrings/bananas-archive-keyring.gpg
 # KilobytEink (KINDLE=1, 32-bit ARM): Kilobyte in a chroot on a jailbroken
 # Kindle, which brings its own kernel, drivers and screen.
 KINDLE=${KINDLE:-}
@@ -76,7 +86,7 @@ if [ $KIND = kindle ]; then
 elif [ $KIND = wsl ]; then
     NAME="kilobyte-$VERSION-wsl-$ARCH"
 elif [ $KIND = pc ]; then
-    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}"
+    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}${APPLE:+-apple}"
 else
     NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-raspberrypi-$ARCH${LITE:+-lite}"
 fi
@@ -206,7 +216,7 @@ CONTROL
 # The key of a base system: everything that decides what is in it.
 base_key() {
     {
-        echo "v2 $ARCH $SUITE ${KERNEL_SUITE:-} ${FOREIGN:-} ${LITE:+lite}${RPI_REPO:+ rpi}${KINDLE:+ kindle}${WSL:+ wsl}${MAC:+ mac}"
+        echo "v2 $ARCH $SUITE ${KERNEL_SUITE:-} ${FOREIGN:-} ${LITE:+lite}${RPI_REPO:+ rpi}${KINDLE:+ kindle}${WSL:+ wsl}${MAC:+ mac}${APPLE:+ apple}"
         echo "$1"                                   # the package list
         cat "$WORK/debs/.recipes" 2>/dev/null
         ls "$WORK/debs" 2>/dev/null
@@ -224,6 +234,8 @@ stage_base() {
     # The CD version (CD=1) has its own list for the architecture, if there is one.
     if [ $KIND = wsl ] || [ $KIND = kindle ]; then
         :
+    elif [ -n "$APPLE" ]; then
+        lists+=(/src/image/packages-apple.txt)
     elif [ -n "${CD:-}" ] && [ -f "/src/image/packages-$ARCH-cd.txt" ]; then
         lists+=("/src/image/packages-$ARCH-cd.txt")
     elif [ -f "/src/image/packages-$ARCH.txt" ]; then
@@ -259,6 +271,11 @@ stage_base() {
         install -D -m 644 /src/image/keys/raspberrypi-archive-keyring.pgp "$RPI_KEY"
         echo "deb [signed-by=$RPI_KEY] $RPI_MIRROR $SUITE main" > /etc/apt/sources.list.d/raspberrypi.list
     fi
+    if [ -n "$BANANAS" ]; then
+        tools ca-certificates
+        install -D -m 644 /src/image/keys/bananas-archive-keyring.gpg "$BANANAS_KEY"
+        echo "deb [signed-by=$BANANAS_KEY] $BANANAS_MIRROR unstable-bananas main" > /etc/apt/sources.list.d/bananas.list
+    fi
     tools mmdebstrap ca-certificates curl
 
     # Leave out what this Debian release does not have, with a warning.
@@ -281,7 +298,7 @@ stage_base() {
     mkdir -p "$WORK/apt-cache"
 
     echo "==> Building the Debian $SUITE base system for $ARCH (kept for the next builds)"
-    export KERNEL_SUITE RPI_REPO RPI_KEY KINDLE WSL
+    export KERNEL_SUITE RPI_REPO RPI_KEY KINDLE WSL APPLE BANANAS BANANAS_KEY
     # mmdebstrap gives apt hooks such as "cat >&13", which apt runs with
     # /bin/sh; dash only knows file descriptors up to 9, and under Rosetta
     # (amd64 on a Mac) the numbers are higher. Bash knows them all. (This
@@ -305,11 +322,12 @@ stage_base() {
         --dpkgopt='path-exclude=/usr/games/snscore' \
         --setup-hook='if [ -n "$KERNEL_SUITE" ]; then mkdir -p "$1/etc/apt/preferences.d" && printf "Package: *\nPin: release n=%s\nPin-Priority: 100\n" "$KERNEL_SUITE" > "$1/etc/apt/preferences.d/kilobyte-kernel"; fi' \
         --setup-hook='if [ -n "$RPI_REPO" ]; then install -D -m 644 "$RPI_KEY" "$1$RPI_KEY" && mkdir -p "$1/etc/apt/preferences.d" && printf "# Raspberry Pi archive: its kernel and firmware, nothing else instead of Debian.\nPackage: *\nPin: origin archive.raspberrypi.com\nPin-Priority: 100\n\nPackage: raspi-firmware firmware-brcm80211 bluez-firmware\nPin: origin archive.raspberrypi.com\nPin-Priority: 990\n" > "$1/etc/apt/preferences.d/kilobyte-raspberrypi"; fi' \
+        --setup-hook='if [ -n "$BANANAS" ]; then install -D -m 644 "$BANANAS_KEY" "$1$BANANAS_KEY" && mkdir -p "$1/etc/apt/preferences.d" && printf "Package: *\nPin: release a=unstable-bananas\nPin-Priority: 1050\n" > "$1/etc/apt/preferences.d/bananas.pref"; fi' \
         --setup-hook='mkdir -p "$1/var/cache/apt/archives" && { cp -n /work/apt-cache/*.deb "$1/var/cache/apt/archives/" 2>/dev/null || true; }' \
         --essential-hook='echo "debconf debconf/frontend select Noninteractive" | chroot "$1" debconf-set-selections' \
         --customize-hook='cp -n "$1"/var/cache/apt/archives/*.deb /work/apt-cache/ 2>/dev/null || true' \
         --customize-hook='if ls /work/debs/*.deb >/dev/null 2>&1; then mkdir -p "$1/tmp/kb-debs" && for d in /work/debs/*.deb; do case $d in *box86*) [ -n "$KINDLE$WSL" ] && continue ;; esac; cp "$d" "$1/tmp/kb-debs/"; done && chroot "$1" sh -c "DEBIAN_FRONTEND=noninteractive apt-get install -y -q --allow-downgrades /tmp/kb-debs/*.deb && for d in /tmp/kb-debs/*.deb; do apt-mark hold \$(dpkg-deb -f \$d Package); done && rm -r /tmp/kb-debs"; fi' \
-        --customize-hook='mkdir -p "$1/usr/local/bin" && { [ -n "$KINDLE$WSL" ] || bash /src/image/wine-x86.sh "$1"; }' \
+        --customize-hook='mkdir -p "$1/usr/local/bin" && { [ -n "$KINDLE$WSL$APPLE" ] || bash /src/image/wine-x86.sh "$1"; }' \
         --customize-hook='rm -f "$1"/var/cache/apt/archives/*.deb' \
         "$SUITE" "$WORK/base" \
         "deb $MIRROR $SUITE $COMPONENTS" \
@@ -318,7 +336,8 @@ stage_base() {
         ${KERNEL_SUITE:+"deb $MIRROR $KERNEL_SUITE main non-free-firmware"} \
         ${KERNEL_SUITE:+"deb $MIRROR $KERNEL_SUITE-updates main non-free-firmware"} \
         ${KERNEL_SUITE:+"deb http://security.debian.org/debian-security $KERNEL_SUITE-security main non-free-firmware"} \
-        ${RPI_REPO:+"deb [signed-by=$RPI_KEY] $RPI_MIRROR $SUITE main"}
+        ${RPI_REPO:+"deb [signed-by=$RPI_KEY] $RPI_MIRROR $SUITE main"} \
+        ${BANANAS:+"deb [signed-by=$BANANAS_KEY] $BANANAS_MIRROR unstable-bananas main"}
     # Old versions of packages pile up in the download cache: keep a month.
     find "$WORK/apt-cache" -name '*.deb' -mtime +30 -delete 2>/dev/null || true
     echo "$packages" | tr , '\n' | sort -u > "$WORK/base.packages"
@@ -367,6 +386,8 @@ stage_rootfs() {
     elif [ -n "$MAC" ]; then echo mac > "$r/etc/kilobyte/variant"
     elif [ -n "$MEGA" ]; then echo megabyte > "$r/etc/kilobyte/variant"
     else rm -f "$r/etc/kilobyte/variant"; fi
+    # (for Kilobyte Update: the package list of the Macs, not the Raspberry Pi's)
+    if [ -n "$APPLE" ]; then : > "$r/etc/kilobyte/apple"; fi
     cp /src/image/customize.sh "$r/tmp/customize.sh"
     # customize.sh runs in the system: it needs /proc, /sys and /dev there,
     # and no service may be started by a package script.
@@ -392,7 +413,7 @@ stage_squash() {
             -noappend -comp zstd -Xcompression-level 6 -b 1M -quiet -progress
     else
         mksquashfs "$WORK/rootfs" "$WORK/iso/live/filesystem.squashfs" \
-            -noappend -comp xz -Xbcj x86 -b 1M -quiet -progress
+            -noappend -comp xz $([ -n "$APPLE" ] || echo -Xbcj x86) -b 1M -quiet -progress
     fi
     du -sh "$WORK/iso/live/filesystem.squashfs"
 }
@@ -419,7 +440,7 @@ stage_iso() {
     echo "==> Writing $iso (boots with BIOS and UEFI)"
     # 64-bit ISOs also carry 32-bit EFI GRUB: old EFI 1.x PCs and early Intel
     # Macs have 32-bit firmware on a 64-bit processor (the kernel runs there).
-    tools xorriso grub-pc-bin "$EFI" ${EFI32:+"$EFI32"} grub-common mtools dosfstools
+    tools xorriso $([ -n "$APPLE" ] || echo grub-pc-bin) "$EFI" ${EFI32:+"$EFI32"} grub-common mtools dosfstools
     mkdir -p "$WORK/iso/boot/grub" /out
     cp "$WORK"/rootfs/boot/vmlinuz-* "$WORK/iso/live/vmlinuz"
     cp "$WORK"/rootfs/boot/initrd.img-* "$WORK/iso/live/initrd.img"

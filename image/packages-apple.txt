@@ -1,0 +1,11 @@
+# Macs with Apple's M1 and M2 chips (with Debian testing and the archive of
+# Debian's Bananas team, see build-in-container.sh). What Asahi Linux asks
+# every system for: https://asahilinux.org/docs/alt/policy/
+#   the boot loaders m1n1 and U-Boot, the scripts that keep them up to date, the
+#   firmware the Mac brings itself (Wi-Fi, Bluetooth), sound with the protection
+#   of the speakers, and the Touch Bar.
+asahi-platform-core asahi-platform-audio tiny-dfr
+linux-image-asahi u-boot-asahi m1n1
+pipewire-alsa pipewire-pulse wireplumber
+efibootmgr
+# (x86 programs for Windows do not run here: the kernel has other page sizes)
