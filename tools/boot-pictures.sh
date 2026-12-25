@@ -71,6 +71,10 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     shot "$(now)"
     keys meta_l; sleep 1.5; words browser; sleep 1; keys ret; sleep 14
     shot "$(now)"; sleep 8; shot "$(now)"
+    # The end of the session: the X server ends as well, the live system logs in
+    # again and there is a new desktop.
+    keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
+    words "pkill megabyte"; keys ret; sleep 5; shot "$(now)"; sleep 10; shot "$(now)"
 fi
 sleep 1
 for f in "$out/$how"-*.ppm; do

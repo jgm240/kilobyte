@@ -90,7 +90,7 @@ fn main() {
                     }
                 },
             };
-            on_x(how)
+            on_x(how, false)
         }
         Some("--version") => {
             println!("Megabyte Desktop {}\nStart animation {}", env!("CARGO_PKG_VERSION"), splash::VERSION);
@@ -139,7 +139,7 @@ fn session() -> i32 {
     if xserver::wanted() {
         match xserver::start() {
             Ok(server) => {
-                let rc = on_x(How::Full);
+                let rc = on_x(How::Full, true);
                 server.end();
                 if rc != NOT_HERE {
                     return rc;
@@ -152,7 +152,7 @@ fn session() -> i32 {
     let (mut con, mut screen) = match opened {
         Ok(v) => v,
         // (in a terminal of another desktop)
-        Err(_) if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) => return on_x(How::Usual),
+        Err(_) if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) => return on_x(How::Usual, false),
         Err(e) => {
             eprintln!("megabyte: no screen for pixels here: {}", e);
             return NOT_HERE;
@@ -186,7 +186,7 @@ fn session() -> i32 {
 }
 
 /// The desktop as a program of an X server.
-fn on_x(how: How) -> i32 {
+fn on_x(how: How, own: bool) -> i32 {
     if look::no_x() {
         eprintln!("megabyte: this is the noX edition: start it on a text console (Ctrl+Alt+F2), not on an X server");
         return NOT_HERE;
@@ -198,6 +198,14 @@ fn on_x(how: How) -> i32 {
             return NOT_HERE;
         }
     };
+    let rc = desk_on_x(&mut seat);
+    if own {
+        seat.send_home();
+    }
+    rc
+}
+
+fn desk_on_x(seat: &mut Seat) -> i32 {
     let set = look::Settings::load();
     seat.screen.set_scale(set.int("scale", 0));
     let Ok(signals) = sys::catch(&[sys::SIGTERM, sys::SIGHUP, sys::SIGINT]) else { return NOT_HERE };

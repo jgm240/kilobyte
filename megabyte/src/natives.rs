@@ -131,6 +131,10 @@ pub trait Native {
     fn guest(&mut self) -> Option<&mut crate::guest::Guest> {
         None
     }
+    /// It has a title bar and buttons of its own: no frame but a thin line.
+    fn bare(&self) -> bool {
+        false
+    }
     /// Its number on the X server, or 0.
     fn x_id(&self) -> u32 {
         0

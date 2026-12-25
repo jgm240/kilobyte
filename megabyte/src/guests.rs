@@ -37,7 +37,7 @@ impl Desk {
         }
         self.awaited.iter_mut().filter(|a| a.app == info.app).for_each(|a| a.shown = true);
         let a = self.work();
-        let (w, h) = outer(info.size.0, info.size.1);
+        let (w, h) = if info.bare { (info.size.0 + 2, info.size.1 + 2) } else { outer(info.size.0, info.size.1) };
         let mut r = self.spot(w.min(a.w), h.min(a.h));
         (r.w, r.h) = (w.min(a.w), h.min(a.h));
         // a dialog lies over the one it belongs to
@@ -84,7 +84,8 @@ impl Desk {
         let a = self.work();
         if let Some(k) = self.win(id).filter(|k| k.restore.is_none()) {
             let old = k.with_shadow();
-            let (w, h) = outer(w, h);
+            let bare = matches!(&k.body, Body::Native(n) if n.bare());
+            let (w, h) = if bare { (w + 2, h + 2) } else { outer(w, h) };
             let r = Rect::new(k.rect.x.min(a.right() - w).max(a.x), k.rect.y.min(a.bottom() - h).max(a.y), w.min(a.w), h.min(a.h));
             k.place(r);
             let new = k.with_shadow();

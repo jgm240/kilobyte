@@ -29,7 +29,7 @@ pub struct Wm {
     shape: u8,
     saver: Option<u8>,
     randr: Option<u8>,
-    xkb: Option<u8>,
+    xkb: Option<(u8, u8)>,
     input: Option<u8>,
     fixes: Option<(u8, u8)>,
     /// The pointer it has, and what that looks like.
@@ -59,7 +59,7 @@ impl Seat {
         self.wm.on = true;
         self.wm.saver = ext(self, "MIT-SCREEN-SAVER").map(|e| e.0);
         self.wm.randr = ext(self, "RANDR").map(|e| e.0);
-        self.wm.xkb = ext(self, "XKEYBOARD").map(|e| e.0);
+        self.wm.xkb = ext(self, "XKEYBOARD");
         self.wm.input = ext(self, "XInputExtension").map(|e| e.0);
         self.wm.fixes = ext(self, "XFIXES");
         let x = &mut self.x;
@@ -69,9 +69,12 @@ impl Seat {
             let (me, clip) = (x.me, x.atom("CLIPBOARD")?);
             x.request(op, 2, &[me, clip, 1]);
         }
-        if let Some(op) = self.wm.xkb {
+        if let Some((op, _)) = self.wm.xkb {
             x.request(op, 0, &[1]);
             let _ = x.reply();
+            // (who speaks this is not told of another layout in the old way: a
+            // new keyboard, or another meaning of its keys)
+            x.request(op, 1, &[0x100 | 3 << 16, 3 << 16, 0xff | 0xff << 16]);
         }
         if let Some(op) = self.wm.input {
             x.request(op, 47, &[2]);
@@ -165,7 +168,7 @@ impl Seat {
         // a click comes to us first, and then to the program
         x.request(28, 0, &[room, 4 | 1 << 24, 0, 0, 0x8000 << 16]);
         x.set(id, "WM_STATE", CARDINAL, &[1, 0])?;
-        x.set(id, "_NET_FRAME_EXTENTS", CARDINAL, &[scale as u32, scale as u32, 31 * scale as u32, scale as u32])?;
+        x.set(id, "_NET_FRAME_EXTENTS", CARDINAL, &[scale, scale, if info.bare { 1 } else { 31 } * scale, scale].map(|v| v as u32))?;
         x.map(id);
         self.wm.held.push(Held { id, room, at: [0; 4], seen: None });
         let info = Info { size: ((p[2] + scale - 1) / scale, (p[3] + scale - 1) / scale), ..info };
@@ -201,6 +204,8 @@ impl Seat {
             large: has(x, "_NET_WM_STATE_MAXIMIZED_VERT") && has(x, "_NET_WM_STATE_MAXIMIZED_HORZ"),
             pid,
             app,
+            // (flags, what it can do, which parts of a frame it wants)
+            bare: { let m = x.numbers(id, "_MOTIF_WM_HINTS"); m.len() > 2 && m[0] & 2 != 0 && m[2] == 0 },
             ..Info::default()
         }
     }
@@ -293,6 +298,10 @@ impl Seat {
                 self.wm.grabbed = false;
                 self.x.request(27, 0, &[0]);
                 return Ok(false);
+            }
+            c if self.wm.xkb.is_some_and(|k| k.1 != 0 && c == k.1) => {
+                self.x.read_keys()?;
+                self.grab_keys();
             }
             c if self.wm.fixes.is_some_and(|f| f.1 != 0 && c == f.1) => {
                 if w(8) != self.x.me && w(8) != 0 {
@@ -455,6 +464,21 @@ impl Seat {
         Ok(())
     }
 
+    /// The session is over: whoever still has a window here goes. (The X server
+    /// ends with its last program; one that stayed would keep the screen.)
+    pub fn send_home(&mut self) {
+        let root = self.x.root;
+        self.x.request(15, 0, &[root]);
+        let mut all: Vec<Id> = self.x.reply().map_or(vec![], |r| (0..u16_at(&r, 16) as usize).map(|i| u32_at(&r, 32 + i * 4)).collect());
+        all.extend(self.wm.held.iter().map(|h| h.id));
+        let (win, me) = (self.win, self.x.me);
+        for w in all.into_iter().filter(|w| *w != win && *w != me) {
+            self.x.kill(w);
+        }
+        // (an answer means that all of it was done)
+        let _ = self.x.place(root);
+    }
+
     /// Milliseconds since somebody touched the keyboard or the mouse, whoever
     /// got it.
     pub fn idle(&mut self) -> Option<u32> {
@@ -493,7 +517,7 @@ impl Seat {
 
     /// How soon a held key comes again, and how often.
     pub fn repeat(&mut self, delay: u32, every: u32) {
-        let Some(op) = self.wm.xkb else { return };
+        let Some((op, _)) = self.wm.xkb else { return };
         let mut b = vec![0u8; 96];
         b[1] = 1; // the usual keyboard
         b[28] = 1; // what changes: how keys repeat

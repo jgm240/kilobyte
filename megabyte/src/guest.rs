@@ -32,6 +32,8 @@ pub struct Info {
     pub app: String,
     pub full: bool,
     pub large: bool,
+    /// It draws its own title bar.
+    pub bare: bool,
 }
 
 /// What the desktop wants from the window manager.
@@ -111,6 +113,9 @@ impl Native for Guest {
     }
     fn guest(&mut self) -> Option<&mut Guest> {
         Some(self)
+    }
+    fn bare(&self) -> bool {
+        self.info.bare
     }
     fn x_id(&self) -> Id {
         self.info.id

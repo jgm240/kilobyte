@@ -822,6 +822,8 @@ keyboard_panel() {
     sudo sed -i "s/^XKBLAYOUT=.*/XKBLAYOUT=\"$sel\"/" /etc/default/keyboard
     sudo setupcon --save-only --force 2>/dev/null   # keep it after a restart
     [ "$TERM" = linux ] && sudo setupcon --force --keyboard-only 2>/dev/null
+    # (Megabyte's desktop on an X server: that has a keyboard of its own)
+    [ -z "${KB_X_DESK:-}" ] || setxkbmap -layout "$sel" -variant "" 2>/dev/null
     kb_msg "Keyboard" "The keyboard layout is now \Zb$sel\Zn."
 }
 

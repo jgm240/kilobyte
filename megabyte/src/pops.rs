@@ -1612,6 +1612,11 @@ mod tests {
         assert!(d.x_plan().spots.iter().any(|s| s.id == 7 && s.full && s.at == d.all()));
         d.x_new(info(9, 0));
         assert!(!d.x_plan().spots.iter().any(|s| s.full));
+        // one with a title bar of its own has no second one
+        d.x_new(Info { bare: true, ..info(10, 0) });
+        let w = d.windows.iter().find(|w| w.title == "Number 10").unwrap();
+        assert_eq!((w.rect.w, w.rect.h, w.inside().h), (402, 302, 300));
+        d.x_gone(10);
         // put away, or locked: nothing can be seen
         d.x_small(9);
         assert_eq!(area(&d.x_plan(), 9), 0);

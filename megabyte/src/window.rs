@@ -340,6 +340,7 @@ impl Window {
     pub fn inside(&self) -> Rect {
         let r = self.whole();
         match &self.body {
+            Body::Native(n) if n.bare() => self.rect.inset(1),
             Body::Term(t) if t.over.is_none() => Rect::new(r.x + PAD.0, r.y + PAD.1, r.w - 2 * PAD.0, r.h - 2 * PAD.1),
             _ => r,
         }
