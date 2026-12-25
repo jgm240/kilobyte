@@ -8,6 +8,9 @@
 #   mac-v1.6           the Mac version
 #   kilobyteink-v1.6   KilobytEink (Kindle)
 #   megabyte-v1.6      Megabyte (64-bit and 32-bit PC)
+# (Megabyte for M1 and M2 Macs: Run workflow, versions megabyte-apple, release
+# megabyte-mac-v1.6, whose tag has to exist. It is an experiment: publish it as a
+# pre-release, so that the website does not take it for the newest Megabyte.)
 # A tag whose release already has files builds nothing (Run workflow below
 # replaces them). The version in the tag must be Kilobyte's (KB_VERSION in
 # rootfs/usr/lib/kilobyte/lib.sh).

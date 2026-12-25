@@ -31,7 +31,7 @@ gone. So:
 You need a Mac with an M1 or M2 chip, a USB stick of 2 GB or more, at least
 12 GB to spare on the disk (more is better), and an internet connection.
 
-1. **Write the image** `megabyte-1.5-arm64-apple.iso` to the stick, for example
+1. **Write the image** [`megabyte-1.5-arm64-apple.iso`](https://github.com/jgm240/kilobyte/releases/tag/megabyte-mac-v1.5) to the stick, for example
    with balenaEtcher. This erases the stick.
 2. **Make room, in macOS.** Open Terminal and start
    [Asahi Linux's own installer](https://asahilinux.org/):
