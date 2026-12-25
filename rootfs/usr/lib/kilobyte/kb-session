@@ -1,0 +1,302 @@
+#!/usr/bin/python3
+"""Other desktops (Xfce, KDE Plasma, GNOME, IceWM...) that were installed with
+APT, instead of Megabyte's own: once, or always after the login.
+
+    kb-session list          ID<TAB>NAME<TAB>x11|wayland<TAB>WHAT IT IS, a line each
+    kb-session chosen        the one that starts after the login: ID, or "megabyte"
+    kb-session next ID       this one when Megabyte ends now, then Megabyte again
+    kb-session always ID     this one after every login ("megabyte": as it was)
+    kb-session login         (/usr/bin/kilobyte, before it starts Megabyte)
+                             start what is chosen on this console and wait for its
+                             end. Status 0: Megabyte's turn now, 10: log out
+    kb-session exec ID       (inside the X server) become that session
+    kb-session back          (in the menu of the other desktop) end it, and use
+                             Megabyte again from now on
+    kb-session screen        the login screen another desktop brought along: on NAME,
+                             off NAME, or nothing if there is none
+    kb-session screen on|off (as root) whether it comes when the computer starts
+
+They are described by the files in /usr/share/xsessions and wayland-sessions,
+as for every login screen. One that ends at once does not come again by itself.
+"""
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+DIRS = (("x11", "/usr/share/xsessions"), ("wayland", "/usr/share/wayland-sessions"))
+HOME = os.path.expanduser("~")
+CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "kilobyte")
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache")
+RUN = os.environ.get("XDG_RUNTIME_DIR") or CACHE
+ALWAYS, TROUBLE = os.path.join(CONF, "session"), os.path.join(CONF, "session-trouble")
+NEXT, PID, BACK = (os.path.join(RUN, "kb-session-" + n) for n in ("next", "pid", "back"))
+LOG = os.path.join(CACHE, "kb-session.log")
+DM = "/etc/systemd/system/display-manager.service"
+DM_OFF = "/var/lib/kilobyte/login-screen"
+SOON = 15                                       # (whoever ends sooner did not start)
+
+
+def first(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.readline().strip()
+    except OSError:
+        return ""
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write(text + "\n")
+    os.replace(path + ".new", path)
+
+
+def remove(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def entry(path):
+    """The [Desktop Entry] of a file."""
+    d, here = {}, False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("["):
+                    here = line == "[Desktop Entry]"
+                elif here and "=" in line:
+                    k, v = line.split("=", 1)
+                    d.setdefault(k.strip(), v.strip())
+    except OSError:
+        pass
+    return d
+
+
+def words(d):
+    """Its command, without the places for files (%U)."""
+    try:
+        return [w for w in shlex.split(d.get("Exec", "")) if not re.fullmatch(r"%[a-zA-Z]", w)]
+    except ValueError:
+        return []
+
+
+def sessions():
+    """{ID: its entry, with "kind" and "id"}"""
+    out = {}
+    for kind, folder in DIRS:
+        try:
+            files = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for f in files:
+            name, end = os.path.splitext(f)
+            if end != ".desktop" or name == "megabyte" or not re.fullmatch(r"[\w.+-]+", name):
+                continue
+            d = entry(os.path.join(folder, f))
+            argv = words(d)
+            if not argv or not d.get("Name") or "true" in (d.get("Hidden", "").lower(), d.get("NoDisplay", "").lower()):
+                continue
+            if not all(shutil.which(p) for p in (argv[0], d.get("TryExec") or argv[0])):
+                continue
+            d.update(kind=kind, id="%s:%s" % (kind, name), short=name)
+            out[d["id"]] = d
+    return out
+
+
+def chosen():
+    c = first(ALWAYS)
+    return c if c in sessions() else "megabyte"
+
+
+# --- starting one ----------------------------------------------------------------
+def environment(d):
+    # (nothing of the desktop that was here before)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("KB_", "KILOBYTE")) and
+           k not in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "GDK_BACKEND", "GTK_THEME", "GDK_SCALE", "QT_SCALE_FACTOR", "QT_QPA_PLATFORM", "SDL_VIDEODRIVER", "SAL_USE_VCLPLUGIN")}
+    names = [n for n in d.get("DesktopNames", "").split(";") if n]
+    env.update(XDG_SESSION_TYPE=d["kind"], XDG_SESSION_DESKTOP=d["short"], DESKTOP_SESSION=d["short"], KB_OTHER_SESSION=d["id"])
+    env["XDG_CURRENT_DESKTOP"] = ":".join(names) or d["short"]
+    return env
+
+
+def forget_display():
+    """The user's services do not go on with a screen that is gone."""
+    if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "--user", "unset-environment", "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+                        "XDG_SESSION_DESKTOP", "DESKTOP_SESSION", "KB_OTHER_SESSION"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+
+
+def start(d):
+    """Run it to its end on this console; how many seconds it was there."""
+    env = environment(d)
+    if d["kind"] == "x11":
+        n = next(n for n in range(60) if not os.path.exists("/tmp/.X%d-lock" % n) and not os.path.exists("/tmp/.X11-unix/X%d" % n))
+        tty = os.path.realpath("/proc/self/fd/0")
+        vt = tty[len("/dev/tty"):] if re.fullmatch(r"/dev/tty\d+", tty) else ""
+        me = os.path.realpath(__file__)
+        argv = ["xinit", me, "exec", d["id"], "--", ":%d" % n, *(["vt" + vt] if vt else []), "-keeptty", "-nolisten", "tcp", "-quiet"]
+    else:
+        argv = words(d)
+        # (some start no bus of their own)
+        if not env.get("DBUS_SESSION_BUS_ADDRESS") and shutil.which("dbus-run-session"):
+            argv = ["dbus-run-session", "--", *argv]
+    os.makedirs(CACHE, exist_ok=True)
+    began = time.monotonic()
+    with open(LOG, "w") as log:
+        try:
+            p = subprocess.Popen(argv, env=env, stdout=log, stderr=log)
+        except OSError as e:
+            log.write("%s: %s\n" % (argv[0], e.strerror))
+            return 0
+        write(PID, str(p.pid))
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        for s in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, lambda *_: p.terminate())
+        p.wait()
+    remove(PID)
+    try:
+        forget_display()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return time.monotonic() - began
+
+
+def runs_already():
+    """On another console, where this user logged in, too."""
+    pid = first(PID)
+    return pid.isdigit() and os.path.exists("/proc/" + pid)
+
+
+def login():
+    once = first(NEXT)
+    remove(NEXT)
+    want = once or first(ALWAYS)
+    if not want or want == "megabyte" or runs_already():
+        return 0
+    d = sessions().get(want)
+    if not d:
+        remove(ALWAYS)
+        write(TROUBLE, "The desktop you had chosen is not installed any more, so this is Megabyte again.")
+        return 0
+    remove(BACK)
+    print("\033[2J\033[H\n  %s is starting ..." % d["Name"], flush=True)
+    seconds = start(d)
+    back = os.path.exists(BACK)
+    remove(BACK)
+    if back:
+        return 0
+    if seconds < SOON:
+        remove(ALWAYS)
+        write(TROUBLE, "%s ended at once, so this is Megabyte again. What it said is in the file .cache/kb-session.log in your home folder." % d["Name"])
+        return 0
+    return 0 if once else 10
+
+
+def become(which):
+    d = sessions().get(which)
+    if not d:
+        sys.exit("kb-session: no such desktop")
+    argv = words(d)
+    # (Debian's own start of an X session: the bus, the user's settings. It takes
+    # one word; more go through a shell)
+    if os.access("/etc/X11/Xsession", os.X_OK) or os.path.exists("/etc/X11/Xsession"):
+        if len(argv) == 1:
+            os.execvp("sh", ["sh", "/etc/X11/Xsession", shutil.which(argv[0]) or argv[0]])
+        script = os.path.join(RUN, "kb-session-start")
+        with open(os.open(script, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700), "w") as f:
+            f.write("#!/bin/sh\nexec %s\n" % shlex.join(argv))
+        os.execvp("sh", ["sh", "/etc/X11/Xsession", script])
+    os.execvp(argv[0], argv)
+
+
+def back():
+    write(ALWAYS, "megabyte")
+    pid = first(PID)
+    if not pid.isdigit() or not os.path.exists("/proc/" + pid):
+        # (a login screen started this one)
+        say = "Log out here, and choose Megabyte on the login screen."
+        for how in (["notify-send", "Megabyte", say], ["xmessage", say]):
+            if shutil.which(how[0]):
+                subprocess.run(how, check=False)
+                break
+        sys.exit(say)
+    write(BACK, "1")
+    # GNOME and KDE like to be asked in their own way; the others just end
+    now = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    for names, how in (("GNOME", ["gnome-session-quit", "--logout", "--no-prompt"]), ("KDE", ["qdbus6", "org.kde.Shutdown", "/Shutdown", "logout"]),
+                       ("XFCE", ["xfce4-session-logout", "--logout", "--fast"])):
+        if names in now.split(":") and shutil.which(how[0]):
+            subprocess.run(how, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            for _ in range(40):
+                if not os.path.exists("/proc/" + pid):
+                    return
+                time.sleep(0.2)
+    try:
+        os.kill(int(pid), signal.SIGTERM)
+    except OSError:
+        pass
+
+
+def screen():
+    for state, path in (("on", os.path.realpath(DM) if os.path.islink(DM) or os.path.exists(DM) else ""), ("off", first(DM_OFF))):
+        name = os.path.basename(path).removesuffix(".service")
+        if name and name != "null":
+            print(state, name)
+            return
+
+
+def switch_screen(on):
+    if os.geteuid() != 0:
+        sys.exit("kb-session: only root may do that")
+    if on:
+        unit = first(DM_OFF)
+        if not re.fullmatch(r"(/usr)?/lib/systemd/system/[\w.@-]+\.service", unit) or not os.path.exists(unit):
+            sys.exit("It is not installed any more.")
+        if not os.path.lexists(DM):
+            os.symlink(unit, DM)
+        remove(DM_OFF)
+    else:
+        if not os.path.islink(DM):
+            sys.exit("There is no login screen.")
+        write(DM_OFF, os.path.realpath(DM))
+        os.unlink(DM)
+    if shutil.which("systemctl"):
+        subprocess.run(["systemctl", "daemon-reload"], check=False, stderr=subprocess.DEVNULL)
+
+
+def main(args):
+    if args == ["list"]:
+        for d in sessions().values():
+            print("\t".join((d["id"], d["Name"].replace("\t", " "), d["kind"], d.get("Comment", "").replace("\t", " "))))
+    elif args == ["chosen"]:
+        print(chosen())
+    elif args[:1] == ["next"] and len(args) == 2 and args[1] in sessions():
+        write(NEXT, args[1])
+    elif args == ["always", "megabyte"]:
+        remove(ALWAYS)
+    elif args[:1] == ["always"] and len(args) == 2 and args[1] in sessions():
+        write(ALWAYS, args[1])
+    elif args == ["login"]:
+        sys.exit(login())
+    elif args[:1] == ["exec"] and len(args) == 2:
+        become(args[1])
+    elif args == ["back"]:
+        back()
+    elif args == ["screen"]:
+        screen()
+    elif args in (["screen", "on"], ["screen", "off"]):
+        switch_screen(args[1] == "on")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -961,6 +961,57 @@ version 3 or later: /usr/share/kilobyte/COPYING. The Debian
 programs it is built on keep their own licences." 24 74
 }
 
+# --- Other desktops (kb-session) ------------------------------------------
+
+session_panel() {
+    local S="$KB_LIB/kb-session" items name kind id what list now sel how screen
+    while :; do
+        list=$("$S" list) now=$("$S" chosen) items=() screen=$("$S" screen)
+        items=(megabyte "Megabyte$([ "$now" != megabyte ] || echo "   (starts after the login)")")
+        while IFS=$'\t' read -r id name kind what; do
+            [ -n "$id" ] || continue
+            items+=("$id" "$name$([ "$kind" != wayland ] || [[ $name == *[Ww]ayland* ]] || echo " (Wayland)")$([ "$now" != "$id" ] || echo "   (starts after the login)")")
+        done <<< "$list"
+        case $screen in
+            on\ *)  items+=(screen "The login screen of ${screen#on }: ON") ;;
+            off\ *) items+=(screen "The login screen of ${screen#off }: off") ;;
+        esac
+        if [ ${#items[@]} -le 2 ]; then
+            kb_msg "Other desktops" "No other desktop is installed.\n\nTo get one, open the Terminal and type for example\n\n  \Zbsudo apt install xfce4\Zn   (small and quick)\n  \Zbsudo apt install kde-plasma-desktop\Zn   (large)\n\nThen it is here. If you are asked which \"display manager\" to use: it does not matter, you can switch it off here."
+            return
+        fi
+        sel=$(kb_dialog --title " Other desktops " --default-item "$now" --no-tags --ok-label "Choose" --cancel-label "Back" --menu \
+            "Your files are the same in all of them.\nIn the menu of the other desktop, \"Back to Megabyte\" brings you back." 0 74 0 "${items[@]}") || return
+        case $sel in
+            screen) login_screen_panel "$screen"; continue ;;
+            megabyte)
+                "$S" always megabyte
+                kb_msg "Other desktops" "Megabyte starts after the login."
+                continue ;;
+        esac
+        name=$(awk -F'\t' -v i="$sel" '$1 == i { print $2 }' <<< "$list")
+        how=$(kb_dialog --title " $name " --no-tags --ok-label "Do it" --cancel-label "Back" --menu \
+            "This logs you out here: save your work first." 0 70 0 \
+            once "Use $name now, and Megabyte again after it" \
+            always "Use $name from now on") || continue
+        [ "$how" = once ] || "$S" always "$sel"
+        "$S" next "$sel" || { kb_msg "Other desktops" "\Z1It could not be chosen.\Zn"; continue; }
+        /usr/bin/megabyte --start Logout
+        return
+    done
+}
+
+login_screen_panel() { # login_screen_panel "on|off NAME"
+    local name=${1#* }
+    if [ "${1%% *}" = on ]; then
+        kb_yesno "Login screen" "$name came with another desktop. When the computer starts, it shows a login screen of its own instead of Megabyte's start (Megabyte is in its list, too).\n\nSwitch it off, so that the computer starts as before?" 12 70 || return
+        kb_sudo && sudo "$KB_LIB/kb-session" screen off && kb_msg "Login screen" "Off. The next start is Megabyte's again."
+    else
+        kb_yesno "Login screen" "Let $name show its login screen when the computer starts?" 8 66 || return
+        kb_sudo && sudo "$KB_LIB/kb-session" screen on && kb_msg "Login screen" "On, from the next start."
+    fi
+}
+
 # --- Kilobyte Update ------------------------------------------------------
 
 # Megabyte: which one updates bring. True when another one was chosen.
@@ -1680,6 +1731,7 @@ settings_items() {
         Tasks      "Task manager"                  "What runs, and how busy the computer is" \
         About      "About this computer"           "Processor, memory, disk and version"
     )
+    [ -z "${KB_MEGABYTE:-}" ] || items+=(Session "Other desktops" "Xfce, KDE, GNOME and others from APT, and back")
     # Megabyte: its desktop has pages of its own for colours, wallpaper, text
     # size and screen saver (megabyte/src/easy.rs); what is only about the
     # text-mode desktop is not there at all.
@@ -1799,6 +1851,7 @@ while true; do
         Domain)     domain_panel ;;
         SwitchUser) switch_user_panel ;;
         Remote)     remote_panel ;;
+        Session)    session_panel ;;
         Desktop)    desktop_panel ;;
         Defaults)   defaults_panel ;;
         Password)   kb_run_pause passwd ;;

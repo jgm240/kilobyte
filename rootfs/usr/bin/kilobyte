@@ -711,9 +711,17 @@ if [ -z "${KILOBYTE_DESK:-}" ] && [ ! -e "$KB_CONF/windows-off" ] && [ ! -e "$KB
             # status 3: it cannot run here at all.)
             kb_tries=0
             while :; do
+                # Another desktop instead (Settings > Other desktops): it ends
+                # with the session, or Megabyte comes after it.
+                if [ -e "$KB_CONF/session" ] || [ -e "${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/kb-session-next" ]; then
+                    [ ! -e /run/megabyte-splash/on ] || /usr/lib/kilobyte/boot-style over
+                    "$KB_LIB/kb-session" login
+                    [ $? -ne 10 ] || { clear; kb_palette ""; exit 0; }
+                fi
                 kb_since=$SECONDS
                 "$KB_LIB/apps/megabyte"
                 kb_rc=$?
+                [ $kb_rc -ne 0 ] || [ ! -e "${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/kb-session-next" ] || continue
                 [ $kb_rc -ne 0 ] && [ $kb_rc -ne 3 ] || break
                 [ $((SECONDS - kb_since)) -lt 60 ] || kb_tries=0
                 kb_tries=$((kb_tries + 1))

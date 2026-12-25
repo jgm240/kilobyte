@@ -726,6 +726,7 @@ impl Desk {
         };
         let (name, size) = self.app(id).map_or_else(|| (fresh().unwrap_or(id.to_string()), "L".to_string()), |a| (a.name.clone(), a.size.clone()));
         match id {
+            "Logout" => return self.act(Do::Logout),
             "Shutdown" => return self.ask_power("poweroff"),
             "Restart" => return self.ask_power("reboot"),
             "Lock" => return self.lock(None),
@@ -875,6 +876,12 @@ impl Desk {
             self.start("mb:welcome");
         } else {
             self.tip_of_the_day();
+        }
+        // (another desktop was chosen, and did not start: kb-session)
+        let trouble = crate::look::config().join("kilobyte/session-trouble");
+        if let Ok(t) = std::fs::read_to_string(&trouble) {
+            let _ = std::fs::remove_file(&trouble);
+            self.note("Sorry", t.trim(), 25);
         }
         if std::env::var_os("KB_MEGABYTE_AGAIN").is_some() {
             self.note("Sorry", "The desktop had a problem and started again. Windows that were open are closed; what you saved is safe.", 20);

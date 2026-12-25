@@ -604,6 +604,7 @@ fn art_for(id: &str) -> Option<&'static str> {
         "Settings:Domain" => "office",
         "Settings:Password" => "key",
         "Settings:Login" => "door",
+        "Settings:Session" => "xwin",
         "Settings:Parental" => "family",
         "Settings:Keyboard" | "Keyboard" => "keyboard",
         "Settings:Date" => "calendar",
