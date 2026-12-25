@@ -10,6 +10,10 @@
                                      (the feed is kept for 30 minutes; "new"
                                      fetches it again)
     podcasts.py notes FEED AUDIO     an episode's description, as text
+    podcasts.py about FEED           TITLE<TAB>AUTHOR<TAB>COVER<TAB>WHAT IT IS
+    podcasts.py newest [new]         the newest three of every podcast that is
+                                     followed: FEED<TAB>PODCAST<TAB> and the rest
+                                     as above
     podcasts.py download URL FILE    percentages while it downloads
     podcasts.py stream AUDIO         the address its sound can be played from
                                      at once
@@ -48,7 +52,7 @@ AUDIO = ("audio/", "video/")
 
 def fetch(url, limit=40_000_000):
     req = urllib.request.Request(url, headers=AGENT)
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with feeds.patient(req, 30) as r:
         return r.read(limit)
 
 
@@ -56,7 +60,7 @@ def get(url, limit=40_000_000):
     """(address, data) of a page or feed. A podcast with many episodes has a
     feed of many megabytes, which must not be cut off."""
     req = urllib.request.Request(url, headers=AGENT)
-    with urllib.request.urlopen(req, timeout=30) as r:
+    with feeds.patient(req, 30) as r:
         return r.geturl(), r.read(limit)
 
 
@@ -73,6 +77,37 @@ def search(words):
         url = p.get("xmlURL") or p.get("xmlurl")
         if url:
             print("\t".join((url, clean(p.get("title"))[:70] or url, clean(p.get("author"))[:40])))
+
+
+def about(data):
+    """(title, author, address of the cover, what it is) of a podcast."""
+    root = ET.fromstring(data)
+    c = root.find("channel")
+    if c is None:                          # (Atom: YouTube has no picture of the channel, its newest video has)
+        thumb = root.find(".//" + MEDIA + "thumbnail")
+        return (clean(root.findtext(ATOM + "title")), clean(root.findtext(ATOM + "author/" + ATOM + "name")),
+                thumb.get("url") if thumb is not None else root.findtext(ATOM + "logo") or "", clean(root.findtext(ATOM + "subtitle")))
+    image = c.find(ITUNES + "image")
+    cover = image.get("href") if image is not None else c.findtext("image/url") or ""
+    return clean(c.findtext("title")), clean(c.findtext(ITUNES + "author")), cover.strip(), clean(c.findtext("description") or c.findtext(ITUNES + "summary"))
+
+
+def newest(again):
+    import concurrent.futures
+    conf = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "kilobyte", "podcasts")
+    with open(conf, encoding="utf-8") as f:
+        follow = [x.split("\t", 1) for x in f.read().splitlines() if "\t" in x]
+
+    def few(p):
+        try:
+            return [(p[0], p[1], *e[:4]) for e in episodes(feed(p[0], again))[:3]]
+        except (OSError, ValueError, ET.ParseError):
+            return []
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        out = [e for v in pool.map(few, follow) for e in v]
+    if follow and not out:
+        sys.exit("None of your podcasts can be reached. Is the computer connected to the Internet?")
+    return sorted(out, key=lambda e: e[3], reverse=True)[:60]
 
 
 def is_video(url):
@@ -103,9 +138,10 @@ def feed(url, again=False):
         with open(path, "rb") as f:
             return f.read()
     data = fetch_feed(url)
-    with open(path + ".new", "wb") as f:
+    new = "%s.%d" % (path, os.getpid())     # (another one may fetch it, too)
+    with open(new, "wb") as f:
         f.write(data)
-    os.replace(path + ".new", path)
+    os.replace(new, path)
     return data
 
 
@@ -237,7 +273,7 @@ def download(url, path):
         return download_video(url, path)
     req = urllib.request.Request(url, headers=AGENT)
     tmp = path + ".part"
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+    with feeds.patient(req, 60) as r, open(tmp, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done, shown = 0, -1
         while True:
@@ -272,6 +308,11 @@ def main(args):
                     print(e[3] + "\n" + "─" * min(len(e[3]), 70) + "\n")
                     print(notes(e[4]))
                     break
+        elif cmd == "newest":
+            for e in newest(args[1:] == ["new"]):
+                print("\t".join(str(x).replace("\t", " ") for x in e))
+        elif cmd == "about" and len(args) == 2:
+            print("\t".join(about(feed(args[1]))))
         elif cmd == "download" and len(args) == 3:
             download(args[1], args[2])
         elif cmd == "stream" and len(args) == 2:
@@ -281,7 +322,7 @@ def main(args):
     except ET.ParseError:
         sys.exit("The podcast's feed could not be read.")
     except (OSError, ValueError) as e:
-        sys.exit(f"Could not reach it: {getattr(e, 'reason', e)}")
+        sys.exit(feeds.trouble(e))
 
 
 if __name__ == "__main__":

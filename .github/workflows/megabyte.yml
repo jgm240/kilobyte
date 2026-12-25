@@ -40,6 +40,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - run: python3 tests/py/news.py
       - run: |
           docker run --rm -v "$PWD:/src" -w /src i386/debian:trixie bash -c '
               apt-get update -qq && apt-get install -y -qq --no-install-recommends rustc cargo gcc libc6-dev >/dev/null &&

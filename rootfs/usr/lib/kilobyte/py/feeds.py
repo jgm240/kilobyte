@@ -7,7 +7,9 @@ A feed's own address is taken as it is; for a web page, the feeds it names
 in <link rel="alternate"> are used, and a few usual places are tried.
 """
 import html.parser
+import socket
 import sys
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -16,9 +18,37 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 TYPES = ("application/rss+xml", "application/atom+xml", "application/feed+xml", "application/xml", "text/xml")
 
 
+def patient(req, timeout=20):
+    """urlopen, but a name that is not found is looked up again some times:
+    many routers do not answer every question."""
+    for wait in (0.4, 0.8, 1.5, 0):
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except OSError as e:
+            if not wait or not isinstance(getattr(e, "reason", e), socket.gaierror):
+                raise
+            time.sleep(wait)
+
+
+def trouble(e):
+    """What went wrong, in words for everybody."""
+    why = getattr(e, "reason", e)
+    if isinstance(why, socket.gaierror):
+        return "It was not found on the Internet. Is the computer connected?"
+    if isinstance(why, TimeoutError) or "timed out" in str(why):
+        return "It took too long to answer. Try again later."
+    if getattr(e, "code", 0) in (404, 410):
+        return "It is not there any more."
+    if getattr(e, "code", 0) in (401, 402, 403):
+        return "The site does not let this program in."
+    if getattr(e, "code", 0) >= 500:
+        return "The site has a problem. Try again later."
+    return "It cannot be reached: %s" % why
+
+
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Kilobyte News Feeds)"})
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with patient(req) as r:
         return r.geturl(), r.read(2_000_000)
 
 
