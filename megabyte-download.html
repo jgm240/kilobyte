@@ -19,7 +19,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preload" href="fonts/megabyte.woff" as="font" type="font/woff" crossorigin>
-<link rel="stylesheet" href="megabyte.css?v=fa4653d">
+<link rel="stylesheet" href="megabyte.css?v=4b8b39a">
 </head>
 <body>
 <a class="sr" href="html/megabyte-download.html">Text version of this page</a>
@@ -43,6 +43,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
       <button class="btn" type="button" data-pc="amd64">64-bit PC</button>
       <button class="btn" type="button" data-pc="i386">32-bit PC</button>
       <button class="btn" type="button" data-pc="vm">Virtual machine</button>
+      <button class="btn" type="button" data-pc="mac">M1 or M2 Mac</button>
     </div>
     <div class="answer" id="answer" role="status">Loading…</div>
     <p class="note">Not sure whether a PC is 64-bit? Most since 2007 are. Windows says it in Settings &gt; System &gt; About;
@@ -79,6 +80,24 @@ if (!/[?&]graphical\b/.test(location.search) &&
     </div>
   </section>
 
+  <section id="mac">
+    <h2>On an M1 or M2 Mac</h2>
+    <p><b>This is an experiment.</b> It starts and installs in an emulator, on a disk like a Mac's. Nobody has tried it on a
+      real Mac yet, so graphics, Wi-Fi, sound and the keyboard may not work. Do not use a Mac you need, and have a
+      backup. M3 and later are not supported.</p>
+    <p>First write the ISO for M1 and M2 Macs to a USB stick, as above. Then make room for Megabyte with the installer of
+      Asahi Linux. In macOS (13.5 or newer), open Terminal and run:</p>
+    <pre data-copy>curl https://alx.sh | sh</pre>
+    <p>Let it make macOS smaller, choose the <b>UEFI environment only</b>, and leave at least 12 GB of the new space free.
+      Read what it says to the end. Then put the stick in, start the new entry, and choose “Install Megabyte”.</p>
+    <p><b>Never change the Mac's other partitions</b>, not with Disk Utility and not with another program. If one of them is
+      damaged, the whole Mac has to be restored from another computer, and everything on it is gone. Megabyte's Setup
+      only uses free space.</p>
+    <p>The <a href="https://github.com/jgm240/kilobyte/blob/megabyte/docs/apple-silicon.md">whole guide</a> has more, also
+      how to remove it. Asahi Linux does not make or endorse Megabyte:
+      <a href="https://github.com/jgm240/kilobyte/issues">tell us</a> what does not work, not them.</p>
+  </section>
+
   <section id="files">
     <h2>All files</h2>
     <ul class="files" id="list"><li>Asking GitHub…</li></ul>
@@ -109,6 +128,6 @@ cd kilobyte
     <a href="https://github.com/jgm240/kilobyte/tree/megabyte">Source code</a> · <a href="html/megabyte-download.html">Text version</a></p>
   <p><a class="btn" href="./">← Back to Kilobyte</a></p>
 </footer>
-<script src="mbdownload.js?v=fa4653d"></script>
+<script src="mbdownload.js?v=4b8b39a"></script>
 </body>
 </html>
