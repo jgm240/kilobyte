@@ -1444,19 +1444,24 @@ const SONGS: [&str; 9] = ["mp3", "ogg", "oga", "flac", "wav", "m4a", "opus", "aa
 
 /// One song being played: ffmpeg decodes it, aplay plays it, and the same
 /// samples move the bars.
-struct Playing {
+pub struct Playing {
     children: Vec<Child>,
     stop: Arc<AtomicBool>,
-    pause: Arc<AtomicBool>,
-    frames: Arc<AtomicU64>,
-    ended: Arc<AtomicBool>,
+    pub pause: Arc<AtomicBool>,
+    pub frames: Arc<AtomicU64>,
+    pub ended: Arc<AtomicBool>,
     samples: Arc<Mutex<Vec<f32>>>,
     offset: f64,
+    /// 1.5: faster than it was spoken, in the same voice.
+    speed: f64,
 }
 
 impl Playing {
     /// `part`: only this much, from there (a piece of music on a CD).
     fn start(path: &Path, at: f64, part: Option<(f64, f64)>) -> std::io::Result<Playing> {
+        Playing::faster(path, at, part, 1.0)
+    }
+    pub fn faster(path: &Path, at: f64, part: Option<(f64, f64)>, speed: f64) -> std::io::Result<Playing> {
         let mut dec = Command::new("ffmpeg");
         dec.args(["-loglevel", "quiet"]);
         if let Some((from, long)) = part {
@@ -1465,9 +1470,11 @@ impl Playing {
         } else {
             dec.args(["-ss", &format!("{:.2}", at)]);
         }
+        dec.arg("-i").arg(path);
+        if speed != 1.0 {
+            dec.args(["-af", &format!("atempo={:.2}", speed)]);
+        }
         let mut dec = dec
-            .arg("-i")
-            .arg(path)
             .args(["-vn", "-f", "s16le", "-ac", "2", "-ar", "44100", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -1492,6 +1499,7 @@ impl Playing {
             ended: Default::default(),
             samples: Arc::new(Mutex::new(vec![0.0; 1024])),
             offset: at,
+            speed,
         };
         let (stop, pause, frames, ended, samples) = (p.stop.clone(), p.pause.clone(), p.frames.clone(), p.ended.clone(), p.samples.clone());
         std::thread::spawn(move || {
@@ -1526,8 +1534,8 @@ impl Playing {
         });
         Ok(p)
     }
-    fn time(&self) -> f64 {
-        self.offset + self.frames.load(Relaxed) as f64 / RATE as f64
+    pub fn time(&self) -> f64 {
+        self.offset + self.frames.load(Relaxed) as f64 / RATE as f64 * self.speed
     }
 }
 
@@ -1564,7 +1572,7 @@ struct Song {
 }
 
 /// Its name and length, from ffprobe.
-fn probe(p: &Path) -> (Option<String>, f64) {
+pub fn probe(p: &Path) -> (Option<String>, f64) {
     let o = Command::new("ffprobe").args(["-v", "error", "-show_entries", "format=duration:format_tags=title,artist", "-of", "default=noprint_wrappers=1"]).arg(p).stdin(Stdio::null()).stderr(Stdio::null()).output();
     let t = o.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).into_owned());
     let get = |k: &str| t.lines().filter_map(|l| l.split_once('=')).find(|(n, _)| n.trim_start_matches("TAG:").eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string()).filter(|v| !v.is_empty());

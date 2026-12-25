@@ -361,8 +361,15 @@ own.
   sums, Get Programs (more than 170 graphical programs from Debian, `usr/share/kilobyte/shop.tsv`),
   notes with buttons ("Put back" after throwing something away), sticky notes,
   night light, tips, and an animal on the desktop, if you like (`megabyte/src/easy.rs`). To Do, Journal,
-  Weather, Converter, World Clock, Flashcards, Piano, Recorder, Breathe, the Trash
+  Converter, World Clock, Flashcards, Piano, Recorder, Breathe, the Trash
   (`more.rs`) and games (`play.rs`).
+- **News, podcasts and the weather** in windows of their own: News (`news.rs`,
+  `py/news.py`) shows whole articles from the sites, blogs and channels you follow, not
+  only their first lines; Podcasts (`podcasts.rs`, `py/podcasts.py`) finds and follows
+  podcasts, plays them while they come from the Internet or keeps them, and remembers
+  where you stopped; Weather (`forecast.rs`, `py/weather.py`) has the next hours, eight
+  days and as many places as you like. The weather data is by
+  [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
 - **A desktop pet** (`megabyte/src/pets.rs`): a cat, a dog, a penguin, a rabbit, a
   fox, a duck, a hedgehog or a turtle, each with its own coats and sayings. It
   has a name, a temperament and friends; it likes to be stroked, fed and played with. It puts up

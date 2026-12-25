@@ -191,6 +191,8 @@ mb:trash|system|Trash|What you threw away, to put back|Tr|M
 mb:todo|main|To Do|Lists of what you want to do or buy|TD|M
 mb:journal|main|Journal|A page for every day, and how it was|Jo|M
 mb:weather|main|Weather|Now and the next days|We|M
+mb:news|main|News|What happened, from the sites you like: whole articles|Ne|L
+mb:podcasts|media|Podcasts|Find podcasts, follow them and listen|Po|L
 mb:convert|accessories|Converter|Metres to feet, cups to litres, Celsius to Fahrenheit|Cv|M
 mb:world|accessories|World Clock|What time is it for the people you know?|WC|M
 mb:cards|accessories|Flashcards|Learn words, or anything with question and answer|FC|M
@@ -245,6 +247,8 @@ pub const INSTEAD: &[(&str, &str)] = &[
     ("Settings", "mb:settings"),
     ("Store", "mb:shop"),
     ("Trash", "mb:trash"),
+    ("Feeds", "mb:news"),
+    ("Podcasts", "mb:podcasts"),
 ];
 
 /// Kilobyte's programs that make no sense on a desktop of pixels.
@@ -253,7 +257,6 @@ pub const NOT_HERE: &[&str] = &["ASCIIArt", "Rain", "Worms", "mb:rain", "mb:worm
 /// Names and words for those that stay: what they are for, not how they look in text mode.
 pub const NAMES: &[(&str, &str, &str)] = &[
     ("Terminal", "Terminal", "Tell the computer what to do in words"),
-    ("Feeds", "News", "News sites, blogs and video channels in one list"),
     ("BBS", "Bulletin Boards", "Call bulletin board systems that still run today"),
     ("BBSHost", "Host a Board", "Let friends dial into this computer"),
     ("YouTube", "Online Videos", "Search video sites; watch or save"),
@@ -264,7 +267,6 @@ pub const NAMES: &[(&str, &str, &str)] = &[
     ("Citrix", "Company Desktop", "The desktop of a company or school"),
     ("Video", "Video Player", "Films and videos"),
     ("Camera", "Camera", "Look, take photos, scan QR codes"),
-    ("Podcasts", "Podcasts", "Find podcasts and listen to them"),
     ("Disc", "Disc Player", "DVD films, audio CDs and data discs"),
     ("Today", "Today", "Date, weather, appointments and news"),
     ("Notes", "Notes", "Quick notes with search and #tags"),
@@ -325,7 +327,9 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:trash" => Box::new(more::Trash::new()),
         "mb:todo" => Box::new(more::Todo::new()),
         "mb:journal" => Box::new(more::Journal::new()),
-        "mb:weather" => Box::new(more::Weather::new()),
+        "mb:weather" => Box::new(crate::forecast::Forecast::new()),
+        "mb:news" => Box::new(crate::news::News::new()),
+        "mb:podcasts" => Box::new(crate::podcasts::Podcasts::new()),
         "mb:convert" => Box::new(more::Convert::new()),
         "mb:world" => Box::new(more::World::new()),
         "mb:cards" => Box::new(more::Cards::new()),

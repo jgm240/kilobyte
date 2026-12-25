@@ -88,6 +88,10 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     shot "$(now)"
     keys meta_l; sleep 1.5; words browser; sleep 1; keys ret; sleep 14
     shot "$(now)"; sleep 8; shot "$(now)"
+    # Weather, a whole article, and podcasts that are found.
+    keys meta_l; sleep 1.5; words weather; sleep 1; keys ret; sleep 9; shot "$(now)"
+    keys meta_l; sleep 1.5; words news; sleep 1; keys ret; sleep 8; keys down; sleep 8; shot "$(now)"
+    keys meta_l; sleep 1.5; words podcasts; sleep 1; keys ret; sleep 3; words history; keys ret; sleep 6; shot "$(now)"
     # The end of the session: the X server ends as well, the live system logs in
     # again and there is a new desktop.
     keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
