@@ -21,6 +21,23 @@ fn console() -> Option<u32> {
     t.to_str()?.strip_prefix("/dev/tty")?.parse().ok().filter(|n| *n > 0)
 }
 
+/// The number of the server's process, for whoever comes after us.
+fn note() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_dir()).unwrap_or_else(|| home().join(".cache")).join("megabyte-xserver")
+}
+
+/// The last desktop may have ended in a hurry, and its X server is still
+/// tidying up the screen: not two at once.
+pub fn wait_for_the_last() {
+    let end = Instant::now() + Duration::from_secs(8);
+    let Some(pid) = std::fs::read_to_string(note()).ok().and_then(|t| t.trim().parse::<u32>().ok()) else { return };
+    let runs = || std::fs::read_to_string(format!("/proc/{}/comm", pid)).is_ok_and(|c| c.starts_with("Xorg"));
+    while runs() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = std::fs::remove_file(note());
+}
+
 pub struct Server {
     child: Child,
     dir: PathBuf,
@@ -47,6 +64,7 @@ pub fn start() -> io::Result<Server> {
         .stdout(log.try_clone()?)
         .stderr(log)
         .spawn()?;
+    let _ = std::fs::write(note(), child.id().to_string());
     let mut s = Server { child, dir };
     let since = Instant::now();
     let there = format!("/tmp/.X11-unix/X{}", n);
@@ -93,6 +111,7 @@ impl Server {
             std::thread::sleep(Duration::from_millis(40));
         }
         let _ = std::fs::remove_dir_all(&self.dir);
+        let _ = std::fs::remove_file(note());
         std::env::remove_var("DISPLAY");
         std::env::remove_var("XAUTHORITY");
     }

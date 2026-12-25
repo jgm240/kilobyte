@@ -101,6 +101,17 @@ open_data() {
     umount "$mnt" 2>/dev/null
 }
 
+# disc --play DEVICE: the film on it at once (Megabyte, when a DVD is put in).
+if [ "${1:-}" = --play ]; then
+    DEV=${2:?usage: disc --play DEVICE}
+    kb_info "Reading the DVD..."
+    n=$(lsdvd "$DEV" 2>/dev/null | sed -n 's/^Longest track: *0*\([0-9]*\).*/\1/p')
+    if [ -z "$n" ]; then not_playable; exit 1; fi
+    KB_PLAY_TITLE="DVD: $(prop ID_FS_LABEL | tr _ ' ')" "$KB_LIB/apps/player" "dvd://$n" --dvd-device="$DEV"
+    [ $? -eq 2 ] && { not_playable; exit 1; }
+    # (then what else is on it, or another disc)
+fi
+
 pick_drive || exit 0
 while true; do
     if [ "$(prop ID_CDROM_MEDIA)" != 1 ]; then

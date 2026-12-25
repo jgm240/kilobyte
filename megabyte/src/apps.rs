@@ -1455,9 +1455,18 @@ struct Playing {
 }
 
 impl Playing {
-    fn start(path: &Path, at: f64) -> std::io::Result<Playing> {
-        let mut dec = Command::new("ffmpeg")
-            .args(["-loglevel", "quiet", "-ss", &format!("{:.2}", at), "-i"])
+    /// `part`: only this much, from there (a piece of music on a CD).
+    fn start(path: &Path, at: f64, part: Option<(f64, f64)>) -> std::io::Result<Playing> {
+        let mut dec = Command::new("ffmpeg");
+        dec.args(["-loglevel", "quiet"]);
+        if let Some((from, long)) = part {
+            // (as it comes: repairing scratches makes old drives stutter)
+            dec.args(["-f", "libcdio", "-paranoia_mode", "disable", "-ss", &format!("{:.2}", from + at), "-t", &format!("{:.2}", (long - at).max(0.1))]);
+        } else {
+            dec.args(["-ss", &format!("{:.2}", at)]);
+        }
+        let mut dec = dec
+            .arg("-i")
             .arg(path)
             .args(["-vn", "-f", "s16le", "-ac", "2", "-ar", "44100", "-"])
             .stdin(Stdio::null())
@@ -1550,6 +1559,8 @@ struct Song {
     path: PathBuf,
     title: String,
     seconds: f64,
+    /// Where it begins, if it is one of many on a CD.
+    from: Option<f64>,
 }
 
 /// Its name and length, from ffprobe.
@@ -1591,10 +1602,14 @@ pub struct Music {
     seed: u32,
     rows: usize,
     from: Option<PathBuf>,
+    reading: Option<Receiver<Vec<(String, f64, f64)>>>,
 }
 
 impl Music {
     pub fn new(path: Option<&Path>) -> Music {
+        if let Some(cd) = path.filter(|p| crate::drives::is_cd(p)) {
+            return Music::cd(cd);
+        }
         let mut v = vec![];
         songs(&path.map_or(home().join("Music"), Path::to_path_buf), &mut v);
         let (tx, rx) = channel();
@@ -1607,7 +1622,7 @@ impl Music {
                 }
             }
         });
-        let list: Vec<Song> = v.into_iter().map(|p| Song { title: p.file_stem().map_or(String::new(), |n| n.to_string_lossy().into_owned()), path: p, seconds: 0.0 }).collect();
+        let list: Vec<Song> = v.into_iter().map(|p| Song { title: p.file_stem().map_or(String::new(), |n| n.to_string_lossy().into_owned()), path: p, seconds: 0.0, from: None }).collect();
         let mut m = Music {
             list,
             news: Some(rx),
@@ -1623,17 +1638,29 @@ impl Music {
             seed: sys::now().sec as u32 * 7919 + std::process::id(),
             rows: 1,
             from: path.map(Path::to_path_buf),
+            reading: None,
         };
         if path.is_some_and(|p| !p.is_dir()) {
             m.play(0, 0.0);
         }
         m
     }
+    /// The CD in the drive. (Reading what is on it takes some seconds.)
+    fn cd(path: &Path) -> Music {
+        let mut m = Music::new(Some(Path::new("/nonexistent")));
+        (m.list, m.news, m.from) = (vec![], None, Some(path.to_path_buf()));
+        m.error = "Reading the CD…".into();
+        let (tx, rx) = channel();
+        let p = path.to_path_buf();
+        std::thread::spawn(move || tx.send(crate::drives::tracks(&p)));
+        m.reading = Some(rx);
+        m
+    }
     fn play(&mut self, i: usize, at: f64) {
         self.playing = None;
         let Some(s) = self.list.get(i) else { return };
         self.error.clear();
-        match Playing::start(&s.path, at) {
+        match Playing::start(&s.path, at, s.from.map(|f| (f, s.seconds))) {
             Ok(p) => {
                 self.playing = Some(p);
                 self.now = Some(i);
@@ -1824,8 +1851,24 @@ impl Native for Music {
         }
         true
     }
+    fn open(&mut self, p: &Path) -> bool {
+        // (another song or CD, in the same window)
+        *self = Music::new(Some(p));
+        true
+    }
     fn tick(&mut self) -> bool {
         let mut again = false;
+        if let Some(v) = self.reading.as_ref().and_then(|r| r.try_recv().ok()) {
+            self.reading = None;
+            let path = self.from.clone().unwrap_or_default();
+            self.list = v.into_iter().map(|(title, from, seconds)| Song { path: path.clone(), title, seconds, from: Some(from) }).collect();
+            if self.list.is_empty() {
+                self.error = "The CD could not be read.".into();
+            } else {
+                self.play(0, 0.0);
+            }
+            again = true;
+        }
         while let Some((i, t, s)) = self.news.as_ref().and_then(|n| n.try_recv().ok()) {
             if let Some(t) = t {
                 self.list[i].title = t;
@@ -1860,7 +1903,7 @@ impl Native for Music {
         again
     }
     fn lively(&self) -> bool {
-        self.playing.is_some()
+        self.playing.is_some() || self.reading.is_some()
     }
     fn shows(&self) -> Option<PathBuf> {
         self.from.clone()

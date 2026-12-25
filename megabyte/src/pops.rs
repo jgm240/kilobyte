@@ -728,6 +728,12 @@ impl Desk {
                 // (it opens when the button goes up, or else it could not be dragged)
                 self.drag = i.map(|i| Drag::Icon { i, from: (x, y), started: false });
             }
+            (1, "drive") if twice => self.start(&format!("Drive:open:{}", p.display())),
+            (3, "drive") => {
+                let mut v = vec![("Open".to_string(), Do::Start(format!("Drive:open:{}", p.display()))), ("Take out".to_string(), Do::Start(format!("Drive:eject:{}", p.display())))];
+                v.push(if k.app == "Disc" { start("Disc Player", "Disc") } else { start("Format or back up…", "USB") });
+                self.open_menu(v, x, y);
+            }
             (1, "home") if twice => self.start("mb:files"),
             (1, "trash") if twice => self.start("mb:trash"),
             (1, "help") if twice => self.start("mb:help"),
@@ -885,7 +891,7 @@ impl Desk {
             }
             let art = match k.kind { "home" => "Files", "trash" => "Trash", "help" => "Help", _ => icons::file_kind(&k.name, k.dir) };
             let a = self.app(&k.app).or_else(|| self.extra.iter().find(|a| a.id == k.app));
-            let (art, sign, cat) = if k.app.is_empty() { (art, "", "") } else { (k.app.as_str(), a.map_or("?", |a| &a.sign), a.map_or("more", |a| &a.cat)) };
+            let (art, sign, cat) = if k.kind == "drive" { (k.app.as_str(), "", "") } else if k.app.is_empty() { (art, "", "") } else { (k.app.as_str(), a.map_or("?", |a| &a.sign), a.map_or("more", |a| &a.cat)) };
             if k.kind == "trash" && self.trash_full {
                 icons::draw(c, r.x + r.w / 2 - 10, r.y - 3, 1, "file", "", "");
             }
@@ -1110,10 +1116,11 @@ impl Desk {
                 }
             }
             Some(Pop::Quick) => {
-                let [net, bat, up, vol, usb] = &self.status;
+                let [net, bat, up, vol, _] = &self.status;
+                let plugged = drives::now().iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(", ");
                 let say = |s: &str, or: &str| if s.is_empty() { or.to_string() } else { s.to_string() };
                 let mut y = r.y + 12;
-                for (name, v) in [("Network", say(net, "Not connected")), ("Battery", say(bat.trim_end_matches('+'), "None") + if bat.ends_with('+') { ", charging" } else { "" }), ("USB sticks", say(&usb.replace(';', ", "), "None"))] {
+                for (name, v) in [("Network", say(net, "Not connected")), ("Battery", say(bat.trim_end_matches('+'), "None") + if bat.ends_with('+') { ", charging" } else { "" }), ("Plugged in", say(&plugged, "Nothing"))] {
                     c.text(r.x + 14, y, name, l.dim);
                     c.text_fit(r.x + 104, y, r.w - 118, &v, l.text);
                     y += 22;
@@ -1577,6 +1584,67 @@ mod tests {
         d.input(Input::Move(r.right() + 40, r.bottom() + 25));
         d.input(Input::Button(1, false));
         assert_eq!((d.windows[0].rect.w, d.windows[0].rect.h), (r.w + 41, r.h + 26));
+    }
+
+    #[test]
+    fn sticks_and_discs_come_and_go() {
+        let (mut d, _one) = desk(1024, 768);
+        let dir = home().join("stick");
+        std::fs::create_dir_all(&dir).unwrap();
+        let there = |kind: &str, dev: &str, name: &str, folder: &Path| Drive { kind: kind.into(), dev: dev.into(), name: name.into(), bytes: 9, folder: folder.display().to_string() };
+        let (old, stick) = (there("stick", "/dev/sda1", "OLD", Path::new("")), there("stick", "/dev/sdb1", "HOLIDAY", Path::new("")));
+        // what is there at the start is only shown
+        d.new_drives("1".into(), vec![old.clone()]);
+        d.read_desktop();
+        assert!(d.notes.is_empty() && d.icons.iter().any(|k| k.name == "OLD" && k.kind == "drive"));
+        // one that comes later is asked about, if somebody wants that
+        d.settings.set("plug", "ask");
+        d.new_drives("2".into(), vec![old.clone(), stick.clone()]);
+        assert!(matches!(&d.notes.last().unwrap().act, Some((_, Do::Start(s))) if s == "Drive:open:/dev/sdb1"));
+        // (nothing opens behind the lock screen)
+        d.settings.set("plug", "open");
+        d.notes.clear();
+        d.lock(None);
+        d.new_drives("3".into(), vec![old.clone()]);
+        d.new_drives("4".into(), vec![old.clone(), stick.clone()]);
+        assert!(d.windows.is_empty() && d.notes.last().is_some_and(|n| n.act.is_some()));
+        d.lock = None;
+        // open: a window, and how to get it out again
+        d.notes.clear();
+        d.drive_opened(stick.clone(), Ok(("stick".into(), dir.display().to_string())));
+        assert_eq!(d.windows.last().map(|w| w.title.as_str()), Some("stick"));
+        assert!(matches!(&d.notes.last().unwrap().act, Some((_, Do::Start(s))) if s == "Drive:eject:/dev/sdb1"));
+        let open = Drive { folder: dir.display().to_string(), ..stick.clone() };
+        d.new_drives("5".into(), vec![old.clone(), open.clone()]);
+        // pulled out while open: the window goes elsewhere, and somebody says so
+        d.notes.clear();
+        d.new_drives("6".into(), vec![old.clone()]);
+        d.tick();
+        assert!(d.notes.iter().any(|n| n.lines.join(" ").contains("Take out")));
+        assert!(d.windows.iter().all(|w| w.title != "stick"));
+        // taken out as it should be: only that it can go now
+        d.new_drives("7".into(), vec![old.clone(), open.clone()]);
+        d.let_go_of.push("/dev/sdb".into());
+        d.notes.clear();
+        d.drive_ejected(open.clone(), Ok(()));
+        d.new_drives("8".into(), vec![old.clone()]);
+        assert_eq!(d.notes.len(), 1);
+        assert!(d.notes[0].lines[0].contains("unplug") && d.let_go_of.is_empty());
+        d.drive_ejected(open, Err("Still used by soffice.".into()));
+        assert!(d.notes[0].lines.join(" ").contains("soffice"));
+        // a CD plays, but not if nobody wants it
+        d.windows.clear();
+        d.settings.set("disc", "nothing");
+        let cd = there("audio", "/dev/sr0", "Audio CD", Path::new(""));
+        d.new_drives("9".into(), vec![cd.clone()]);
+        assert!(d.windows.is_empty());
+        d.settings.set("disc", "play");
+        d.new_drives("10".into(), vec![]);
+        d.new_drives("11".into(), vec![cd]);
+        assert_eq!(d.windows.last().map(|w| w.app.as_str()), Some("mb:music"));
+        d.new_drives("12".into(), vec![]);
+        assert!(d.windows.is_empty());
+        drives::set(vec![]);
     }
 
     #[test]

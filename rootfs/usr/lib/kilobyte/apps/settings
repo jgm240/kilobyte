@@ -963,16 +963,48 @@ programs it is built on keep their own licences." 24 74
 
 # --- Kilobyte Update ------------------------------------------------------
 
+# Megabyte: which one updates bring. True when another one was chosen.
+channel_panel() {
+    local now sel warn
+    now=$("$KB_LIB/kb-update" channel)
+    sel=$(kb_dialog --title " Update channel " --default-item "$now" --ok-label "Use" --cancel-label "Back" --menu \
+        "Which Megabyte this computer gets (now: $now).\n\nChanging it is at your own risk. Your files and settings stay, but make a backup first if you cannot do without this computer." 0 72 0 \
+        normal "Megabyte: programs like the Browser have real windows" \
+        nox    "Megabyte noX: the desktop alone, never on an X server" \
+        test   "Test versions: the newest things first, and their mistakes") || return 1
+    [ "$sel" != "$now" ] || return 1
+    case $sel in
+        test) warn="Test versions are tried out much less. Something may not work, or the desktop may not start at all.\n\nBack again: choose \"normal\" here. If the desktop does not start, take \"Undo the last update\" in the boot menu." ;;
+        nox)  warn="Without an X server the desktop needs less memory. Programs such as the Browser still open in windows, but more slowly." ;;
+        *)    warn="This is the Megabyte most people have. If you come from a test version, some things from it will be gone again." ;;
+    esac
+    kb_dialog --title " At your own risk " --defaultno --yes-label "Change" --no-label "Cancel" --yesno "$warn\n\nChange to \"$sel\"?" 0 66 || return 1
+    kb_sudo || return 1
+    if ! sudo "$KB_LIB/kb-update" channel "$sel" >/dev/null; then
+        kb_msg "Update channel" "\Z1It could not be changed.\Zn" 7 50
+        return 1
+    fi
+    rm -f "$KB_CONF/update-latest"
+    # (the same programs, only started in another way)
+    if [ "$sel$now" = noxnormal ] || [ "$sel$now" = normalnox ]; then
+        kb_msg "Update channel" "Done. Log out and in again (Programs > Log out) to use it." 8 56
+        return 1
+    fi
+}
+
 update_panel() {
     local old new changes n prev sel
     prev=$(cat /var/lib/kilobyte/previous/share/commit 2>/dev/null)
-    local name=Kilobyte
+    local name=Kilobyte items=()
     [ "$KB_VARIANT" != megabyte ] || name=Megabyte
-    if [ -n "$prev" ]; then
-        sel=$(kb_dialog --title " Kilobyte Update " --ok-label "Select" --cancel-label "Back" --menu \
-            "Installed: $(cut -c1-7 "$KB_SHARE/commit" 2>/dev/null)" 0 66 0 \
-            Check "Look for a newer $name" \
-            Undo  "Undo the last update (back to ${prev:0:7})") || return
+    items=(Check "Look for a newer $name")
+    [ "$name" != Megabyte ] || items+=(Channel "Normal, noX or test versions (now: $("$KB_LIB/kb-update" channel))")
+    [ -z "$prev" ] || items+=(Undo "Undo the last update (back to ${prev:0:7})")
+    if [ ${#items[@]} -gt 2 ]; then
+        sel=$(kb_dialog --title " $name Update " --ok-label "Select" --cancel-label "Back" --menu \
+            "Installed: $(cut -c1-7 "$KB_SHARE/commit" 2>/dev/null)" 0 72 0 "${items[@]}") || return
+        # (another channel: look at once what it has)
+        [ "$sel" != Channel ] || channel_panel || return
         if [ "$sel" = Undo ]; then
             kb_yesno "Kilobyte Update" "Go back to the $name from before the last update (${prev:0:7})?\n\nYour files and settings stay. Programs the update installed stay too." 10 66 || return
             kb_sudo || return

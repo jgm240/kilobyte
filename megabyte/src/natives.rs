@@ -139,6 +139,8 @@ pub trait Native {
     fn x_id(&self) -> u32 {
         0
     }
+    /// This folder goes away (a stick that is taken out): do not stay in it.
+    fn leave(&mut self, _: &Path) {}
     /// The folder or file it shows, to find it again.
     fn shows(&self) -> Option<PathBuf> {
         None
@@ -426,6 +428,8 @@ struct Files {
     asks: Vec<Ask>,
     work: Option<std::process::Child>,
     hidden: bool,
+    /// Room that is left where this folder is.
+    free: Option<u64>,
 }
 
 const SIDE: i32 = 124;
@@ -469,28 +473,33 @@ impl Files {
             asks: vec![],
             work: None,
             hidden: false,
+            free: None,
         };
         f.read();
         f
     }
 
-    fn places() -> Vec<(String, PathBuf, &'static str)> {
+    /// Name, where it is, its picture, and the drive it is, if it is one.
+    fn places() -> Vec<(String, PathBuf, &'static str, Option<crate::drives::Drive>)> {
         let h = home();
-        let mut v = vec![("Home".to_string(), h.clone(), "dir")];
+        let mut v = vec![("Home".to_string(), h.clone(), "dir", None)];
         for (n, k) in [("Desktop", "dir"), ("Documents", "file"), ("Pictures", "image"), ("Music", "audio"), ("Videos", "video"), ("Downloads", "dir")] {
             if h.join(n).is_dir() {
-                v.push((n.into(), h.join(n), k));
+                v.push((n.into(), h.join(n), k, None));
             }
         }
+        let drives = crate::drives::now();
+        v.extend(drives.iter().filter(|d| d.kind != "blank").map(|d| (d.name.clone(), if d.folder.is_empty() { d.dev.clone().into() } else { d.folder.clone().into() }, d.icon(), Some(d.clone()))));
         for d in ["/media", "/mnt"] {
             for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-                let full = std::fs::read_dir(e.path()).is_ok_and(|mut r| r.next().is_some());
-                if full {
-                    v.push((e.file_name().to_string_lossy().into_owned(), e.path(), "dir"));
+                // (the folders of sticks are in one of the user's: they are there already)
+                let full = std::fs::read_dir(e.path()).is_ok_and(|r| r.flatten().any(|f| !drives.iter().any(|d| Path::new(&d.folder) == f.path())));
+                if full && !drives.iter().any(|d| Path::new(&d.folder) == e.path()) {
+                    v.push((e.file_name().to_string_lossy().into_owned(), e.path(), "dir", None));
                 }
             }
         }
-        v.push(("Computer".into(), "/".into(), "dir"));
+        v.push(("Computer".into(), "/".into(), "dir", None));
         v
     }
 
@@ -499,6 +508,7 @@ impl Files {
         self.list.clear();
         self.error.clear();
         self.seen = std::fs::metadata(&self.dir).and_then(|m| m.modified()).ok();
+        self.free = sys::room(&self.dir);
         match std::fs::read_dir(&self.dir) {
             Err(e) => self.error = format!("This folder cannot be opened: {}", e),
             Ok(d) => {
@@ -676,6 +686,13 @@ impl Native for Files {
     fn shows(&self) -> Option<PathBuf> {
         Some(self.dir.clone())
     }
+    fn leave(&mut self, p: &Path) {
+        self.past.retain(|d| !d.starts_with(p));
+        if self.dir.starts_with(p) {
+            self.go(home());
+            self.past.retain(|d| !d.starts_with(p));
+        }
+    }
 
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         self.shown = Rect::new(SIDE, TOOLS, r.w - SIDE, r.h - TOOLS - 22);
@@ -692,13 +709,20 @@ impl Native for Files {
         c.text_fit(p.x + 8, p.y + 4, p.w - 16, &path, l.text);
         button(c, Rect::new(r.right() - 94, r.y + 5, 88, 24), "New folder", l, false);
         // places
-        for (i, (name, dir, icon)) in Files::places().iter().enumerate() {
+        for (i, (name, dir, icon, drive)) in Files::places().iter().enumerate() {
             let q = Rect::new(r.x + 5, r.y + TOOLS + 2 + i as i32 * 24, SIDE - 10, 22);
             if *dir == self.dir {
                 c.chip(q, l.accent);
             }
             icons::draw(c, q.x + 4, q.y + 3, 1, icon, "", "");
-            c.text_fit(q.x + 25, q.y + 3, q.w - 28, name, if *dir == self.dir { l.on_accent } else { l.text });
+            let ink = if *dir == self.dir { l.on_accent } else { l.text };
+            c.text_fit(q.x + 25, q.y + 3, q.w - if drive.is_some() { 46 } else { 28 }, name, ink);
+            if drive.is_some() {
+                // take it out: a triangle over a line
+                let (x, y) = (q.right() - 15, q.y + 6);
+                (0..5).for_each(|k| c.fill(Rect::new(x + 4 - k, y + k, 2 * k + 1, 1), ink));
+                c.fill(Rect::new(x, y + 7, 9, 2), ink);
+            }
         }
         // the files
         let v = self.shown.shift(r.x, r.y);
@@ -745,7 +769,13 @@ impl Native for Files {
                 }
                 s => format!("{} chosen", plural(s.len())),
             };
-            c.text_fit(b.x + 8, b.y + 3, b.w - 90, &t, l.dim);
+            c.text_fit(b.x + 8, b.y + 3, b.w - 130, &t, l.dim);
+            if self.work.is_none() {
+                if let Some(n) = self.free {
+                    let t = format!("{} free", size_text(n));
+                    c.text(b.right() - text_width(&t) - 8, b.y + 3, &t, l.dim);
+                }
+            }
             if self.work.is_some() {
                 c.text(b.right() - 80, b.y + 3, "Working…", l.accent);
             }
@@ -842,8 +872,11 @@ impl Native for Files {
                 _ => {}
             },
             Mouse::Down(1) => {
-                if let Some((_, d, _)) = Files::places().into_iter().nth(((y - TOOLS - 2) / 24) as usize) {
-                    self.go(d);
+                match Files::places().into_iter().nth(((y - TOOLS - 2) / 24) as usize) {
+                    Some((_, _, _, Some(d))) if x > SIDE - 24 => self.asks.push(Ask::Start(format!("Drive:eject:{}", d.dev))),
+                    Some((_, _, _, Some(d))) if d.folder.is_empty() => self.asks.push(Ask::Start(format!("Drive:open:{}", d.dev))),
+                    Some((_, d, ..)) => self.go(d),
+                    None => {}
                 }
             }
             Mouse::Wheel(n) => self.scroll(n * 16),

@@ -7,6 +7,7 @@ use crate::living;
 use crate::more;
 use crate::pets::{self, On, Pet, World};
 use crate::visit;
+use crate::drives::{self, Drive};
 use crate::form::Form;
 use crate::guest::{without, Guest, Info, Plan, Spot};
 use crate::x11::Id;
@@ -88,6 +89,11 @@ enum Job {
     Extra(Vec<App>),
     Status([String; 5]),
     Wall(String, Option<Picture>),
+    /// What is plugged in, and what the kernel said when that was found out.
+    Drives(String, Vec<Drive>),
+    /// What kind it is and where it is open, or why not.
+    Opened(Drive, Result<(String, String), String>),
+    Ejected(Drive, Result<(), String>),
 }
 
 /// What a click on the rail means.
@@ -306,6 +312,12 @@ pub struct Desk {
     /// The X server shows the pointer.
     pub no_pointer: bool,
     awaited: Vec<Awaited>,
+    drives_sign: String,
+    drives_busy: bool,
+    drives_seen: bool,
+    drives_next: Instant,
+    /// Sticks that are being taken out: when they go, that is no news.
+    let_go_of: Vec<String>,
 }
 
 fn clipboard_file() -> PathBuf {
@@ -388,6 +400,11 @@ impl Desk {
             on_x: false,
             no_pointer: false,
             awaited: vec![],
+            drives_sign: String::new(),
+            drives_busy: false,
+            drives_seen: false,
+            drives_next: Instant::now(),
+            let_go_of: vec![],
         };
         d.new_pets();
         d.make_wall();
@@ -682,6 +699,13 @@ impl Desk {
                 "Help" => return self.open_native("mb:help", Some(Path::new(rest))),
                 "file" => return self.open(Path::new(rest), false),
                 "Settings" => return self.settings_page(rest),
+                "Drive" => {
+                    return match rest.split_once(':') {
+                        Some(("open", d)) => self.open_drive(d),
+                        Some(("eject", d)) => self.eject_drive(d),
+                        _ => {}
+                    }
+                }
                 _ => {}
             }
         }
@@ -1239,7 +1263,7 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" => {}
+            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "on_x" | "plug" | "disc" => {}
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
                 tones::listen(&self.settings);
                 // (so that one hears what was chosen)
@@ -1465,16 +1489,6 @@ impl Desk {
         }
         if new[2] == "update" && old[2] != "update" {
             self.note_with("Update", "A newer Megabyte is ready.", 15, Some(("Have a look".into(), Do::Start("Settings:Update".into()))));
-        }
-        let list = |s: &str| s.split(';').filter(|u| !u.is_empty()).map(String::from).collect::<Vec<_>>();
-        let (was, is) = (list(&old[4]), list(&new[4]));
-        for u in is.iter().filter(|u| !was.contains(u)) {
-            tones::play("plug");
-            self.note_with("USB stick", &format!("{} was plugged in.", u), 15, Some(("Open".into(), Do::Start("USB".into()))));
-        }
-        for u in was.iter().filter(|u| !is.contains(u)) {
-            tones::play("unplug");
-            self.note("USB stick", &format!("{} was removed.", u), 6);
         }
     }
 
@@ -1970,6 +1984,9 @@ impl Desk {
                     self.hurt_all();
                 }
                 Job::Wall(..) => {}
+                Job::Drives(sign, v) => self.new_drives(sign, v),
+                Job::Opened(d, r) => self.drive_opened(d, r),
+                Job::Ejected(d, r) => self.drive_ejected(d, r),
             }
         }
         let now = Instant::now();
@@ -1987,6 +2004,10 @@ impl Desk {
         }
         if now >= self.status_next {
             self.ask_status();
+        }
+        if now >= self.drives_next {
+            self.drives_next = now + Duration::from_millis(1000);
+            self.watch_drives();
         }
         if now >= self.slow_next {
             self.slow_next = now + Duration::from_secs(2);
@@ -2015,6 +2036,10 @@ impl Desk {
             self.icons.sort_by_key(|i| (i.app.is_empty(), !i.dir, i.name.to_lowercase()));
             if self.settings.get("desk_icons", "1") == "1" {
                 let own = [("home", "My files", home()), ("trash", "Trash", crate::more::bin().join("files")), ("help", "Help", PathBuf::new())];
+                for d in drives::now().iter().rev() {
+                    let icon = DeskIcon { kind: "drive", name: d.name.clone(), path: PathBuf::from(&d.dev), dir: false, app: d.icon().into(), link: false };
+                    self.icons.insert(0, icon);
+                }
                 self.icons.splice(0..0, own.map(|(kind, name, path)| DeskIcon { kind, name: name.into(), path, dir: kind == "home", app: String::new(), link: false }));
             }
             self.icon_sel = None;
@@ -2699,4 +2724,5 @@ impl Drop for Desk {
 
 include!("around.rs");
 include!("guests.rs");
+include!("plugged.rs");
 include!("pops.rs");

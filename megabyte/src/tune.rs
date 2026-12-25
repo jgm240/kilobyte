@@ -66,6 +66,10 @@ pub const TABS: &[Tab] = &[
         row("snd_acts", "What you do", "Screenshots, the trash, copying, how loud it is", "1", Switch),
         row("snd_games", "Games", "Won, lost, a move, a point", "1", Switch),
     ] },
+    Tab { id: "Plugged", title: "Sticks and discs", help: "What happens when you plug one in", rows: &[
+        row("plug", "A stick or memory card", "Programs on it are never started by themselves", "open", Choice(&[("open", "Open it"), ("ask", "Ask me"), ("nothing", "Nothing")])),
+        row("disc", "A CD or DVD", "Music and films play, others are opened", "play", Choice(&[("play", "Play it"), ("ask", "Ask me"), ("nothing", "Nothing")])),
+    ] },
     Tab { id: "Clock", title: "Clock and calendar", help: "12 or 24 hours, the first day of the week", rows: &[
         row("clock12", "The clock", "In the dock, on the lock screen and in the screen saver", "0", Choice(&[("0", "24 hours"), ("1", "12 hours")])),
         row("seconds", "Seconds in the dock", "Time you can watch", "0", Switch),

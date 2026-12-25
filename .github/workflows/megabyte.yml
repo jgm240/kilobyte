@@ -1,11 +1,11 @@
 # Megabyte's desktop for Kilobyte Update: after a change to its source on the
-# megabyte branch, it is tested and compiled for 64-bit and 32-bit PCs and the
+# megabyte branch (or megabyte-test, the test channel), it is tested and compiled for 64-bit and 32-bit PCs and the
 # Raspberry Pi, and the programs are committed to megabyte/bin on the same branch. Until
 # then the updater asks to wait (megabyte/bin/source-id is not the source's).
 name: Megabyte
 on:
   push:
-    branches: [megabyte]
+    branches: [megabyte, megabyte-test]
     paths: ["megabyte/src/**", "megabyte/font/**", "megabyte/Cargo.toml", "tools/build-megabyte.sh", ".github/workflows/megabyte.yml"]
   workflow_dispatch:
 permissions:
@@ -51,7 +51,7 @@ jobs:
           retention-days: 7
   commit:
     needs: [compile, compile32]
-    if: github.ref == 'refs/heads/megabyte'
+    if: github.ref == 'refs/heads/megabyte' || github.ref == 'refs/heads/megabyte-test'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
           git diff --cached --quiet && exit 0
           git commit -q -m "Megabyte: the desktop, compiled (from $(git rev-parse --short HEAD))"
           for try in 1 2 3; do
-              git push -q origin HEAD:megabyte && exit 0
-              git pull -q --rebase --unshallow origin megabyte || git pull -q --rebase origin megabyte
+              git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0
+              git pull -q --rebase --unshallow origin "$GITHUB_REF_NAME" || git pull -q --rebase origin "$GITHUB_REF_NAME"
           done
           exit 1

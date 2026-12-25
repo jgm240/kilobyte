@@ -15,6 +15,7 @@ mod ask;
 mod calm;
 mod console;
 mod desk;
+mod drives;
 mod drm;
 mod easy;
 mod edit;
@@ -135,6 +136,7 @@ fn speed(n: i32) -> f32 {
 
 fn session() -> i32 {
     splash::end();
+    xserver::wait_for_the_last();
     // On an X server of its own, if there can be one; else on the screen itself.
     if xserver::wanted() {
         match xserver::start() {
