@@ -191,7 +191,14 @@ fn on_x(how: How, own: bool) -> i32 {
         eprintln!("megabyte: this is the noX edition: start it on a text console (Ctrl+Alt+F2), not on an X server");
         return NOT_HERE;
     }
-    let mut seat = match Seat::open(how) {
+    let since = Instant::now();
+    let mut seat = Seat::open(how);
+    // (its socket is there a moment before it listens)
+    while own && since.elapsed() < Duration::from_secs(10) && seat.as_ref().is_err_and(|e| matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound)) {
+        std::thread::sleep(Duration::from_millis(100));
+        seat = Seat::open(how);
+    }
+    let mut seat = match seat {
         Ok(s) => s,
         Err(e) => {
             eprintln!("megabyte: no X server: {}", e);

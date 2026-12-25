@@ -87,7 +87,7 @@ impl X {
     pub fn connect(n: u32, cookie: &[u8; 16]) -> io::Result<X> {
         let s = UnixStream::connect(format!("/tmp/.X11-unix/X{}", n))?;
         s.set_nonblocking(true)?;
-        let mut x = X::hello(File::from(OwnedFd::from(s)), Some(cookie))?;
+        let mut x = X::hello(File::from(OwnedFd::from(s)), Some(cookie), 3)?;
         x.manage()?;
         Ok(x)
     }
@@ -105,7 +105,7 @@ impl X {
             let _ = s.set_nodelay(true);
             s.into()
         };
-        let mut x = X::hello(File::from(s), cookie_for(n).as_ref())?;
+        let mut x = X::hello(File::from(s), cookie_for(n).as_ref(), 25)?;
         x.read_keys()?;
         x.me = x.id();
         let (me, root) = (x.me, x.root);
@@ -113,7 +113,9 @@ impl X {
         Ok(x)
     }
 
-    fn hello(s: File, cookie: Option<&[u8; 16]>) -> io::Result<X> {
+    /// (A server that has just been started takes a call at once, but answers
+    /// only when it has set up the screen: seconds, on a slow computer.)
+    fn hello(s: File, cookie: Option<&[u8; 16]>, patience: u64) -> io::Result<X> {
         let mut x = X {
             s,
             out: vec![],
@@ -148,7 +150,7 @@ impl X {
             None => x.out.extend([b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         }
         x.flush()?;
-        let end = Instant::now() + Duration::from_secs(3);
+        let end = Instant::now() + Duration::from_secs(patience);
         let hello = loop {
             x.fill()?;
             if x.buf.len() >= 8 {

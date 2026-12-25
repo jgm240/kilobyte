@@ -55,7 +55,9 @@ pub fn start() -> io::Result<Server> {
             s.end();
             return Err(io::Error::other(format!("it ended at once ({}), see ~/.cache/megabyte-x.log", e)));
         }
-        if std::os::unix::net::UnixStream::connect(&there).is_ok_and(|_| since.elapsed() > Duration::from_millis(200)) {
+        // (only look: whoever calls and hangs up again may be taken for its last
+        // program, and it would end)
+        if Path::new(&there).exists() {
             break;
         }
         if since.elapsed() > Duration::from_secs(20) {

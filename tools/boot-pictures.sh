@@ -67,7 +67,7 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     now() { echo $(($(date +%s) - start)); }
     keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
     words "ls /tmp/.X11-unix"; keys ret; sleep 0.5
-    words "tail -n 12 .cache/megabyte-x.log"; keys ret; sleep 1.5
+    words "tail -n 8 .cache/megabyte-x.log .cache/megabyte.log"; keys ret; sleep 1.5
     shot "$(now)"
     keys meta_l; sleep 1.5; words browser; sleep 1; keys ret; sleep 14
     shot "$(now)"; sleep 8; shot "$(now)"
