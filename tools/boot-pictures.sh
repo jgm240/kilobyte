@@ -101,7 +101,7 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     words "sudo apt-get -qq update; sudo apt-get -qq -y install icewm"; keys ret; sleep 50
     words "clear; /usr/lib/kilobyte/kb-session list"; keys ret; sleep 2; shot "$(now)"
     words "/usr/lib/kilobyte/kb-session next x11:icewm-session"; keys ret; sleep 1
-    words "systemd-run --user --on-active=30 /usr/lib/kilobyte/kb-session back"; keys ret; sleep 2
+    words "systemd-run --user --on-active=30 --timer-property=AccuracySec=1s /usr/lib/kilobyte/kb-session back"; keys ret; sleep 2
     words "megabyte --start Logout"; keys ret; sleep 14; shot "$(now)"; sleep 28; shot "$(now)"
     # The end of the session: the X server ends as well, the live system logs in
     # again and there is a new desktop.
