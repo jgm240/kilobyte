@@ -319,14 +319,20 @@ run under `kb-guard` are on a pseudo terminal and get no mouse there.
 
 Megabyte is Kilobyte with a desktop of real pixels: its own window system,
 written in Rust without other libraries (`megabyte/`), with a pixel font of its
-own. It draws on the framebuffer or through the graphics driver (KMS) and needs
-no X or Wayland (but can run on X).
+own.
 
-- **On an X server, too** (`megabyte/src/xseat.rs`): `megabyte --x` is a window on another desktop
-  (F11 fills the screen; `--x 1280x800`, `--x full`), or a session of its own where nobody else looks
-  after the windows (`/usr/share/xsessions/megabyte.desktop` for login managers). `megabyte` in a
-  terminal does the same. X programs keep their own small X server there as well.
-- **The noX edition** (`./build.sh --nox`): a desktop that only runs on the computer's own screen, never on an X server. X programs open in its windows all the same.
+- **It runs on an X server** that it starts on the console somebody logged in on
+  (`megabyte/src/xserver.rs`), and looks after the windows there
+  (`wm.rs`, `guest.rs`, `guests.rs`): Browser, LibreOffice, Wine and all other X programs have
+  windows like the desktop's own, and draw into the screen themselves. The desktop's picture is one
+  window; each program's lies in it, with holes where the desktop shows something above it.
+- **Without an X server** (none is installed, it does not start, the desktop had to be started again,
+  or it is switched off in Settings, Desktop and windows) it draws on the framebuffer or through the
+  graphics driver (KMS). Each X program then runs in an X server that draws into memory (Xvfb), and
+  the desktop shows its picture (`xapp.rs`).
+- **On another desktop** `megabyte --x` is a window (F11 fills the screen; `--x 1280x800`, `--x full`),
+  and for login managers there is `/usr/share/xsessions/megabyte.desktop`.
+- **The noX edition** (`./build.sh --nox`): always without an X server, on the computer's own screen. X programs open in its windows all the same.
 - **The icons of installed programs** (`megabyte/src/appicon.rs`): PNG, XPM and SVG (`vector.rs`) from
   the icon folders, and what an X window says about its icon.
 - **Programs with windows of their own:** Files, Editor, Spreadsheet (CSV, SC,
@@ -337,10 +343,7 @@ no X or Wayland (but can run on X).
   Podcasts, the Store...) does it with real forms: `kb_dialog` hands dialog's
   boxes to the desktop (`megabyte --dialog`). What is text by nature stays in a
   terminal window: the Terminal, BBSes, text adventures.
-- **Browser** is Firefox ESR in a window of the desktop, for the whole web. It
-  runs in an X server that draws into memory (Xvfb); the desktop is its window
-  manager (`megabyte/src/x11.rs`), shows the picture and shares the clipboard.
-  Other X programs (Open Program in X, Wine) are shown the same way.
+- **Browser** is Firefox ESR in a window of the desktop, for the whole web, with a profile of its own.
 - **Web** is small and quick: text, links, pictures and forms, without scripts
   or styles; the Browser is in its menu for pages that need more. **Email** uses the account of
   the email setup; accounts that sign in with a web browser (Outlook) open in

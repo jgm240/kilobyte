@@ -44,6 +44,11 @@ fn warm(p: u32, n: i32) -> u32 {
     (p & 0xff0000) | (g * kg >> 8) << 8 | (b * kb >> 8)
 }
 
+/// White as the night light has it.
+pub fn warmed(n: i32) -> u32 {
+    if n > 0 { warm(0xffffff, n) } else { 0xffffff }
+}
+
 /// Where the pixels go.
 enum Target {
     Map(Map),

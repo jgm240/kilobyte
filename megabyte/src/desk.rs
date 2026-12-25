@@ -7,7 +7,10 @@ use crate::living;
 use crate::more;
 use crate::pets::{self, On, Pet, World};
 use crate::visit;
+use crate::drives::{self, Drive};
 use crate::form::Form;
+use crate::guest::{without, Guest, Info, Plan, Spot};
+use crate::x11::Id;
 use crate::icons;
 use crate::json::Json;
 use crate::lock::Lock;
@@ -86,6 +89,11 @@ enum Job {
     Extra(Vec<App>),
     Status([String; 5]),
     Wall(String, Option<Picture>),
+    /// What is plugged in, and what the kernel said when that was found out.
+    Drives(String, Vec<Drive>),
+    /// What kind it is and where it is open, or why not.
+    Opened(Drive, Result<(String, String), String>),
+    Ejected(Drive, Result<(), String>),
 }
 
 /// What a click on the rail means.
@@ -299,6 +307,17 @@ pub struct Desk {
     shuffled: Instant,
     /// Kilobyte is really here (not a test on another computer).
     kilobyte: bool,
+    /// The desktop looks after the windows of an X server.
+    pub on_x: bool,
+    /// The X server shows the pointer.
+    pub no_pointer: bool,
+    awaited: Vec<Awaited>,
+    drives_sign: String,
+    drives_busy: bool,
+    drives_seen: bool,
+    drives_next: Instant,
+    /// Sticks that are being taken out: when they go, that is no news.
+    let_go_of: Vec<String>,
 }
 
 fn clipboard_file() -> PathBuf {
@@ -378,6 +397,14 @@ impl Desk {
             wants: vec![],
             dying: vec![],
             kilobyte: Path::new(LIB).is_dir(),
+            on_x: false,
+            no_pointer: false,
+            awaited: vec![],
+            drives_sign: String::new(),
+            drives_busy: false,
+            drives_seen: false,
+            drives_next: Instant::now(),
+            let_go_of: vec![],
         };
         d.new_pets();
         d.make_wall();
@@ -562,6 +589,22 @@ impl Desk {
             e("KB_WIN", id.to_string()),
             e("NCURSES_NO_UTF8_ACS", "1".into()),
         ]
+        .into_iter()
+        .chain(if self.on_x {
+            let dark = crate::look::is_dark(&self.look);
+            let mut v = vec![e("KB_X_DESK", "1".into()), e("XDG_CURRENT_DESKTOP", "Megabyte".into()), e("GTK_THEME", if dark { "Adwaita:dark" } else { "Adwaita" }.into())];
+            if self.scale > 1 {
+                v.extend([e("GDK_SCALE", self.scale.min(3).to_string()), e("QT_SCALE_FACTOR", self.scale.min(3).to_string())]);
+            }
+            // (LibreOffice takes its own old controls on a desktop it does not know)
+            if std::fs::read_dir("/usr/lib/libreoffice/program").is_ok_and(|mut d| d.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().contains("gtk3")))) {
+                v.push(e("SAL_USE_VCLPLUGIN", "gtk3".into()));
+            }
+            v
+        } else {
+            vec![]
+        })
+        .collect()
     }
 
     /// Where a new window of this inside size goes.
@@ -612,6 +655,9 @@ impl Desk {
     }
 
     fn open_native(&mut self, id: &str, path: Option<&Path>) {
+        if self.on_x && id == "mb:browser" && crate::xapp::has_browser() {
+            return self.browse(path);
+        }
         // One window each for those that show only one thing.
         let again = self.windows.iter().find(|w| {
             w.app == id
@@ -653,6 +699,13 @@ impl Desk {
                 "Help" => return self.open_native("mb:help", Some(Path::new(rest))),
                 "file" => return self.open(Path::new(rest), false),
                 "Settings" => return self.settings_page(rest),
+                "Drive" => {
+                    return match rest.split_once(':') {
+                        Some(("open", d)) => self.open_drive(d),
+                        Some(("eject", d)) => self.eject_drive(d),
+                        _ => {}
+                    }
+                }
                 _ => {}
             }
         }
@@ -676,6 +729,10 @@ impl Desk {
             "Lock" => return self.lock(None),
             "Saver" => return self.save_screen(None),
             _ => {}
+        }
+        if self.on_x && id.starts_with("Apt:") {
+            let id = id.to_string();
+            return self.run_x(&id, &name, &[format!("{}/kb-xrun", LIB), id[4..].to_string(), name.clone()]);
         }
         let argv = if self.kilobyte { vec!["/usr/bin/kilobyte".into(), "--app".into(), id.into()] } else { vec![std::env::var("SHELL").unwrap_or("/bin/sh".into())] };
         self.open_term(id, &name, &size, &argv, None);
@@ -1206,7 +1263,7 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" => {}
+            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "on_x" | "plug" | "disc" => {}
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
                 tones::listen(&self.settings);
                 // (so that one hears what was chosen)
@@ -1432,16 +1489,6 @@ impl Desk {
         }
         if new[2] == "update" && old[2] != "update" {
             self.note_with("Update", "A newer Megabyte is ready.", 15, Some(("Have a look".into(), Do::Start("Settings:Update".into()))));
-        }
-        let list = |s: &str| s.split(';').filter(|u| !u.is_empty()).map(String::from).collect::<Vec<_>>();
-        let (was, is) = (list(&old[4]), list(&new[4]));
-        for u in is.iter().filter(|u| !was.contains(u)) {
-            tones::play("plug");
-            self.note_with("USB stick", &format!("{} was plugged in.", u), 15, Some(("Open".into(), Do::Start("USB".into()))));
-        }
-        for u in was.iter().filter(|u| !is.contains(u)) {
-            tones::play("unplug");
-            self.note("USB stick", &format!("{} was removed.", u), 6);
         }
     }
 
@@ -1937,6 +1984,9 @@ impl Desk {
                     self.hurt_all();
                 }
                 Job::Wall(..) => {}
+                Job::Drives(sign, v) => self.new_drives(sign, v),
+                Job::Opened(d, r) => self.drive_opened(d, r),
+                Job::Ejected(d, r) => self.drive_ejected(d, r),
             }
         }
         let now = Instant::now();
@@ -1955,6 +2005,10 @@ impl Desk {
         if now >= self.status_next {
             self.ask_status();
         }
+        if now >= self.drives_next {
+            self.drives_next = now + Duration::from_millis(1000);
+            self.watch_drives();
+        }
         if now >= self.slow_next {
             self.slow_next = now + Duration::from_secs(2);
             if self.shuffled.elapsed() > Duration::from_secs(20) {
@@ -1963,6 +2017,7 @@ impl Desk {
             }
             self.read_desktop();
             self.idle();
+            self.x_wait();
             if self.kilobyte && self.settings.get("rewind", "1") == "1" {
                 crate::rewind::hourly();
             }
@@ -1981,6 +2036,10 @@ impl Desk {
             self.icons.sort_by_key(|i| (i.app.is_empty(), !i.dir, i.name.to_lowercase()));
             if self.settings.get("desk_icons", "1") == "1" {
                 let own = [("home", "My files", home()), ("trash", "Trash", crate::more::bin().join("files")), ("help", "Help", PathBuf::new())];
+                for d in drives::now().iter().rev() {
+                    let icon = DeskIcon { kind: "drive", name: d.name.clone(), path: PathBuf::from(&d.dev), dir: false, app: d.icon().into(), link: false };
+                    self.icons.insert(0, icon);
+                }
                 self.icons.splice(0..0, own.map(|(kind, name, path)| DeskIcon { kind, name: name.into(), path, dir: kind == "home", app: String::new(), link: false }));
             }
             self.icon_sel = None;
@@ -2644,6 +2703,7 @@ fn word_at(v: &TermView, at: (usize, usize)) -> ((usize, usize), (usize, usize))
 impl Drop for Desk {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.sock_path);
+        self.awaited.drain(..).for_each(|a| sys::end_group(a.child));
         for w in self.windows.drain(..).collect::<Vec<_>>() {
             if let Body::Term(t) = w.body {
                 self.put_away(*t);
@@ -2663,4 +2723,6 @@ impl Drop for Desk {
 }
 
 include!("around.rs");
+include!("guests.rs");
+include!("plugged.rs");
 include!("pops.rs");

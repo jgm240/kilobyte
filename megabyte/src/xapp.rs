@@ -115,15 +115,26 @@ fn address(p: &Path) -> String {
     s.into_owned()
 }
 
+/// The browser with a profile of its own, and perhaps a page.
+pub fn browser_command(page: Option<&Path>) -> Vec<String> {
+    let profile = new_profile();
+    let mut argv = vec![BROWSER.into(), "--profile".into(), profile.display().to_string()];
+    argv.extend(page.map(address));
+    argv
+}
+fn new_profile() -> PathBuf {
+    let profile = home().join(".local/share/megabyte/browser");
+    if !profile.is_dir() && has(BROWSER) {
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&profile);
+        let _ = std::fs::write(profile.join("user.js"), PROFILE);
+    }
+    profile
+}
+
 impl XApp {
     pub fn browser(page: Option<&Path>) -> XApp {
-        let profile = home().join(".local/share/megabyte/browser");
-        if !profile.is_dir() && has(BROWSER) {
-            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&profile);
-            let _ = std::fs::write(profile.join("user.js"), PROFILE);
-        }
-        let mut argv = vec![BROWSER.into(), "--profile".into(), profile.display().to_string()];
-        argv.extend(page.map(address));
+        let profile = new_profile();
+        let argv = browser_command(page);
         let mut a = XApp::new("Browser", argv);
         a.profile = Some(profile);
         if !has_browser() {

@@ -15,6 +15,21 @@ args=(-m 3072 -smp 2 -cdrom "$iso" -boot d -vga std -display none -monitor "unix
 if [ "$how" = uefi ]; then
     args+=(-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd)
 fi
+# (something to plug in while it runs)
+stick="" disc=""
+if [ "$how" = bios ] || [ "$how" = uefi ]; then
+    if command -v mcopy genisoimage mkfs.vfat >/dev/null; then
+        stick=$(mktemp) disc=$(mktemp) some=$(mktemp -d)
+        echo "Hello from the stick" > "$some/Letter.txt"; mkdir "$some/Photos"
+        printf ',,c\n' > "$some/parts"; truncate -s 40M "$stick"
+        /sbin/sfdisk -q --label dos "$stick" < "$some/parts"
+        mkfs.vfat -n HOLIDAY --offset 2048 "$stick" 38000 > /dev/null
+        mcopy -i "$stick@@1M" -s "$some/Letter.txt" "$some/Photos" ::
+        rm "$some/parts"; genisoimage -quiet -V OLD_FILES -r -o "$disc" "$some"
+    fi
+    args+=(-drive if=ide,index=3,media=cdrom,id=cd2)
+fi
+monitor() { echo "$1" | socat - "UNIX-CONNECT:$sock" > /dev/null || true; }
 run=qemu-system-x86_64 times="3 8 10 12 14 17 20 24 28 33 40 50 65 90"
 if [ "$how" = arm ] || [ "$how" = arm-disk ]; then
     # A 64-bit ARM computer with UEFI, from a stick or from the disk of
@@ -40,6 +55,59 @@ shot() { # shot SECONDS: the screen that long after the start
     echo "screendump $out/$how-$(printf %03d "$1").ppm" | socat - "UNIX-CONNECT:$sock" > /dev/null || true
 }
 for t in $times; do shot $t; done
+# Then somebody types: is the desktop on its X server, and does a program get a
+# window there? (US keyboard; ARM without an accelerator is too slow for it.)
+keys() { # keys NAME...: press keys, as QEMU calls them
+    local k
+    for k in "$@"; do
+        echo "sendkey $k" | socat - "UNIX-CONNECT:$sock" > /dev/null || true
+        sleep 0.12
+    done
+}
+words() { # words TEXT: type it (small and capital letters, digits, and /.- )
+    local i c
+    for ((i = 0; i < ${#1}; i++)); do
+        c=${1:i:1}
+        case $c in
+            [A-Z]) keys "shift-${c,,}" ;;
+            " ")   keys spc ;;
+            /)     keys slash ;;
+            .)     keys dot ;;
+            -)     keys minus ;;
+            _)     keys shift-minus ;;
+            \$)    keys shift-4 ;;
+            *)     keys "$c" ;;
+        esac
+    done
+}
+if [ "$how" = bios ] || [ "$how" = uefi ]; then
+    now() { echo $(($(date +%s) - start)); }
+    keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
+    words "ls /tmp/.X11-unix"; keys ret; sleep 0.5
+    words "tail -n 8 .cache/megabyte-x.log .cache/megabyte.log"; keys ret; sleep 1.5
+    shot "$(now)"
+    keys meta_l; sleep 1.5; words browser; sleep 1; keys ret; sleep 14
+    shot "$(now)"; sleep 8; shot "$(now)"
+    # The end of the session: the X server ends as well, the live system logs in
+    # again and there is a new desktop.
+    keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
+    words "kill \$KB_DESK_PID"; keys ret; sleep 14; shot "$(now)"
+    # A stick is plugged in, and pulled out again after it was let go; a disc.
+    if [ -n "$stick" ]; then
+        monitor "drive_add 0 if=none,id=stick,file=$stick,format=raw"
+        monitor "device_add usb-storage,drive=stick,id=stick1,removable=on"
+        sleep 9; shot "$(now)"
+        monitor "change cd2 $disc"
+        sleep 9; shot "$(now)"
+        keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
+        words "python3 /usr/lib/kilobyte/py/drives.py list"; keys ret; sleep 3
+        words "grep media /proc/mounts"; keys ret; sleep 1.5; shot "$(now)"
+        words "megabyte --start Drive"; keys shift-semicolon; words eject; keys shift-semicolon; words "/dev/sda1"; keys ret
+        sleep 5; shot "$(now)"
+    fi
+    # The desktop is killed: it comes back, and without the X server.
+    words "pkill -KILL megabyte"; keys ret; sleep 14; shot "$(now)"
+fi
 sleep 1
 for f in "$out/$how"-*.ppm; do
     ffmpeg -loglevel error -y -i "$f" "${f%.ppm}.png" && rm "$f"

@@ -45,6 +45,12 @@ screen_size() {
 # own X server.
 run_x() {
     local size
+    if [ -n "${KB_X_DESK:-}" ] && [ -n "${DISPLAY:-}" ]; then
+        # (each window of the program is one of the desktop's)
+        "$KB_LIB/kb-xwin" -t "Windows: $(basename "${1:-Desktop}")" "$(command -v wine)" "${@:-explorer}" && return 0
+        kb_msg "$T" "The program could not start.\n\nDetails are in ~/.cache/kilobyte-xwin.log." 9 60
+        return 1
+    fi
     if [ -n "${KILOBYTE_DESK:-}" ] && command -v Xvfb >/dev/null && command -v xdotool >/dev/null; then
         size=$("$KB_LIB/kb-xwin" --size)
         kb_info "Starting the program..."

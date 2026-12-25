@@ -29,6 +29,7 @@ extern "C" {
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
     fn setsid() -> c_int;
     fn killpg(pg: c_int, sig: c_int) -> c_int;
+    fn kill(pid: c_int, sig: c_int) -> c_int;
     fn tcgetpgrp(fd: c_int) -> c_int;
     fn tcflush(fd: c_int, which: c_int) -> c_int;
     fn signal(sig: c_int, handler: usize) -> usize;
@@ -36,6 +37,7 @@ extern "C" {
     fn write(fd: c_int, buf: *const c_void, n: usize) -> isize;
     fn read(fd: c_int, buf: *mut c_void, n: usize) -> isize;
     fn getuid() -> u32;
+    fn statvfs64(path: *const c_char, out: *mut c_void) -> c_int;
     fn umask(m: u32) -> u32;
     fn prctl(what: c_int, a: c_ulong, ...) -> c_int;
 }
@@ -309,6 +311,11 @@ pub fn end_group(mut c: Child) {
     });
 }
 
+/// SIGTERM.
+pub fn ask_to_end(c: &Child) {
+    unsafe { kill(c.id() as c_int, SIGTERM) };
+}
+
 /// Nobody waits for it; it is still cleared away when it ends.
 pub fn forget(mut c: Child) {
     std::thread::spawn(move || c.wait());
@@ -336,6 +343,18 @@ pub fn on_console(argv: &[String], cwd: Option<&str>, env: &[(String, String)], 
 pub fn open_rw(path: &str) -> io::Result<OwnedFd> {
     let p = CString::new(path)?;
     Ok(unsafe { OwnedFd::from_raw_fd(check(open(p.as_ptr(), O_RDWR | O_CLOEXEC | O_NONBLOCK | O_NOCTTY))?) })
+}
+
+/// Bytes that are left for files where this folder is.
+pub fn room(p: &std::path::Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let p = CString::new(p.as_os_str().as_bytes()).ok()?;
+    let mut b = [0u64; 32];
+    (unsafe { statvfs64(p.as_ptr(), b.as_mut_ptr() as *mut c_void) } == 0).then_some(())?;
+    // (its first two numbers are as long as a pointer: the size of a block, and
+    // that of the pieces that are counted; then all, free, and free for people)
+    let (piece, free) = if cfg!(target_pointer_width = "64") { (b[1], b[4]) } else { (b[0] >> 32, b[3]) };
+    piece.checked_mul(free)
 }
 
 pub fn open_ro(path: &str) -> io::Result<OwnedFd> {

@@ -78,6 +78,8 @@ pub struct X {
     damage: (u8, u8),
     fixes: (u8, u8),
     hurt: Id,
+    /// The kind of request it refused last.
+    no: u8,
 }
 
 impl X {
@@ -85,7 +87,7 @@ impl X {
     pub fn connect(n: u32, cookie: &[u8; 16]) -> io::Result<X> {
         let s = UnixStream::connect(format!("/tmp/.X11-unix/X{}", n))?;
         s.set_nonblocking(true)?;
-        let mut x = X::hello(File::from(OwnedFd::from(s)), Some(cookie))?;
+        let mut x = X::hello(File::from(OwnedFd::from(s)), Some(cookie), 3)?;
         x.manage()?;
         Ok(x)
     }
@@ -103,7 +105,7 @@ impl X {
             let _ = s.set_nodelay(true);
             s.into()
         };
-        let mut x = X::hello(File::from(s), cookie_for(n).as_ref())?;
+        let mut x = X::hello(File::from(s), cookie_for(n).as_ref(), 25)?;
         x.read_keys()?;
         x.me = x.id();
         let (me, root) = (x.me, x.root);
@@ -111,7 +113,9 @@ impl X {
         Ok(x)
     }
 
-    fn hello(s: File, cookie: Option<&[u8; 16]>) -> io::Result<X> {
+    /// (A server that has just been started takes a call at once, but answers
+    /// only when it has set up the screen: seconds, on a slow computer.)
+    fn hello(s: File, cookie: Option<&[u8; 16]>, patience: u64) -> io::Result<X> {
         let mut x = X {
             s,
             out: vec![],
@@ -132,6 +136,7 @@ impl X {
             damage: (0, 0),
             fixes: (0, 0),
             hurt: 0,
+            no: 0,
             depth: 24,
             bpp: 32,
         };
@@ -145,7 +150,7 @@ impl X {
             None => x.out.extend([b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         }
         x.flush()?;
-        let end = Instant::now() + Duration::from_secs(3);
+        let end = Instant::now() + Duration::from_secs(patience);
         let hello = loop {
             x.fill()?;
             if x.buf.len() >= 8 {
@@ -227,7 +232,7 @@ impl X {
     }
 
     // --- requests ---------------------------------------------------------------
-    fn raw(&mut self, op: u8, detail: u8, body: &[u8]) {
+    pub fn raw(&mut self, op: u8, detail: u8, body: &[u8]) {
         let body = padded(body);
         self.out.extend([op, detail]);
         self.out.extend(((1 + body.len() / 4) as u16).to_le_bytes());
@@ -279,7 +284,7 @@ impl X {
         (self.buf.len() >= n).then(|| self.buf.drain(..n).collect())
     }
     /// The answer to the request made last.
-    fn reply(&mut self) -> io::Result<Packet> {
+    pub fn reply(&mut self) -> io::Result<Packet> {
         self.flush()?;
         let end = Instant::now() + Duration::from_secs(3);
         loop {
@@ -289,7 +294,10 @@ impl X {
                     1 if u16_at(&p, 2) == self.seq => return Ok(p),
                     0 if u16_at(&p, 2) == self.seq => return Err(bad("the X server refused")),
                     // (errors about windows that have just gone)
-                    0 => complain(&p),
+                    0 => {
+                        self.no = p[10];
+                        complain(&p)
+                    }
                     1 => {}
                     _ => self.events.push_back(p),
                 }
@@ -297,7 +305,11 @@ impl X {
             self.wait(end)?;
         }
     }
-    fn extension(&mut self, name: &str) -> io::Result<(u8, u8)> {
+    /// Was the last thing it did not like a request of this kind?
+    pub fn refused(&mut self, op: u8) -> bool {
+        std::mem::take(&mut self.no) == op
+    }
+    pub fn extension(&mut self, name: &str) -> io::Result<(u8, u8)> {
         let mut b = vec![name.len() as u8, 0, 0, 0];
         b.extend(name.as_bytes());
         self.raw(98, 0, &b);
@@ -356,7 +368,11 @@ impl X {
             v.push(0);
         }
         self.request(12, 0, &v);
-        // (it is also told when nothing changed: some wait for that)
+        self.told(w, p);
+    }
+    /// Tell a program where its window is (also when nothing changed: some wait
+    /// for that).
+    pub fn told(&mut self, w: Id, p: [i32; 4]) {
         let mut e = vec![22u8, 0, 0, 0];
         e.extend(w.to_le_bytes());
         e.extend(w.to_le_bytes());
@@ -485,6 +501,24 @@ impl X {
     }
     pub fn button(&mut self, b: u8, down: bool) {
         self.fake(if down { 4 } else { 5 }, b, 0, 0);
+    }
+    /// No key ends the X server.
+    pub fn disarm(&mut self) {
+        const END: u32 = 0xfed5;
+        for i in 0..self.keymap.len() / self.per {
+            let row = &mut self.keymap[i * self.per..(i + 1) * self.per];
+            if row.contains(&END) {
+                let plain = row[0];
+                row.iter_mut().filter(|s| **s == END).for_each(|s| *s = plain);
+                let mut w = vec![u32::from_le_bytes([self.first_code + i as u8, self.per as u8, 0, 0])];
+                w.extend(&*row);
+                self.request(100, 1, &w);
+            }
+        }
+    }
+    /// All keys that mean this, with or without another one.
+    pub fn codes(&self, sym: u32) -> Vec<u8> {
+        self.keymap.chunks(self.per).enumerate().filter(|(_, c)| c.iter().take(2).any(|s| *s == sym)).map(|(i, _)| self.first_code + i as u8).collect()
     }
     /// The key code with this meaning, and whether it needs Shift.
     fn code(&mut self, sym: u32) -> Option<(u8, bool)> {

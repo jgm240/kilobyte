@@ -7,6 +7,7 @@ use crate::font::accented;
 use crate::gfx::Rect;
 use crate::keys::{Key, Mods, Sym, ALT, CTRL, SHIFT, SUPER};
 use crate::x11::{u16_at, u32_at, Id, X, ATOM};
+use crate::wm::Wm;
 use std::collections::VecDeque;
 use std::io;
 
@@ -21,7 +22,7 @@ pub enum How {
 
 pub struct Seat {
     pub x: X,
-    win: Id,
+    pub win: Id,
     gc: Id,
     pub screen: Screen,
     dead: Option<char>,
@@ -33,6 +34,8 @@ pub struct Seat {
     pub closed: bool,
     pub copied: Option<String>,
     pub clip: String,
+    /// The windows of the others, if they are ours to look after.
+    pub wm: Wm,
 }
 
 /// "host:3.1" -> host, display.
@@ -61,19 +64,11 @@ impl Seat {
         let (w, h) = (w.clamp(320, 16000), h.clamp(240, 16000));
         let win = x.id();
         // keys, buttons, the pointer, whether it is seen, its size, the focus
-        let mask = 1 | 2 | 4 | 8 | 0x40 | 0x8000 | 0x20000 | 0x200000;
+        let mask = 1 | 2 | 4 | 8 | 0x20 | 0x40 | 0x8000 | 0x20000 | 0x200000;
         let r = x.root;
         x.request(1, 0, &[win, r, 0, w as u32 | (h as u32) << 16, 1 << 16, 0, 2 | 0x800, 0, mask]);
         let gc = x.id();
         x.request(55, 0, &[gc, win, 0]);
-        // the desktop draws its own pointer: the server's is empty
-        let (dot, cur) = (x.id(), x.id());
-        x.request(53, 1, &[dot, win, 1 | 1 << 16]);
-        let g1 = x.id();
-        x.request(55, 0, &[g1, dot, 4, 0]);
-        x.request(70, 0, &[dot, g1, 0, 1 | 1 << 16]);
-        x.request(93, 0, &[cur, dot, dot, 0, 0, 0, 0]);
-        x.request(2, 0, &[win, 0x4000, cur]);
         let (utf8, title) = (x.atom("UTF8_STRING")?, x.atom("_NET_WM_NAME")?);
         x.set_text(win, title, utf8, b"Megabyte");
         x.set_text(win, 39, 31, b"Megabyte"); // WM_NAME, STRING
@@ -92,7 +87,11 @@ impl Seat {
         }
         x.flush()?;
         let bpp = x.bpp as usize;
-        Ok(Seat { x, win, gc, screen: Screen::memory(w, h, bpp), dead: None, held: vec![], full, resized: None, closed: false, copied: None, clip: String::new() })
+        let mut s = Seat { x, win, gc, screen: Screen::memory(w, h, bpp), dead: None, held: vec![], full, resized: None, closed: false, copied: None, clip: String::new(), wm: Wm::default() };
+        if alone && full {
+            s.look_after()?;
+        }
+        Ok(s)
     }
 
     /// Send what was drawn.
@@ -122,6 +121,9 @@ impl Seat {
 
     /// F11 or Ctrl+Alt+Enter: the whole screen, and back.
     fn toggle_full(&mut self) -> io::Result<()> {
+        if self.wm.on {
+            return Ok(());
+        }
         self.full = !self.full;
         let f = self.x.atom("_NET_WM_STATE_FULLSCREEN")?;
         let (win, on) = (self.win, self.full as u32);
@@ -133,6 +135,9 @@ impl Seat {
         let mut out = vec![];
         let mut q: VecDeque<Vec<u8>> = self.x.packets()?.into();
         while let Some(p) = q.pop_front() {
+            if self.wm_event(&p)? {
+                continue;
+            }
             let (code, when, state) = (p[1], u32_at(&p, 4), u16_at(&p, 28));
             let at = (u16_at(&p, 24) as i16 as i32 / self.screen.scale, u16_at(&p, 26) as i16 as i32 / self.screen.scale);
             match p[0] & 0x7f {
@@ -171,6 +176,10 @@ impl Seat {
                         out.push(Input::Move(at.0, at.1));
                     }
                 }
+                // (the pointer goes to a program's window)
+                8 => out.push(Input::Move(at.0, at.1)),
+                // (a key of ours that was pressed there is no change)
+                9 | 10 if matches!(p[8], 1 | 2) => {}
                 9 => self.x.ask_clip()?,
                 10 => {
                     self.held.clear();
@@ -200,7 +209,12 @@ impl Seat {
                         self.copied = Some(t);
                     }
                 }
-                34 => self.x.read_keys()?,
+                34 => {
+                    self.x.read_keys()?;
+                    if self.wm.on {
+                        self.grab_keys();
+                    }
+                }
                 _ => {}
             }
         }

@@ -4,6 +4,9 @@
 #   kb-update check     print "INSTALLED LATEST" commit ids (any user)
 #   kb-update changes   list the changes between them, one per line (any user)
 #   kb-update apply SHA install that commit (root; run through kb-root)
+#   kb-update channel [normal|nox|test]
+#                       which Megabyte this is, or shall be from the next
+#                       update on (changing it needs root)
 #   kb-update undo      go back to the Kilobyte from before the last update
 #                       (root; also done at start-up with "kilobyte.undo" on
 #                       the kernel command line, a boot menu entry)
@@ -31,13 +34,37 @@ BRANCH=main
 NAME=Kilobyte
 if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ]; then
     NAME=Megabyte BRANCH=${MEGABYTE_BRANCH:-megabyte}
+    if [ "$(cat /etc/kilobyte/channel 2>/dev/null)" = test ]; then
+        NAME="Megabyte (test version)" USUAL=$BRANCH BRANCH=${MEGABYTE_TEST_BRANCH:-megabyte-test}
+    fi
 fi
 API="https://api.github.com/repos/$REPO"
 
 installed() { cat "$SHARE/commit" 2>/dev/null || echo unknown; }
 
 latest() {
-    curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "$API/commits/$BRANCH"
+    curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "$API/commits/$BRANCH" && return 0
+    # (22: GitHub answers, but there are no test versions just now: the usual ones)
+    [ $? -eq 22 ] && [ -n "${USUAL:-}" ] || return 1
+    curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "$API/commits/$USUAL"
+}
+
+# Which Megabyte updates bring: normal, nox (the desktop never on an X server)
+# or test. The new one comes with the next update.
+cmd_channel() {
+    local now=normal
+    [ ! -e /etc/kilobyte/nox ] || now=nox
+    [ "$(cat /etc/kilobyte/channel 2>/dev/null)" != test ] || now=test
+    [ -n "${1:-}" ] || { echo "$now"; return 0; }
+    [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] || { echo "kb-update: only Megabyte has channels" >&2; exit 1; }
+    [ "$(id -u)" -eq 0 ] || { echo "kb-update: channel needs root" >&2; exit 1; }
+    case $1 in normal | nox | test) ;; *) echo "usage: kb-update channel [normal | nox | test]" >&2; exit 2 ;; esac
+    rm -f /etc/kilobyte/nox /etc/kilobyte/channel
+    case $1 in
+        nox)  : > /etc/kilobyte/nox; rm -f /usr/share/xsessions/megabyte.desktop ;;
+        test) echo test > /etc/kilobyte/channel ;;
+    esac
+    echo "$1"
 }
 
 cmd_check() {
@@ -391,5 +418,6 @@ case "${1:-}" in
     apply)   cmd_apply "${2:-}" ;;
     apply-from) cmd_apply_from "${2:-}" "${3:-}" ;;
     undo)    cmd_undo ;;
-    *) echo "usage: kb-update check | changes | apply COMMIT-ID | undo" >&2; exit 2 ;;
+    channel) cmd_channel "${2:-}" ;;
+    *) echo "usage: kb-update check | changes | apply COMMIT-ID | undo | channel [normal | nox | test]" >&2; exit 2 ;;
 esac

@@ -20,6 +20,26 @@ usb_disk_of() {
     echo "$disk"
 }
 
+# A disc in a CD or DVD drive, but not the one the system runs from.
+disc_of() {
+    case $1 in /dev/sr[0-9] | /dev/sr[0-9][0-9]) ;; *) echo "not a disc drive: $1" >&2; return 1 ;; esac
+    [ -b "$1" ] || { echo "no such drive: $1" >&2; return 1; }
+    if [ "$(findmnt -no SOURCE /run/live/medium 2>/dev/null)" = "$1" ]; then
+        echo "that disc holds the running system" >&2; return 1
+    fi
+}
+
+# Where to open a stick or disc: /media/USER/ITS-NAME. The name comes from the
+# stick, so nothing in it may lead elsewhere, and no two share a folder.
+folder_for() {
+    label=$(lsblk -dno LABEL "$1" | head -n 1 | tr -cd 'A-Za-z0-9._ -' | sed 's/^[. -]*//; s/ *$//')
+    base="/media/$user/${label:-$(basename "$1")}" mnt="" n=2
+    mnt=$base
+    while mountpoint -q "$mnt"; do mnt="$base $n" n=$((n + 1)); done
+    mkdir -p "$mnt"
+    printf '%s\n' "$mnt"
+}
+
 wifi_ifaces() {
     for d in /sys/class/net/*/wireless; do
         [ -d "$d" ] && basename "$(dirname "$d")"
@@ -48,7 +68,7 @@ case "${1:-} ${2:-}" in
     "sounds off") mkdir -p /etc/kilobyte; : > /etc/kilobyte/sounds-off ;;
     light\ [0-9]*)
         # the brightness of a laptop's screen, in percent (never quite dark)
-        n=${2//[^0-9]/}
+        n=$(printf '%s' "$2" | tr -cd 0-9)
         [ "${n:-0}" -ge 3 ] && [ "$n" -le 100 ] || exit 2
         for d in /sys/class/backlight/*; do
             [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
@@ -58,15 +78,15 @@ case "${1:-} ${2:-}" in
     "post off")   mkdir -p /etc/kilobyte; : > /etc/kilobyte/post-off ;;
     "usb mount")
         dev=${3:-}; usb_disk_of "$dev" >/dev/null
-        label=$(lsblk -no LABEL "$dev" | head -n 1 | tr -cd 'A-Za-z0-9._ -')
-        mnt="/media/$user/${label:-$(basename "$dev")}"
-        mkdir -p "$mnt"
+        [ -n "$user" ] || { echo "run through sudo as the user" >&2; exit 1; }
+        mnt=$(folder_for "$dev")
         uid=$(id -u "$user") gid=$(id -g "$user")
+        # (nosuid, nodev: nothing on a stick may have more rights than its user)
         case $(lsblk -no FSTYPE "$dev" | head -n 1) in
-            vfat | exfat) mount -o "uid=$uid,gid=$gid,umask=022,flush" "$dev" "$mnt" ;;
-            ntfs)         mount -t ntfs3 -o "uid=$uid,gid=$gid,umask=022" "$dev" "$mnt" ;;
-            *)            mount "$dev" "$mnt" ;;
-        esac
+            vfat | exfat) mount -o "nosuid,nodev,uid=$uid,gid=$gid,umask=022,flush" "$dev" "$mnt" ;;
+            ntfs)         mount -t ntfs3 -o "nosuid,nodev,uid=$uid,gid=$gid,umask=022" "$dev" "$mnt" ;;
+            *)            mount -o nosuid,nodev "$dev" "$mnt" ;;
+        esac || { rmdir "$mnt" 2>/dev/null; echo "it could not be opened (is it damaged?)" >&2; exit 1; }
         echo "$mnt"
         ;;
     "usb eject")
@@ -78,6 +98,29 @@ case "${1:-} ${2:-}" in
             rmdir "$mountpoint" 2>/dev/null || true
         done
         echo 1 > "/sys/block/$disk/device/delete"
+        ;;
+    "usb gone")
+        # Sticks that were pulled out while they were open: their folders go.
+        for mnt in /media/"$user"/*; do
+            src=$(findmnt -nfo SOURCE -M "$mnt" 2>/dev/null) || continue
+            case $src in /dev/*) [ -b "$src" ] || { umount -l "$mnt" && rmdir "$mnt" 2>/dev/null; } ;; esac
+        done ;;
+    "disc mount")
+        [ -n "$user" ] || { echo "run through sudo as the user" >&2; exit 1; }
+        disc_of "${3:-}"
+        mnt=$(folder_for "$3")
+        mount -t iso9660,udf -o "ro,nosuid,nodev,uid=$(id -u "$user"),gid=$(id -g "$user")" "$3" "$mnt" 2>/dev/null ||
+            mount -t udf,iso9660 -o ro,nosuid,nodev "$3" "$mnt" 2>/dev/null ||
+            { rmdir "$mnt" 2>/dev/null; echo "the disc could not be read" >&2; exit 1; }
+        echo "$mnt"
+        ;;
+    "disc eject")
+        disc_of "${3:-}"
+        while findmnt -n -S "$3" >/dev/null; do
+            umount "$3" 2>/dev/null || { echo "it is still in use" >&2; exit 1; }
+        done
+        rmdir /media/"$user"/* 2>/dev/null || true          # (only empty ones go)
+        eject "$3" 2>/dev/null || { echo "the drive did not open" >&2; exit 1; }
         ;;
     "usb format")
         disk=$(usb_disk_of "${3:-}")

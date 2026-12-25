@@ -31,6 +31,15 @@ done
 [ $# -gt 0 ] || { echo "usage: kb-xwin [-s WIDTHxHEIGHT] [-t TITLE] PROGRAM [ARGUMENTS...]" >&2; exit 2; }
 title=${title:-$(basename "$1")}
 
+# Megabyte's desktop on an X server: the program has windows there like all others.
+if [ -n "${KB_X_DESK:-}" ] && [ -n "${DISPLAY:-}" ]; then
+    mkdir -p "$(dirname "$LOG")"
+    export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11
+    unset WAYLAND_DISPLAY
+    printf '\n  %s has a window of its own.\n  This one closes with it.\n' "$title"
+    exec "$@" < /dev/null >> "$LOG" 2>&1
+fi
+
 # Megabyte's desktop shows it itself, in this window, and faster.
 if [ -n "${KB_MEGABYTE:-}" ] && [ -n "${KB_WIN:-}" ] && [ -x /usr/bin/megabyte ]; then
     how=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/kb-xwin.XXXXXX")

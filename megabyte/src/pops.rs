@@ -728,6 +728,12 @@ impl Desk {
                 // (it opens when the button goes up, or else it could not be dragged)
                 self.drag = i.map(|i| Drag::Icon { i, from: (x, y), started: false });
             }
+            (1, "drive") if twice => self.start(&format!("Drive:open:{}", p.display())),
+            (3, "drive") => {
+                let mut v = vec![("Open".to_string(), Do::Start(format!("Drive:open:{}", p.display()))), ("Take out".to_string(), Do::Start(format!("Drive:eject:{}", p.display())))];
+                v.push(if k.app == "Disc" { start("Disc Player", "Disc") } else { start("Format or back up…", "USB") });
+                self.open_menu(v, x, y);
+            }
             (1, "home") if twice => self.start("mb:files"),
             (1, "trash") if twice => self.start("mb:trash"),
             (1, "help") if twice => self.start("mb:help"),
@@ -885,7 +891,7 @@ impl Desk {
             }
             let art = match k.kind { "home" => "Files", "trash" => "Trash", "help" => "Help", _ => icons::file_kind(&k.name, k.dir) };
             let a = self.app(&k.app).or_else(|| self.extra.iter().find(|a| a.id == k.app));
-            let (art, sign, cat) = if k.app.is_empty() { (art, "", "") } else { (k.app.as_str(), a.map_or("?", |a| &a.sign), a.map_or("more", |a| &a.cat)) };
+            let (art, sign, cat) = if k.kind == "drive" { (k.app.as_str(), "", "") } else if k.app.is_empty() { (art, "", "") } else { (k.app.as_str(), a.map_or("?", |a| &a.sign), a.map_or("more", |a| &a.cat)) };
             if k.kind == "trash" && self.trash_full {
                 icons::draw(c, r.x + r.w / 2 - 10, r.y - 3, 1, "file", "", "");
             }
@@ -1052,17 +1058,30 @@ impl Desk {
 
     /// What the thing under the pointer is called, and what it does.
     fn draw_tip(&self, c: &mut Canvas, l: &Look) {
-        if let Some((id, p)) = self.hover_part {
-            let Some(w) = self.windows.iter().find(|w| w.id == id) else { return };
-            let t = match p { Part::Close => "Close", Part::Max if w.restore.is_some() => "As large as before", Part::Max => "As large as the screen", Part::Min => "Put away (it stays in the dock)", _ => return };
-            let n = text_width(t) + 18;
-            let b = Rect::new((w.rect.right() - n - 4).max(0), w.rect.y + FRAME.1 + 4, n, 24);
+        let Some((b, t, more)) = self.tip() else { return };
+        if self.hover_part.is_some() {
             c.chip_line(b, l.line, l.accent);
-            c.text(b.x + 9, b.y + 4, t, l.on_accent);
+            c.text(b.x + 9, b.y + 4, &t, l.on_accent);
             return;
         }
-        let Some(hit) = self.hover_rail.as_ref().filter(|_| self.set_on("dock_tips")) else { return };
-        let Some((r, _)) = self.rail().into_iter().find(|(_, h)| h == hit) else { return };
+        c.chip_line(b, l.line, l.panel);
+        c.fill(Rect::new(b.x + 1, b.y + corner(b).max(3), 3, b.h - 2 * corner(b).max(3)), l.accent);
+        c.text(b.x + 11, b.y + 4, &t, l.text);
+        c.text(b.x + 11, b.y + 21, &more, l.dim);
+    }
+    fn tip_rect(&self) -> Option<Rect> {
+        self.tip().filter(|_| self.pop.is_none()).map(|t| t.0)
+    }
+    /// The words beside what the pointer rests on: where, and which.
+    fn tip(&self) -> Option<(Rect, String, String)> {
+        if let Some((id, p)) = self.hover_part {
+            let w = self.windows.iter().find(|w| w.id == id)?;
+            let t = match p { Part::Close => "Close", Part::Max if w.restore.is_some() => "As large as before", Part::Max => "As large as the screen", Part::Min => "Put away (it stays in the dock)", _ => return None };
+            let n = text_width(t) + 18;
+            return Some((Rect::new((w.rect.right() - n - 4).max(0), w.rect.y + FRAME.1 + 4, n, 24), t.into(), String::new()));
+        }
+        let hit = self.hover_rail.as_ref().filter(|_| self.set_on("dock_tips"))?;
+        let (r, _) = self.rail().into_iter().find(|(_, h)| h == hit)?;
         let (t, more) = match hit {
             Hit::Programs => ("Programs".to_string(), "Everything this computer can do".to_string()),
             Hit::App(a) => match self.app(a) {
@@ -1080,10 +1099,7 @@ impl Desk {
         let w = text_width(&t).max(text_width(&more)) + 20;
         let h = if more.is_empty() { 24 } else { 42 };
         let b = self.beside(if self.upright() { Rect::new(r.x, r.y + (r.h - h) / 2, w, h) } else { Rect::new(r.x + (r.w - w) / 2, r.y, w, h) }, w, h);
-        c.chip_line(b, l.line, l.panel);
-        c.fill(Rect::new(b.x + 1, b.y + corner(b).max(3), 3, b.h - 2 * corner(b).max(3)), l.accent);
-        c.text(b.x + 11, b.y + 4, &t, l.text);
-        c.text(b.x + 11, b.y + 21, &more, l.dim);
+        Some((b, t, more))
     }
 
     fn draw_pop(&self, c: &mut Canvas, r: Rect, l: &Look) {
@@ -1100,10 +1116,11 @@ impl Desk {
                 }
             }
             Some(Pop::Quick) => {
-                let [net, bat, up, vol, usb] = &self.status;
+                let [net, bat, up, vol, _] = &self.status;
+                let plugged = drives::now().iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(", ");
                 let say = |s: &str, or: &str| if s.is_empty() { or.to_string() } else { s.to_string() };
                 let mut y = r.y + 12;
-                for (name, v) in [("Network", say(net, "Not connected")), ("Battery", say(bat.trim_end_matches('+'), "None") + if bat.ends_with('+') { ", charging" } else { "" }), ("USB sticks", say(&usb.replace(';', ", "), "None"))] {
+                for (name, v) in [("Network", say(net, "Not connected")), ("Battery", say(bat.trim_end_matches('+'), "None") + if bat.ends_with('+') { ", charging" } else { "" }), ("Plugged in", say(&plugged, "Nothing"))] {
                     c.text(r.x + 14, y, name, l.dim);
                     c.text_fit(r.x + 104, y, r.w - 118, &v, l.text);
                     y += 22;
@@ -1271,6 +1288,27 @@ impl Desk {
         self.settings.int("pointer", 1).clamp(1, 5)
     }
 
+    /// The pointer for an X server: its size, the point that counts, and its
+    /// dots (light ones are true). None: there is none to be seen.
+    pub fn x_pointer(&self) -> Option<(i32, i32, (i32, i32), Vec<(i32, i32, bool)>)> {
+        if self.saver.is_some() || self.lock.is_some() {
+            return None;
+        }
+        let (shape, n) = (self.shape(), self.pointer_size() * self.scale.max(1));
+        let art = [ARROW, WIDE, WIDE, SLOPE, SLOPE][shape as usize];
+        let (w, h) = (art.lines().map(str::len).max().unwrap_or(1) as i32, art.lines().count() as i32);
+        let (tw, th) = if shape == 2 { (h, w) } else { (w, h) };
+        let mut dots = vec![];
+        for (j, row) in art.lines().enumerate() {
+            for (i, ch) in row.bytes().enumerate().filter(|(_, b)| *b != b' ') {
+                let (i, j) = (i as i32, j as i32);
+                let (i, j) = match shape { 2 => (j, i), 4 => (w - 1 - i, j), _ => (i, j) };
+                dots.push((i * n, j * n, ch != b'#'));
+            }
+        }
+        Some((n, tw.max(th) * n, if shape == 0 { (0, 0) } else { (tw * n / 2, th * n / 2) }, dots))
+    }
+
     /// Draw the pointer on `c`; gives the place it takes.
     fn draw_pointer(&self, c: &mut Canvas, shape: u8) -> Rect {
         let art = [ARROW, WIDE, WIDE, SLOPE, SLOPE][shape as usize];
@@ -1300,7 +1338,7 @@ impl Desk {
         let n = 20 * self.pointer_size();
         let near = Rect::new(self.pointer.0 - n, self.pointer.1 - n, 2 * n, 2 * n).and(self.all());
         let under: Vec<Color> = (near.y..near.bottom()).flat_map(|y| (y * c.w + near.x) as usize..(y * c.w + near.right()) as usize).map(|i| c.px[i]).collect();
-        let now = if hide { Rect::default() } else { self.draw_pointer(&mut c, shape) };
+        let now = if hide || self.no_pointer { Rect::default() } else { self.draw_pointer(&mut c, shape) };
         if (now, shape) != self.shown {
             todo.push(self.shown.0);
             todo.push(now);
@@ -1546,6 +1584,128 @@ mod tests {
         d.input(Input::Move(r.right() + 40, r.bottom() + 25));
         d.input(Input::Button(1, false));
         assert_eq!((d.windows[0].rect.w, d.windows[0].rect.h), (r.w + 41, r.h + 26));
+    }
+
+    #[test]
+    fn sticks_and_discs_come_and_go() {
+        let (mut d, _one) = desk(1024, 768);
+        let dir = home().join("stick");
+        std::fs::create_dir_all(&dir).unwrap();
+        let there = |kind: &str, dev: &str, name: &str, folder: &Path| Drive { kind: kind.into(), dev: dev.into(), name: name.into(), bytes: 9, folder: folder.display().to_string() };
+        let (old, stick) = (there("stick", "/dev/sda1", "OLD", Path::new("")), there("stick", "/dev/sdb1", "HOLIDAY", Path::new("")));
+        // what is there at the start is only shown
+        d.new_drives("1".into(), vec![old.clone()]);
+        d.read_desktop();
+        assert!(d.notes.is_empty() && d.icons.iter().any(|k| k.name == "OLD" && k.kind == "drive"));
+        // one that comes later is asked about, if somebody wants that
+        d.settings.set("plug", "ask");
+        d.new_drives("2".into(), vec![old.clone(), stick.clone()]);
+        assert!(matches!(&d.notes.last().unwrap().act, Some((_, Do::Start(s))) if s == "Drive:open:/dev/sdb1"));
+        // (nothing opens behind the lock screen)
+        d.settings.set("plug", "open");
+        d.notes.clear();
+        d.lock(None);
+        d.new_drives("3".into(), vec![old.clone()]);
+        d.new_drives("4".into(), vec![old.clone(), stick.clone()]);
+        assert!(d.windows.is_empty() && d.notes.last().is_some_and(|n| n.act.is_some()));
+        d.lock = None;
+        // open: a window, and how to get it out again
+        d.notes.clear();
+        d.drive_opened(stick.clone(), Ok(("stick".into(), dir.display().to_string())));
+        assert_eq!(d.windows.last().map(|w| w.title.as_str()), Some("stick"));
+        assert!(matches!(&d.notes.last().unwrap().act, Some((_, Do::Start(s))) if s == "Drive:eject:/dev/sdb1"));
+        let open = Drive { folder: dir.display().to_string(), ..stick.clone() };
+        d.new_drives("5".into(), vec![old.clone(), open.clone()]);
+        // pulled out while open: the window goes elsewhere, and somebody says so
+        d.notes.clear();
+        d.new_drives("6".into(), vec![old.clone()]);
+        d.tick();
+        assert!(d.notes.iter().any(|n| n.lines.join(" ").contains("Take out")));
+        assert!(d.windows.iter().all(|w| w.title != "stick"));
+        // taken out as it should be: only that it can go now
+        d.new_drives("7".into(), vec![old.clone(), open.clone()]);
+        d.let_go_of.push("/dev/sdb".into());
+        d.notes.clear();
+        d.drive_ejected(open.clone(), Ok(()));
+        d.new_drives("8".into(), vec![old.clone()]);
+        assert_eq!(d.notes.len(), 1);
+        assert!(d.notes[0].lines[0].contains("unplug") && d.let_go_of.is_empty());
+        d.drive_ejected(open, Err("Still used by soffice.".into()));
+        assert!(d.notes[0].lines.join(" ").contains("soffice"));
+        // a CD plays, but not if nobody wants it
+        d.windows.clear();
+        d.settings.set("disc", "nothing");
+        let cd = there("audio", "/dev/sr0", "Audio CD", Path::new(""));
+        d.new_drives("9".into(), vec![cd.clone()]);
+        assert!(d.windows.is_empty());
+        d.settings.set("disc", "play");
+        d.new_drives("10".into(), vec![]);
+        d.new_drives("11".into(), vec![cd]);
+        assert_eq!(d.windows.last().map(|w| w.app.as_str()), Some("mb:music"));
+        d.new_drives("12".into(), vec![]);
+        assert!(d.windows.is_empty());
+        drives::set(vec![]);
+    }
+
+    #[test]
+    fn windows_of_x_programs_are_like_all_others() {
+        let (mut d, _one) = desk(1024, 768);
+        d.on_x = true;
+        let info = |id, owner| Info { id, owner, title: format!("Number {}", id), class: "Thing".into(), size: (400, 300), ..Info::default() };
+        d.x_new(info(7, 0));
+        d.x_new(info(7, 0));
+        assert_eq!((d.windows.len(), d.windows[0].title.as_str(), d.windows[0].app.as_str()), (1, "Number 7", "Apt:thing"));
+        let area = |p: &Plan, id: Id| p.spots.iter().find(|s| s.id == id).map_or(0, |s| s.seen.iter().map(|r| r.w * r.h).sum::<i32>());
+        let p = d.x_plan();
+        assert_eq!((p.focus, p.spots[0].at.w, p.spots[0].at.h), (Some(7), 400, 300));
+        let whole = area(&p, 7);
+        assert!((119_900..=120_000).contains(&whole), "{}", whole);
+        // a dialog lies in the middle of its window, and covers a part of it
+        d.x_new(Info { size: (100, 60), ..info(8, 7) });
+        let (a, b) = (d.windows[0].rect, d.windows[1].rect);
+        assert!((a.x + a.w / 2 - b.x - b.w / 2).abs() < 2 && (a.y + a.h / 2 - b.y - b.h / 2).abs() < 2);
+        let p = d.x_plan();
+        assert!(p.focus == Some(8) && area(&p, 7) < whole - 6000 && area(&p, 8) > 5900);
+        // the desktop's menus are above all, and have the keyboard
+        d.toggle_launcher();
+        let r = d.pop_rect().unwrap();
+        let p = d.x_plan();
+        assert_eq!(p.focus, None);
+        assert!(p.spots.iter().all(|s| s.seen.iter().all(|q| !q.shift(s.at.x, s.at.y).hits(r))));
+        d.x_front(7);
+        assert!(d.pop.is_none() && d.x_plan().focus == Some(7));
+        // as large as the screen, with its own dialog above it, but not with a stranger
+        d.x_full(7, true);
+        d.x_front(8);
+        assert!(d.x_plan().spots.iter().any(|s| s.id == 7 && s.full && s.at == d.all()));
+        d.x_new(info(9, 0));
+        assert!(!d.x_plan().spots.iter().any(|s| s.full));
+        // one with a title bar of its own has no second one
+        d.x_new(Info { bare: true, ..info(10, 0) });
+        let w = d.windows.iter().find(|w| w.title == "Number 10").unwrap();
+        assert_eq!((w.rect.w, w.rect.h, w.inside().h), (402, 302, 300));
+        d.x_gone(10);
+        // put away, or locked: nothing can be seen
+        d.x_small(9);
+        assert_eq!(area(&d.x_plan(), 9), 0);
+        d.lock(None);
+        let p = d.x_plan();
+        assert!(p.focus.is_none() && p.spots.iter().all(|s| s.seen.is_empty()));
+        d.lock = None;
+        // it is asked to close, and goes when its program lets it
+        d.x_front(8);
+        key(&mut d, "alt+f4");
+        assert_eq!(d.x_plan().tells, [crate::guest::Tell::Close(8)]);
+        assert_eq!(d.windows.len(), 3);
+        d.x_gone(8);
+        d.x_change(7, |i| i.title = "Another".into());
+        assert!(d.windows.len() == 2 && d.windows.iter().any(|w| w.title == "Another"));
+        // (nobody there by that name)
+        d.x_gone(1234);
+        d.x_size(1234, 5, 5);
+        d.x_size(7, 5000, 10);
+        assert!(d.windows.iter().all(|w| w.rect.w <= 1024));
+        d.compose();
     }
 
     #[test]

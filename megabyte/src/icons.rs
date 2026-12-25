@@ -572,6 +572,7 @@ fn art_for(id: &str) -> Option<&'static str> {
         "Settings:Mouse" => "mouse",
         "Settings:Notes" => "bell",
         "Settings:Sounds" => "music",
+        "Settings:Plugged" => "stick",
         "Settings:Clock" => "clock",
         "Settings:Night" => "moon",
         "Settings:Desk" => "xwindow",

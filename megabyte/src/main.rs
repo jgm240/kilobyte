@@ -15,6 +15,7 @@ mod ask;
 mod calm;
 mod console;
 mod desk;
+mod drives;
 mod drm;
 mod easy;
 mod edit;
@@ -24,6 +25,7 @@ mod font;
 mod form;
 mod games;
 mod gfx;
+mod guest;
 mod icons;
 mod json;
 mod inside;
@@ -56,8 +58,10 @@ mod vector;
 mod web;
 mod window;
 mod x11;
+mod wm;
 mod xapp;
 mod xseat;
+mod xserver;
 
 use console::{Console, Input, Inputs, Screen};
 use desk::{Desk, Want};
@@ -87,7 +91,7 @@ fn main() {
                     }
                 },
             };
-            on_x(how)
+            on_x(how, false)
         }
         Some("--version") => {
             println!("Megabyte Desktop {}\nStart animation {}", env!("CARGO_PKG_VERSION"), splash::VERSION);
@@ -132,11 +136,25 @@ fn speed(n: i32) -> f32 {
 
 fn session() -> i32 {
     splash::end();
+    xserver::wait_for_the_last();
+    // On an X server of its own, if there can be one; else on the screen itself.
+    if xserver::wanted() {
+        match xserver::start() {
+            Ok(server) => {
+                let rc = on_x(How::Full, true);
+                server.end();
+                if rc != NOT_HERE {
+                    return rc;
+                }
+            }
+            Err(e) => eprintln!("megabyte: no X server: {} (going on without)", e),
+        }
+    }
     let opened = Console::open().and_then(|c| Screen::open().map(|s| (c, s)));
     let (mut con, mut screen) = match opened {
         Ok(v) => v,
         // (in a terminal of another desktop)
-        Err(_) if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) => return on_x(How::Usual),
+        Err(_) if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) => return on_x(How::Usual, false),
         Err(e) => {
             eprintln!("megabyte: no screen for pixels here: {}", e);
             return NOT_HERE;
@@ -170,24 +188,41 @@ fn session() -> i32 {
 }
 
 /// The desktop as a program of an X server.
-fn on_x(how: How) -> i32 {
+fn on_x(how: How, own: bool) -> i32 {
     if look::no_x() {
         eprintln!("megabyte: this is the noX edition: start it on a text console (Ctrl+Alt+F2), not on an X server");
         return NOT_HERE;
     }
-    let mut seat = match Seat::open(how) {
+    let since = Instant::now();
+    let mut seat = Seat::open(how);
+    // (its socket is there a moment before it listens)
+    while own && since.elapsed() < Duration::from_secs(10) && seat.as_ref().is_err_and(|e| matches!(e.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound)) {
+        std::thread::sleep(Duration::from_millis(100));
+        seat = Seat::open(how);
+    }
+    let mut seat = match seat {
         Ok(s) => s,
         Err(e) => {
             eprintln!("megabyte: no X server: {}", e);
             return NOT_HERE;
         }
     };
+    let rc = desk_on_x(&mut seat);
+    if own {
+        seat.send_home();
+    }
+    rc
+}
+
+fn desk_on_x(seat: &mut Seat) -> i32 {
     let set = look::Settings::load();
     seat.screen.set_scale(set.int("scale", 0));
     let Ok(signals) = sys::catch(&[sys::SIGTERM, sys::SIGHUP, sys::SIGINT]) else { return NOT_HERE };
     let (w, h) = seat.screen.size();
     let mut desk = Desk::new(w, h, socket_path());
+    (desk.on_x, desk.no_pointer) = (seat.wm.on, true);
     desk.set_scale(seat.screen.scale);
+    let mut looked = Instant::now();
     desk.greet();
     desk.at_start();
     loop {
@@ -195,7 +230,14 @@ fn on_x(how: How) -> i32 {
         for want in std::mem::take(&mut desk.wants) {
             match want {
                 Want::Logout => return 0,
-                Want::Warm(n) => seat.screen.warm = n,
+                // (in the graphics card, so that the programs' windows have it, too)
+                Want::Warm(n) => {
+                    if !seat.wm.on || !seat.warm(n) {
+                        seat.screen.warm = n;
+                    }
+                }
+                Want::Speed(n) => seat.speed([-0.5, 0.0, 0.4, 0.8][n.clamp(0, 3) as usize]),
+                Want::Repeat(delay, rate) => seat.repeat(delay, rate),
                 Want::Rescale(n) => {
                     seat.screen.set_scale(n);
                     let (w, h) = seat.screen.size();
@@ -207,7 +249,7 @@ fn on_x(how: How) -> i32 {
                     desk.console_done(0);
                     desk.note("Not here", "This needs the computer's own console: start Megabyte without X for it.", 12);
                 }
-                Want::SwitchConsole(_) | Want::Speed(_) | Want::Repeat(..) => {}
+                Want::SwitchConsole(_) => {}
             }
         }
         if let Some((w, h)) = seat.resized.take() {
@@ -224,7 +266,15 @@ fn on_x(how: How) -> i32 {
         }
         desk.render(|c, r| seat.screen.show(c, r));
         seat.offer(desk.copied());
-        if let Err(e) = seat.flush() {
+        let shown = seat.flush().and_then(|_| seat.point(desk.x_pointer())).and_then(|_| if seat.wm.on { seat.follow(&desk.x_plan()) } else { seat.x.flush() });
+        if seat.wm.on && looked.elapsed() > Duration::from_secs(2) {
+            // (typing in a program's window does not come here)
+            looked = Instant::now();
+            if seat.idle().is_some_and(|ms| ms < 2500) {
+                desk.x_awake();
+            }
+        }
+        if let Err(e) = shown {
             eprintln!("megabyte: the X server is gone: {}", e);
             return 0;
         }
@@ -237,6 +287,7 @@ fn on_x(how: How) -> i32 {
             Ok(v) => v.into_iter().for_each(|e| desk.input(e)),
             Err(_) => return 0,
         }
+        std::mem::take(&mut seat.wm.news).into_iter().for_each(|f| f(&mut desk));
         if let Some(t) = seat.copied.take() {
             desk.set_clip(t);
         }
