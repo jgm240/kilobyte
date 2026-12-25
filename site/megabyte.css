@@ -177,8 +177,9 @@ dd { margin: 0 0 .8em; max-width: 34em; }
 .shelf span { display: block; padding-top: 8px; }
 h2 + .lead { margin-bottom: 24px; }
 
+/* (not the VGA font: its : and . look like they had spaces next to them) */
 pre {
-  font: 16px/24px "Kilobyte VGA", ui-monospace, Menlo, Consolas, monospace; -webkit-font-smoothing: auto;
+  font: 16px/24px ui-monospace, Menlo, Consolas, monospace; -webkit-font-smoothing: auto;
   margin: 0 0 1em; padding: 16px; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--edge);
 }
 .copy { position: relative; max-width: 100%; }

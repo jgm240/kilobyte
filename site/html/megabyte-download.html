@@ -36,6 +36,24 @@ settings. "Megabyte (live)" leaves the hard disk alone; what you save there is
 gone when you switch it off. "Install Megabyte" copies it to a disk, and asks
 which one before it changes anything.</p>
 
+<h2>On an M1 or M2 Mac</h2>
+<p><b>This is an experiment.</b> It starts and installs in an emulator. Nobody has
+tried it on a real Mac yet. Do not use a Mac you need, and have a backup. M3 and
+later are not supported.</p>
+<ol>
+<li>Write the <a href="https://github.com/jgm240/kilobyte/releases/tag/megabyte-mac-v1.5">ISO for M1 and M2 Macs</a> to a USB stick, as above.</li>
+<li>In macOS (13.5 or newer), open Terminal and run the installer of Asahi Linux:
+<pre>curl https://alx.sh | sh</pre>
+Let it make macOS smaller, choose the "UEFI environment only", and leave at least
+12 GB of the new space free. Read what it says to the end.</li>
+<li>Put the stick in, start the new entry, and choose "Install Megabyte".</li>
+</ol>
+<p><b>Never change the Mac's other partitions.</b> If one of them is damaged, the
+whole Mac has to be restored from another computer, and everything on it is gone.
+Megabyte's Setup only uses free space. The
+<a href="https://github.com/jgm240/kilobyte/blob/megabyte/docs/apple-silicon.md">whole guide</a>
+has more. Asahi Linux does not make or endorse Megabyte.</p>
+
 <h2>Build it yourself</h2>
 <pre>git clone -b megabyte https://github.com/jgm240/kilobyte
 cd kilobyte
