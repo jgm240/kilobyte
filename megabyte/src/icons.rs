@@ -505,7 +505,7 @@ fn art_for(id: &str) -> Option<&'static str> {
         "YouTube" => "play",
         "TimeMachine" => "hourglass",
         "Network" | "Share" => "netfolder",
-        "Remote" => "remote",
+        "Remote" | "mb:remote" => "remote",
         "Citrix" => "office",
         "Camera" => "camera",
         "Podcasts" | "mb:podcasts" => "mic",

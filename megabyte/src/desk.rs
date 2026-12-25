@@ -927,6 +927,9 @@ impl Desk {
             "html" | "htm" => "Web",
             _ => "",
         };
+        if ext == "rdp" && !choose {
+            return self.open_native("mb:remote", Some(p));
+        }
         if ext == "kbgame" && !choose {
             return self.open_native("mb:maker", Some(p));
         }
@@ -1213,6 +1216,7 @@ impl Desk {
                 Ask::Open(p, choose) => self.open(&p, choose),
                 Ask::Start(a) => self.start(&a),
                 Ask::With(n, p) => self.open_native(n, Some(&p)),
+                Ask::Window(app, name, argv) => self.window_for(&app, &name, &argv),
                 Ask::Run(app, title, argv) => {
                     self.open_term(&app, &title, "M", &argv, None);
                 }

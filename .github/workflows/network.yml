@@ -3,7 +3,7 @@ name: Network
 on:
   push:
     branches: [megabyte, megabyte-test]
-    paths: ["tests/network/**", "rootfs/usr/lib/kilobyte/kb-domain", "rootfs/usr/lib/kilobyte/kb-share", "rootfs/usr/lib/kilobyte/py/pamcheck.py", ".github/workflows/network.yml"]
+    paths: ["tests/network/**", "rootfs/usr/lib/kilobyte/kb-domain", "rootfs/usr/lib/kilobyte/kb-share", "rootfs/usr/lib/kilobyte/py/pamcheck.py", "rootfs/usr/lib/kilobyte/py/rdp.py", ".github/workflows/network.yml"]
   workflow_dispatch:
 permissions:
   contents: read

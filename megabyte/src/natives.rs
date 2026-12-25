@@ -37,6 +37,9 @@ pub enum Ask {
     With(&'static str, PathBuf),
     /// A command in a terminal window: which program it is, the title.
     Run(String, String, Vec<String>),
+    /// A graphical program in a window: which of the desktop's it belongs to, its
+    /// name, its command.
+    Window(String, String, Vec<String>),
     Note(String, String),
     /// A note, but only when its window is not in front.
     Tell(String, String),
@@ -193,6 +196,7 @@ mb:journal|main|Journal|A page for every day, and how it was|Jo|M
 mb:weather|main|Weather|Now and the next days|We|M
 mb:news|main|News|What happened, from the sites you like: whole articles|Ne|L
 mb:podcasts|media|Podcasts|Find podcasts, follow them and listen|Po|L
+mb:remote|internet|Remote Computer|Windows or another computer in a window (remote desktop, SSH)|Rm|M
 mb:convert|accessories|Converter|Metres to feet, cups to litres, Celsius to Fahrenheit|Cv|M
 mb:world|accessories|World Clock|What time is it for the people you know?|WC|M
 mb:cards|accessories|Flashcards|Learn words, or anything with question and answer|FC|M
@@ -249,6 +253,7 @@ pub const INSTEAD: &[(&str, &str)] = &[
     ("Trash", "mb:trash"),
     ("Feeds", "mb:news"),
     ("Podcasts", "mb:podcasts"),
+    ("Remote", "mb:remote"),
 ];
 
 /// Kilobyte's programs that make no sense on a desktop of pixels.
@@ -263,7 +268,6 @@ pub const NAMES: &[(&str, &str, &str)] = &[
     ("TimeMachine", "Internet Time Machine", "Web pages as they were, years ago"),
     ("Network", "Network Folders", "Shared folders of other computers"),
     ("Share", "Shared Folders", "Let other computers use folders of this one"),
-    ("Remote", "Remote Computer", "Use another computer in a window"),
     ("Citrix", "Company Desktop", "The desktop of a company or school"),
     ("Video", "Video Player", "Films and videos"),
     ("Camera", "Camera", "Look, take photos, scan QR codes"),
@@ -328,6 +332,7 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:todo" => Box::new(more::Todo::new()),
         "mb:journal" => Box::new(more::Journal::new()),
         "mb:weather" => Box::new(crate::forecast::Forecast::new()),
+        "mb:remote" => Box::new(crate::remote::Remote::new(path)),
         "mb:news" => Box::new(crate::news::News::new()),
         "mb:podcasts" => Box::new(crate::podcasts::Podcasts::new()),
         "mb:convert" => Box::new(more::Convert::new()),
