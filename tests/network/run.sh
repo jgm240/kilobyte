@@ -16,7 +16,7 @@ trap 'docker rm -f kb-dc > /dev/null 2>&1; docker network rm kb-corp > /dev/null
 docker network create --subnet 172.29.7.0/24 kb-corp > /dev/null
 docker run -d --privileged --name kb-dc --hostname dc1 --network kb-corp --ip 172.29.7.10 -e ADMINPW -e USERPW -v "$PWD/dc.sh:/t.sh:ro" kb-network bash /t.sh > /dev/null
 for _ in $(seq 60); do ! docker logs kb-dc 2>&1 | grep -q '^ready' || break; sleep 1; done
-docker logs kb-dc 2>&1 | tail -n 3
+docker logs kb-dc 2>&1 | grep -q '^ready' || { echo 'WRONG the domain for the test did not start:'; docker logs kb-dc 2>&1 | tail -n 12; exit 1; }
 docker run --rm --privileged --hostname megabyte --network kb-corp --dns 172.29.7.10 --dns-search corp.test -e ADMINPW -e USERPW \
     -v "$PWD/client.sh:/t.sh:ro" -v "$kb:/k:ro" kb-network bash /t.sh || rc=1
 exit $rc
