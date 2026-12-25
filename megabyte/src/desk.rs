@@ -655,7 +655,7 @@ impl Desk {
     }
 
     fn open_native(&mut self, id: &str, path: Option<&Path>) {
-        if self.on_x && id == "mb:browser" && crate::xapp::has_browser() {
+        if self.on_x && id == "mb:browser" && crate::xapp::which_browser().is_some() {
             return self.browse(path);
         }
         // One window each for those that show only one thing.

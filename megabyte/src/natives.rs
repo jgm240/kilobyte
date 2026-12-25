@@ -174,7 +174,7 @@ mb:sheet|main|Spreadsheet|Tables that calculate; also XLSX and ODS|##|M
 mb:find|system|Find|Programs, settings, files and what is in them|?f|M
 mb:fans|accessories|Fan Control|Temperatures and how fast the fans turn|F |M
 mb:typing|accessories|Typing Tutor|Learn to type with ten fingers|Ty|M
-mb:browser|main|Browser|The whole web, with video and web apps (Firefox ESR)|@@|L
+mb:browser|main|Browser|The whole web, with video and web apps (Chromium)|@@|L
 mb:web|main|Web|Web pages with pictures and links, light and quick|@ |M
 mb:mail|main|Email|Read and write email|M@|M
 mb:rooms|internet|Chat|Talk in chat rooms (IRC)|☺☺|M
@@ -259,6 +259,7 @@ pub const NAMES: &[(&str, &str, &str)] = &[
     ("YouTube", "Online Videos", "Search video sites; watch or save"),
     ("TimeMachine", "Internet Time Machine", "Web pages as they were, years ago"),
     ("Network", "Network Folders", "Shared folders of other computers"),
+    ("Share", "Shared Folders", "Let other computers use folders of this one"),
     ("Remote", "Remote Computer", "Use another computer in a window"),
     ("Citrix", "Company Desktop", "The desktop of a company or school"),
     ("Video", "Video Player", "Films and videos"),
@@ -622,6 +623,7 @@ impl Files {
                 let n = files.iter().filter(|f| f.parent() != Some(&desk)).filter(|f| free_name(&desk, &f.file_name().unwrap_or_default().to_string_lossy()).is_some_and(|to| std::os::unix::fs::symlink(f, to).is_ok())).count();
                 self.asks.push(Ask::Tell("Files".into(), if n > 0 { "The shortcut is on the desktop." } else { "It is on the desktop already." }.into()));
             }
+            "share" => self.asks.extend(files.first().map(|f| Ask::Run("Share".into(), "Shared Folders".into(), vec!["/usr/lib/kilobyte/apps/share".into(), f.display().to_string()]))),
             "phone" => self.asks.extend(files.into_iter().filter(|f| f.is_file()).map(|f| Ask::With("mb:phone", f))),
             "trash" if !files.is_empty() => self.asks.push(Ask::Discard(files)),
             "rename" => {
@@ -853,6 +855,9 @@ impl Native for Files {
                         v.extend([item("New folder", "folder"), item(if self.hidden { "Hide hidden files" } else { "Show hidden files" }, "hidden")]);
                     } else {
                         v.extend([item("Open", "open"), item("Open with…", "with"), item("Copy", "copy"), item("Cut", "cut"), item("Rename", "rename"), item("Throw away", "trash"), item("Earlier versions…", "earlier"), item("Send to my phone", "phone"), item("Shortcut on the desktop", "shortcut")]);
+                        if self.sel.len() == 1 && self.list.get(self.sel[0]).is_some_and(|e| e.dir) {
+                            v.push(item("Share in the network…", "share"));
+                        }
                     }
                     if self.held.is_some() {
                         v.push(item("Paste", "paste"));

@@ -1,4 +1,4 @@
-//! Graphical programs of the X kind in a window: the Browser (Firefox ESR) and
+//! Graphical programs of the X kind in a window: the Browser (Chromium) and
 //! whatever else is installed. Each gets an X server of its own that draws into
 //! memory (Xvfb); the desktop is its window manager, shows its picture and
 //! passes the mouse, the keys and what was copied on (x11.rs).
@@ -26,11 +26,15 @@ pub fn set_most(w: i32, h: i32) {
     MOST[1].store(h, Ordering::Relaxed);
 }
 
-const BROWSER: &str = "firefox-esr";
-const PACKAGES: &str = "firefox-esr xvfb fonts-dejavu-core";
+/// The first of these that is there: Megabyte's Browser is Chromium, and was
+/// Firefox before.
+const BROWSERS: [&str; 2] = ["chromium", "firefox-esr"];
+const PACKAGES: &str = "chromium xvfb fonts-dejavu-core";
 
-/// What a new browser profile starts with.
-const PROFILE: &str = r#"// Megabyte's settings for a new profile; Browser > Settings changes them.
+/// What a new browser profile starts with: the frame is the desktop's, and the
+/// first page is empty.
+const CHROMIUM: &str = r#"{"browser": {"custom_chrome_frame": false, "check_default_browser": false}, "distribution": {"skip_first_run_ui": true}, "bookmark_bar": {"show_on_all_tabs": true}}"#;
+const FIREFOX: &str = r#"// Megabyte's settings for a new profile; Browser > Settings changes them.
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.tabs.inTitlebar", 0);
 user_pref("browser.newtabpage.activity-stream.showSponsored", false);
@@ -61,8 +65,8 @@ enum State {
 pub struct XApp {
     name: String,
     argv: Vec<String>,
-    /// The browser's profile: more pages go to the one that runs.
-    profile: Option<PathBuf>,
+    /// It is the Browser: more pages go to the one that runs.
+    browser: bool,
     state: State,
     display: u32,
     dir: PathBuf,
@@ -94,8 +98,8 @@ fn has(program: &str) -> bool {
     std::env::var("PATH").unwrap_or_default().split(':').any(|d| Path::new(d).join(program).is_file())
 }
 
-pub fn has_browser() -> bool {
-    has(BROWSER) && has("Xvfb")
+pub fn which_browser() -> Option<&'static str> {
+    BROWSERS.into_iter().find(|b| has(b))
 }
 
 /// An address as it is, a file as the browser wants it.
@@ -115,30 +119,50 @@ fn address(p: &Path) -> String {
     s.into_owned()
 }
 
-/// The browser with a profile of its own, and perhaps a page.
+/// The browser with a profile of its own, and perhaps a page. (One that runs
+/// already opens the page itself.)
 pub fn browser_command(page: Option<&Path>) -> Vec<String> {
-    let profile = new_profile();
-    let mut argv = vec![BROWSER.into(), "--profile".into(), profile.display().to_string()];
-    argv.extend(page.map(address));
+    let name = which_browser().unwrap_or(BROWSERS[0]);
+    let profile = new_profile(name).display().to_string();
+    let mut argv: Vec<String> = match name {
+        "chromium" => vec![name.into(), format!("--user-data-dir={}", profile), "--no-first-run".into(), "--no-default-browser-check".into()],
+        _ => vec![name.into(), "--profile".into(), profile],
+    };
+    if let Some(p) = page {
+        if name != "chromium" {
+            argv.push("--new-tab".into());
+        }
+        argv.push(address(p));
+    }
     argv
 }
-fn new_profile() -> PathBuf {
-    let profile = home().join(".local/share/megabyte/browser");
-    if !profile.is_dir() && has(BROWSER) {
-        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&profile);
-        let _ = std::fs::write(profile.join("user.js"), PROFILE);
+fn new_profile(name: &str) -> PathBuf {
+    let old = home().join(".local/share/megabyte/browser");
+    let profile = if name == "chromium" { home().join(".local/share/megabyte/chromium") } else { old.clone() };
+    if !profile.is_dir() && has(name) {
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(profile.join("Default"));
+        if name == "chromium" {
+            let _ = std::fs::write(profile.join("Default/Preferences"), CHROMIUM);
+            // (what was bookmarked in Firefox comes along)
+            let _ = std::process::Command::new("python3").arg("/usr/lib/kilobyte/py/bookmarks.py").arg(&old).arg(&profile).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        } else {
+            let _ = std::fs::write(profile.join("user.js"), FIREFOX);
+        }
     }
     profile
 }
 
 impl XApp {
     pub fn browser(page: Option<&Path>) -> XApp {
-        let profile = new_profile();
-        let argv = browser_command(page);
+        let mut argv = browser_command(page);
+        if argv[0] == "chromium" {
+            // (there is no graphics card behind an X server in memory)
+            argv.push("--disable-gpu".into());
+        }
         let mut a = XApp::new("Browser", argv);
-        a.profile = Some(profile);
-        if !has_browser() {
-            a.state = State::Failed("The Browser is not installed on this computer yet. It is Firefox ESR from Debian, with an X server that draws into memory: about 90 MB to download.".into(), true);
+        a.browser = true;
+        if which_browser().is_none() || !has("Xvfb") {
+            a.state = State::Failed("The Browser is not installed on this computer yet. It is Chromium from Debian, with an X server that draws into memory: about 120 MB to download.".into(), true);
         } else {
             a.serve();
         }
@@ -164,7 +188,7 @@ impl XApp {
         XApp {
             name: name.into(),
             argv,
-            profile: None,
+            browser: false,
             state: State::Program,
             display: 0,
             dir: PathBuf::new(),
@@ -613,7 +637,7 @@ impl Native for XApp {
         false
     }
     fn icon(&self, n: i32) -> Option<Rc<Img>> {
-        if self.profile.is_some() || !matches!(self.state, State::Running) {
+        if self.browser || !matches!(self.state, State::Running) {
             return None; // (the Browser has one of ours)
         }
         self.pics.borrow_mut().entry(n).or_insert_with(|| crate::appicon::from_window(&self.pic, n).map(Rc::new).or_else(|| crate::appicon::of(&format!("icon:{}", self.class), n))).clone()
@@ -628,8 +652,10 @@ impl Native for XApp {
         self.x.as_ref().map(X::fd)
     }
     fn open(&mut self, p: &Path) -> bool {
-        let Some(profile) = &self.profile else { return false };
-        let argv = [BROWSER.into(), "--profile".into(), profile.display().to_string(), "--new-tab".into(), address(p)];
+        if !self.browser {
+            return false;
+        }
+        let argv = browser_command(Some(p));
         // (it hands the page to the one that runs, and ends)
         self.x.is_some() && self.run(&argv).map(sys::forget).is_ok()
     }
