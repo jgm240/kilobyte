@@ -1,0 +1,143 @@
+#!/bin/bash
+# kb-domain: this computer as a member of an Active Directory domain (Settings >
+# Company network), so that people log in with their company or school account.
+#
+#   kb-domain status            the domain it is in, or nothing (any user)
+#   kb-domain look DOMAIN       is there such a domain? Its name and a server
+#   kb-domain join DOMAIN USER  join it (root); the password of USER, who may add
+#                               computers to it, on standard input
+#   kb-domain leave             be on its own again (root)
+#
+# adcli joins, SSSD looks after accounts and passwords and keeps those of people
+# who have been here before, for times without a connection. The first login
+# makes a home folder; the rights a user of this computer has (sound, sticks...)
+# come from /etc/security/group.conf. Nobody of the domain is an administrator
+# here: that is the business of the computer's own accounts.
+set -euo pipefail
+
+CONF=/etc/sssd/sssd.conf
+MARK="# Kilobyte: people of the domain use this computer like its own users"
+GROUPS_LINE="login;*;*;Al0000-2400;users,audio,video,render,input,plugdev,cdrom,netdev,bluetooth"
+PACKAGES="adcli sssd-ad sssd-tools libnss-sss libpam-sss krb5-user libsasl2-modules-gssapi-mit"
+
+die() { echo "$*" >&2; exit 1; }
+root() { [ "$(id -u)" -eq 0 ] || die "this needs root"; }
+name_ok() { [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && [[ $1 == *.* ]]; }
+
+# (the file itself is root's; this copy is for everybody)
+status() { cat /etc/kilobyte/domain 2>/dev/null || true; }
+
+look() {
+    name_ok "$1" || die "A domain looks like company.example"
+    local out
+    out=$(adcli info "$1" 2>/dev/null) ||
+        die "No domain $1 was found. The computer has to use the company's own name server (DNS): is it in the company's network?"
+    sed -n 's/^domain-name = //p; s/^domain-controller = //p' <<< "$out"
+}
+
+# AD knows a computer by at most 15 letters, and each only once.
+computer_name() {
+    local h
+    h=$(hostname -s | tr -cd 'A-Za-z0-9-')
+    case ${h,,} in "" | megabyte* | kilobyte* | localhost | debian) h=KB-$(cut -c1-8 /etc/machine-id) ;; esac
+    h=${h:0:15}
+    printf '%s' "${h^^}"
+}
+
+join() {
+    local domain=${1,,} who=$2 pw name realm file
+    root
+    name_ok "$domain" || die "A domain looks like company.example"
+    [[ $who =~ ^[A-Za-z0-9._@\ -]+$ ]] || die "That is not a user name"
+    [ -z "$(status)" ] || die "This computer is in the domain $(status) already"
+    IFS= read -r pw || [ -n "$pw" ] || die "The password is missing"
+    if ! command -v adcli >/dev/null || ! command -v sssd >/dev/null || [ ! -e /usr/sbin/pam-auth-update ]; then
+        echo "Installing what is needed ..."
+        # shellcheck disable=SC2086
+        DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $PACKAGES ||
+            { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends $PACKAGES; } ||
+            die "The programs for it could not be installed (is the computer online?)"
+    fi
+    echo "Looking for $domain ..."
+    look "$domain" >/dev/null
+    realm=${domain^^} name=$(computer_name)
+    # Passwords are only taken from computers whose clock is right.
+    timedatectl set-ntp true 2>/dev/null || true
+    [ ! -e /etc/krb5.conf ] || [ -e /etc/krb5.conf.kb-before ] || cp /etc/krb5.conf /etc/krb5.conf.kb-before
+    cat > /etc/krb5.conf <<KRB
+# made by kb-domain
+[libdefaults]
+    default_realm = $realm
+    dns_lookup_realm = false
+    dns_lookup_kdc = true
+    rdns = false
+KRB
+    echo "Joining as $name ..."
+    printf '%s' "$pw" | adcli join --domain="$domain" --login-user="$who" --stdin-password \
+        --computer-name="$name" --host-fqdn="${name,,}.$domain" 2>/tmp/kb-domain.$$ || {
+        file=$(grep -v '^ \*' /tmp/kb-domain.$$ | tail -n 1); rm -f /tmp/kb-domain.$$
+        restore
+        die "${file:-The domain did not take this computer. Is the password right, and may $who add computers?}"
+    }
+    pw="" ; rm -f /tmp/kb-domain.$$
+    mkdir -p /etc/sssd /etc/kilobyte
+    ( umask 077; cat > "$CONF" <<SSSD
+# made by kb-domain
+[sssd]
+services = nss, pam
+domains = $domain
+
+[domain/$domain]
+id_provider = ad
+access_provider = ad
+ad_domain = $domain
+krb5_realm = $realm
+ldap_sasl_authid = $name\$
+ldap_id_mapping = true
+# known here before: also without a connection
+cache_credentials = true
+krb5_store_password_if_offline = true
+use_fully_qualified_names = false
+fallback_homedir = /home/%u
+default_shell = /bin/bash
+# (the lock screen asks as "kilobyte")
+ad_gpo_map_interactive = +kilobyte
+SSSD
+    )
+    chmod 600 "$CONF"
+    pam-auth-update --enable mkhomedir sss --force >/dev/null 2>&1 || pam-auth-update --enable mkhomedir >/dev/null 2>&1 || true
+    grep -qF "$MARK" /etc/security/group.conf || printf '%s\n%s\n' "$MARK" "$GROUPS_LINE" >> /etc/security/group.conf
+    systemctl enable sssd.service >/dev/null 2>&1 || true
+    systemctl restart sssd.service || die "SSSD does not start (journalctl -u sssd)"
+    echo "$domain" > /etc/kilobyte/domain
+    # Does it really know people now?
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        ! getent passwd "${who%%@*}" >/dev/null || { echo "This computer is in $domain now."; return 0; }
+        sleep 1
+    done
+    echo "This computer is in $domain now, but the domain has not told it about anybody yet. That can take a few minutes."
+}
+
+restore() {
+    [ ! -e /etc/krb5.conf.kb-before ] || mv /etc/krb5.conf.kb-before /etc/krb5.conf
+}
+
+leave() {
+    root
+    [ -n "$(status)" ] || die "This computer is in no domain"
+    systemctl disable --now sssd.service >/dev/null 2>&1 || true
+    rm -f "$CONF" /etc/krb5.keytab /etc/kilobyte/domain
+    rm -f /var/lib/sss/db/*.ldb
+    restore
+    sed -i "\\|^$MARK\$|,+1d" /etc/security/group.conf
+    echo "This computer is on its own again. Home folders are still in /home."
+    echo "(Its entry in the domain stays there until an administrator removes it.)"
+}
+
+case "${1:-}" in
+    status) status ;;
+    look)   look "${2:?which domain?}" ;;
+    join)   join "${2:?which domain?}" "${3:?which user?}" ;;
+    leave)  leave ;;
+    *) echo "usage: kb-domain status | look DOMAIN | join DOMAIN USER | leave" >&2; exit 2 ;;
+esac

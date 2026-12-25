@@ -1464,6 +1464,51 @@ users_panel() {
     done
 }
 
+# --- The company's network: Active Directory (kb-domain) --------------------------------
+
+domain_panel() {
+    local now domain found who pw out
+    now=$("$KB_LIB/kb-domain" status)
+    if [ -n "$now" ]; then
+        kb_dialog --title " Company network " --yes-label "Leave it" --no-label "Back" --defaultno --yesno \
+"This computer is in the domain \Zb$now\Zn.
+
+People log in with the user name and password they have in the
+company or school: Programs > Log out, then type them. The first
+time needs a connection to it, later it also works without one.
+
+Leave the domain? Nobody from it can log in here then; their
+files stay in /home." 15 70 || return
+        kb_sudo || return
+        out=$(sudo "$KB_LIB/kb-domain" leave 2>&1) && kb_msg "Company network" "$out" 10 66 ||
+            kb_msg "Company network" "\Z1$(tail -n 1 <<< "$out")\Zn" 8 64
+        return
+    fi
+    domain=$(kb_input "Company network" "Join an Active Directory domain, so that people log in with\ntheir company or school account.\n\nThe name of the domain (for example company.example):" "") || return
+    domain=$(printf '%s' "$domain" | tr -d '[:space:]')
+    [ -n "$domain" ] || return
+    kb_sudo || return
+    if command -v adcli >/dev/null; then
+        kb_info "Looking for $domain ..."
+        found=$("$KB_LIB/kb-domain" look "$domain" 2>&1) || { kb_msg "Company network" "\Z1$found\Zn" 11 66; return; }
+    fi
+    who=$(kb_input "Company network" "Who may add computers to $domain?\n(User name of an administrator there; it is not kept.)" "Administrator") || return
+    [ -n "$who" ] || return
+    pw=$(kb_password "Company network" "The password of $who in $domain:") || return
+    [ -n "$pw" ] || return
+    kb_info "Joining $domain ...\n\nThis takes a minute or two."
+    if out=$(printf '%s\n' "$pw" | sudo "$KB_LIB/kb-domain" join "$domain" "$who" 2>&1); then
+        pw=""
+        kb_msg "Company network" "\Zb$(tail -n 1 <<< "$out")\Zn\n\nLog out and log in with a user name and password from there.\n\nWho may administer this computer stays as it is." 13 66
+        if autologin_on && kb_yesno "Company network" "This computer logs \Zb$USER\Zn in by itself when it starts.\n\nAsk who it is instead, so that others can log in?" 10 62; then
+            sudo -n "$KB_LIB/kb-root" autologin off
+        fi
+    else
+        pw=""
+        kb_msg "Company network" "\Z1It did not work:\Zn\n\n$(tail -n 2 <<< "$out")" 12 70
+    fi
+}
+
 # --- Remote login: let other computers use this one (SSH) ---------------------------
 
 remote_panel() {
@@ -1629,6 +1674,7 @@ settings_items() {
         Software   "Add or remove programs"        "Search, install and update Debian packages" \
         Login      "Login and startup"             "Windows, automatic login, start-up screen" \
         Users      "Users"                         "Switch user, add and remove users" \
+        Domain     "Company network"               "Log in with a company or school account (Active Directory)" \
         Remote     "Remote login"                  "Let other computers use this one (SSH)" \
         Password   "Change your password"          "Change the password of $USER" \
         Tasks      "Task manager"                  "What runs, and how busy the computer is" \
@@ -1659,6 +1705,7 @@ settings_items() {
                 Software)   k+=(Software "Installed software" "Search, add and remove packages") ;;
                 Login)      k+=(Login "Start-up and login" "The boot animation, automatic login") ;;
                 Users)      k+=(Users "Users" "Add people, switch between them") ;;
+                Domain)     k+=(Domain "Company network" "Log in with a company or school account") ;;
                 Remote)     k+=(Remote "Remote login" "Let other computers use this one") ;;
                 Password)   k+=(Password "Password" "Change your password") ;;
                 Tasks)      k+=(Tasks "System Monitor" "What runs, and how busy it is") ;;
@@ -1749,6 +1796,7 @@ while true; do
         Software)   software_panel ;;
         Login)      login_panel ;;
         Users)      users_panel ;;
+        Domain)     domain_panel ;;
         SwitchUser) switch_user_panel ;;
         Remote)     remote_panel ;;
         Desktop)    desktop_panel ;;

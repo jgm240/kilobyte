@@ -33,10 +33,14 @@ DIGITS = {
 
 
 def right_password(user, password):
-    if not CHKPWD:
+    with open("/etc/passwd") as f:
+        own = any(line.split(":", 1)[0] == user for line in f)
+    if own and not CHKPWD:
         return True                        # nothing to check with: do not lock anyone out
+    # (somebody of a domain: PAM asks it)
+    argv = [CHKPWD, user, "nullok"] if own else [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pamcheck.py"), user]
     try:
-        p = subprocess.run([CHKPWD, user, "nullok"], input=password.encode("utf-8") + b"\0",
+        p = subprocess.run(argv, input=password.encode("utf-8") + b"\0",
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         return p.returncode == 0
     except (OSError, subprocess.SubprocessError):

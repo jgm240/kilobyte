@@ -1,0 +1,16 @@
+# Active Directory and shared folders, with real servers (tests/network).
+name: Network
+on:
+  push:
+    branches: [megabyte, megabyte-test]
+    paths: ["tests/network/**", "rootfs/usr/lib/kilobyte/kb-domain", "rootfs/usr/lib/kilobyte/kb-share", "rootfs/usr/lib/kilobyte/py/pamcheck.py", ".github/workflows/network.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/network/run.sh

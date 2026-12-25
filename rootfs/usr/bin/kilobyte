@@ -248,6 +248,7 @@ Messenger|internet|Messenger|Talk to Kilobyte computers on this network, and sen
 YouTube|internet|Online videos|Search YouTube and other video sites; watch, read (as text) or save|Vd|M
 TimeMachine|internet|Internet Time Machine|Web sites as they were, years ago (the Internet Archive's Wayback Machine)|◄►|L
 Network|internet|Network drives|Shared folders of Windows PCs and servers (SMB, SFTP)|⌂⌂|M
+Share|internet|Shared folders|Let other computers in the network use folders of this one (Samba)|»⌂|M
 Remote|internet|Remote Kilobyte|Use another Kilobyte computer in a window (SSH)|≡→|L
 Citrix|internet|Company desktops|Remote desktops and apps of a company or school (with Citrix's own program)|Cx|M
 Video|media|Video Player|Videos and music as coloured blocks or the real picture|Tv|M
@@ -339,6 +340,7 @@ run_app() {
         Messenger)   kb_run python3 "$KB_LIB/py/messenger.py" ;;
         YouTube)     "$APPS/youtube" ;;
         Network)     "$APPS/netdrives" ;;
+        Share)       "$APPS/share" ;;
         TimeMachine) "$APPS/timemachine" "$@" ;;
         Remote)      "$APPS/remote" ;;
         Citrix)      "$APPS/citrix" "$@" ;;

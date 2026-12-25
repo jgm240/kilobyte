@@ -1,0 +1,137 @@
+#!/bin/bash
+# kb-share: folders of this computer for others in the network (Samba).
+#
+#   kb-share list                          NAME<TAB>FOLDER<TAB>OWNER<TAB>me|all<TAB>ro|rw
+#                                          (any user)
+#   kb-share add NAME FOLDER OWNER me|all ro|rw
+#   kb-share remove NAME
+#   kb-share password USER                 the password for "me", on standard input
+#   kb-share off                           none at all, and the server stops
+#
+# All but the first need root. The shares are kept in /etc/kilobyte/shares, and
+# Samba's settings are made from that. Only computers in the same network are
+# let in (private addresses), and only with SMB 2.1 or newer.
+set -euo pipefail
+
+LIST=/etc/kilobyte/shares
+CONF=/etc/samba/smb.conf
+MARK="# made by kb-share"
+
+die() { echo "$*" >&2; exit 1; }
+root() { [ "$(id -u)" -eq 0 ] || die "this needs root"; }
+
+install_it() {
+    command -v smbd >/dev/null && return 0
+    echo "Installing Samba ..."
+    # (wsdd2: Windows shows this computer under Network)
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends samba wsdd2 ||
+        { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends samba wsdd2; } ||
+        die "Samba could not be installed (is the computer online?)"
+}
+
+write_conf() {
+    local name folder owner who how
+    [ ! -e "$CONF" ] || grep -qF "$MARK" "$CONF" || [ -e "$CONF.kb-before" ] || cp "$CONF" "$CONF.kb-before"
+    mkdir -p /etc/samba
+    {
+        cat <<SMB
+$MARK (from $LIST): changes here are lost
+[global]
+    workgroup = WORKGROUP
+    server string = %h
+    security = user
+    map to guest = Bad User
+    server min protocol = SMB2_10
+    disable netbios = yes
+    smb ports = 445
+    hosts allow = 127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 ::1 fe80::/10 fc00::/7
+    load printers = no
+    printing = bsd
+    printcap name = /dev/null
+    disable spoolss = yes
+    log file = /var/log/samba/log.%m
+    max log size = 500
+    # Macs
+    vfs objects = catia fruit streams_xattr
+    fruit:metadata = stream
+SMB
+        while IFS=$'\t' read -r name folder owner who how; do
+            [ -n "$name" ] || continue
+            printf '\n[%s]\n    path = %s\n    read only = %s\n' "$name" "$folder" "$([ "$how" = rw ] && echo no || echo yes)"
+            # (what others put there belongs to whoever shares the folder)
+            printf '    force user = %s\n    create mask = 0644\n    directory mask = 0755\n' "$owner"
+            if [ "$who" = all ]; then echo "    guest ok = yes"; else printf '    valid users = %s\n' "$owner"; fi
+        done < "$LIST"
+    } > "$CONF.new"
+    testparm -s "$CONF.new" >/dev/null 2>&1 || { rm -f "$CONF.new"; die "Samba does not like these settings."; }
+    mv "$CONF.new" "$CONF"
+}
+
+serve() {
+    if [ -s "$LIST" ]; then
+        systemctl disable --now nmbd.service >/dev/null 2>&1 || true
+        systemctl enable smbd.service wsdd2.service >/dev/null 2>&1 || true
+        systemctl restart smbd.service || die "Samba does not start (journalctl -u smbd)"
+        systemctl restart wsdd2.service >/dev/null 2>&1 || true
+        # Macs and Linux find it by this
+        [ ! -d /etc/avahi/services ] || cat > /etc/avahi/services/kilobyte-share.service <<'AVAHI'
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group><name replace-wildcards="yes">%h</name>
+<service><type>_smb._tcp</type><port>445</port></service></service-group>
+AVAHI
+    else
+        systemctl disable --now smbd.service wsdd2.service >/dev/null 2>&1 || true
+        rm -f /etc/avahi/services/kilobyte-share.service
+    fi
+}
+
+add() {
+    local name=$1 folder owner=$3 who=$4 how=$5
+    root
+    # (its own words in smb.conf, and signs that mean something there)
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]{0,39}$ && $name != *" " ]] || die "A name has letters, digits and spaces, 40 at most."
+    case ${name,,} in global | homes | printers | print\$ | ipc) die "Samba uses that name itself; please choose another." ;; esac
+    [[ $who =~ ^(me|all)$ && $how =~ ^(ro|rw)$ ]] || die "usage: kb-share add NAME FOLDER OWNER me|all ro|rw"
+    id "$owner" >/dev/null 2>&1 || die "There is no user $owner."
+    folder=$(readlink -e -- "$2") && [ -d "$folder" ] || die "There is no such folder."
+    [[ $folder != *[%$'\n\t']* ]] || die "This folder's name has a sign that Samba cannot take (such as %)."
+    case $folder in /home/?* | /media/?* | /mnt/?* | /srv/?*) ;; *) die "Folders of the system are not shared." ;; esac
+    [ "$(stat -c %U "$folder")" = "$owner" ] || die "The folder does not belong to $owner."
+    install_it
+    mkdir -p /etc/kilobyte; touch "$LIST"; chmod 644 "$LIST"
+    awk -F'\t' -v n="${name,,}" 'tolower($1) != n' "$LIST" > "$LIST.new"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$folder" "$owner" "$who" "$how" >> "$LIST.new"
+    cp "$LIST" "$LIST.old"; mv "$LIST.new" "$LIST"
+    ( write_conf ) || { mv "$LIST.old" "$LIST"; exit 1; }
+    rm -f "$LIST.old"
+    serve
+}
+
+remove() {
+    root
+    [ -e "$LIST" ] || return 0
+    awk -F'\t' -v n="${1,,}" 'tolower($1) != n' "$LIST" > "$LIST.new" && mv "$LIST.new" "$LIST"
+    chmod 644 "$LIST"
+    ! command -v smbd >/dev/null || { write_conf; serve; }
+}
+
+password() {
+    local pw
+    root
+    id "$1" >/dev/null 2>&1 || die "There is no user $1."
+    IFS= read -r pw || [ -n "$pw" ] || die "The password is missing."
+    install_it
+    printf '%s\n%s\n' "$pw" "$pw" | smbpasswd -s -a "$1" >/dev/null || die "Samba did not take the password."
+}
+
+case "${1:-}" in
+    list)     cat "$LIST" 2>/dev/null || true ;;
+    add)      [ $# -eq 6 ] || die "usage: kb-share add NAME FOLDER OWNER me|all ro|rw"; add "${@:2}" ;;
+    remove)   remove "${2:?which one?}" ;;
+    password) password "${2:?whose?}" ;;
+    # (does this user have one already? root)
+    known)    root; command -v pdbedit >/dev/null && pdbedit -L 2>/dev/null | cut -d: -f1 | grep -qxF -- "${2:-}" ;;
+    off)      root; [ ! -e "$LIST" ] || : > "$LIST"; ! command -v smbd >/dev/null || { write_conf; serve; } ;;
+    *) echo "usage: kb-share list | add NAME FOLDER OWNER me|all ro|rw | remove NAME | password USER | off" >&2; exit 2 ;;
+esac

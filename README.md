@@ -49,6 +49,7 @@ system as an ISO or SD card image: [Downloads](#downloads-and-builds))
 | Media › Pictures | `mpv` | photos in coloured blocks or the real picture; opens them in Paint |
 | Media › Disc Player | `mpv`, `lsdvd` | DVD titles, audio CDs, data discs |
 | Internet › Internet Time Machine | the Internet Archive's Wayback Machine, ELinks | web sites as they were, years ago: famous old sites (1992 to 2001), any site in any year the archive has, or a surprise; the copies come without the archive's toolbar and their links lead on in the same years |
+| Internet › Shared folders | `samba`, `wsdd2` (installed when first used) | folders of this computer for Windows, Mac and Linux computers in the same network (SMB) |
 | Internet › Network drives | `cifs-utils`, `sshfs` | shared folders of Windows PCs, NAS boxes (SMB) and SSH servers (SFTP) as folders in `~/Network` |
 | Internet › Remote Kilobyte | `ssh` | another Kilobyte (its Program Manager and windows) inside a window |
 | Internet › Company desktops | Citrix's own client | installs the package you download from Citrix and runs it on the graphics screen; see below |
@@ -343,7 +344,8 @@ own.
   Podcasts, the Store...) does it with real forms: `kb_dialog` hands dialog's
   boxes to the desktop (`megabyte --dialog`). What is text by nature stays in a
   terminal window: the Terminal, BBSes, text adventures.
-- **Browser** is Firefox ESR in a window of the desktop, for the whole web, with a profile of its own.
+- **Browser** is Chromium in a window of the desktop, for the whole web, with a profile of its own
+  (bookmarks from Firefox, which it was before, come along).
 - **Web** is small and quick: text, links, pictures and forms, without scripts
   or styles; the Browser is in its menu for pages that need more. **Email** uses the account of
   the email setup; accounts that sign in with a web browser (Outlook) open in

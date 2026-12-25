@@ -54,6 +54,7 @@ mod term;
 mod three;
 mod tones;
 mod tune;
+mod valley;
 mod vector;
 mod web;
 mod window;
@@ -479,6 +480,19 @@ fn script(text: &str) -> i32 {
             }
             ("dump", _) => println!("{}", desk.dump()),
             // pictures by themselves: wall|pixels|saver|splash NAME WIDTH HEIGHT TENTHS FILE
+            // valley MONTH DAY MINUTE WEATHER WIDTH HEIGHT FILE
+            ("valley", _) => {
+                let f: Vec<&str> = rest.split_whitespace().collect();
+                let n = |i: usize| f.get(i).and_then(|v| v.parse::<i32>().ok()).unwrap_or(1);
+                let m = living::Moment::at(n(2), n(0) as usize - 1, n(1));
+                let sky = living::named(f.get(3).unwrap_or(&"")).unwrap_or(more::Sky::Some);
+                let since = Instant::now();
+                let c = valley::paint(n(4), n(5), &m, &living::Air::of(sky, if f[3] == "snow" { -3.0 } else { 9.0 }, &m));
+                println!("valley {} ms", since.elapsed().as_millis());
+                if let Err(e) = png::save(Path::new(f[f.len() - 1]), &c.px, c.w, c.h) {
+                    return bad(&e.to_string());
+                }
+            }
             ("picture", _) => {
                 let f: Vec<&str> = rest.split_whitespace().collect();
                 let [kind, name, w, h, t, file] = f[..] else { return bad("six words, please") };

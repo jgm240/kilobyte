@@ -35,8 +35,15 @@ fn helper() -> Option<&'static str> {
 
 fn right(user: &str, password: &str) -> bool {
     // (nothing to check with: nobody is locked out)
-    let Some(h) = helper() else { return true };
-    let run = Command::new(h).args([user, "nullok"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    // (somebody of a domain: PAM asks it, see py/pamcheck.py)
+    let own = std::fs::read_to_string("/etc/passwd").unwrap_or_default().lines().any(|l| l.split(':').next() == Some(user));
+    let argv = if own {
+        let Some(h) = helper() else { return true };
+        [h, user, "nullok"]
+    } else {
+        ["python3", "/usr/lib/kilobyte/py/pamcheck.py", user]
+    };
+    let run = Command::new(argv[0]).args(&argv[1..]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     let Ok(mut p) = run else { return false };
     if let Some(mut i) = p.stdin.take() {
         let _ = i.write_all(password.as_bytes()).and_then(|_| i.write_all(&[0]));

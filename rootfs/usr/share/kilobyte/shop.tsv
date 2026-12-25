@@ -134,7 +134,7 @@ hex|hex-a-hop|hex-a-hop|Games|Hex-a-Hop|Hop over tiles that vanish|16
 xmoto|xmoto|xmoto|Games|X-Moto|Motorbike tricks|40
 scummvm|scummvm|org.scummvm.scummvm|Games|ScummVM|Play your old point-and-click adventures|110
 thunderbird|thunderbird|thunderbird|Internet|Thunderbird|A large email program with a calendar|75
-chromium|chromium|chromium|Internet|Chromium|Another web browser|120
+firefox|firefox-esr|firefox-esr|Internet|Firefox|Another web browser|70
 falkon|falkon|org.kde.falkon|Internet|Falkon|A small web browser|110
 evolution|evolution|org.gnome.Evolution|Internet|Evolution|Email, calendar and contacts together|70
 transmission|transmission-gtk|transmission-gtk|Internet|Transmission|BitTorrent|10

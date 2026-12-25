@@ -1,0 +1,108 @@
+#!/bin/bash
+# Shared folders: let other computers in the network use folders of this one
+# (Windows, Mac, Linux and Kilobyte; with Samba, see kb-share).
+#   share            the list
+#   share FOLDER     share that one
+. /usr/lib/kilobyte/lib.sh
+
+T="Shared Folders"
+SHARE="$KB_LIB/kb-share"
+
+where() { # where NAME: how others get there
+    local host ip
+    host=$(hostname -s)
+    ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{ sub("/.*", "", $4); print $4; exit }')
+    printf '%s' "On Windows, in the address line of the Explorer:\n  \\\\\\\\${ip:-$host}\\\\$1\n\nOn a Mac, Finder > Go > Connect to Server:\n  smb://$host.local/${1// /%20}\n\nOn Kilobyte and Megabyte, Network Folders:\n  //${ip:-$host}/$1"
+}
+
+root_do() { # root_do ARGS...: kb-share as root; says what went wrong
+    local out
+    out=$(sudo "$SHARE" "$@" 2>&1) && return 0
+    kb_msg "$T" "\Z1$(tail -n 1 <<< "$out")\Zn" 9 66
+    return 1
+}
+
+ask_password() {
+    local a b
+    while true; do
+        a=$(kb_password "$T" "Others need your user name (\Zb$USER\Zn) and a password.\nChoose one for this; it may be the one you log in with:") || return 1
+        [ -n "$a" ] || continue
+        b=$(kb_password "$T" "Once more, please:") || return 1
+        [ "$a" != "$b" ] || break
+        kb_msg "$T" "Those were two different ones. Please try again." 7 56
+    done
+    kb_info "One moment..."
+    if ! b=$(printf '%s\n' "$a" | sudo "$SHARE" password "$USER" 2>&1); then
+        kb_msg "$T" "\Z1$(tail -n 1 <<< "$b")\Zn" 9 66
+        return 1
+    fi
+}
+
+share_folder() { # share_folder [FOLDER]
+    local folder=${1:-} name who how sel items=() d
+    if [ -z "$folder" ]; then
+        for d in Documents Pictures Music Videos Downloads; do [ ! -d "$HOME/$d" ] || items+=("$d" "Your folder $d"); done
+        sel=$(kb_dialog --title " $T " --ok-label "Next" --cancel-label "Back" --menu "Which folder should others see?" 0 66 0 \
+            Public "A folder only for this (it is made if it is not there)" "${items[@]}" \
+            Other  "Another folder...") || return
+        case $sel in
+            Public) mkdir -p "$HOME/Public"; folder=$HOME/Public ;;
+            Other)  folder=$(kb_input "$T" "The folder:" "$HOME/") || return ;;
+            *)      folder=$HOME/$sel ;;
+        esac
+    fi
+    [ -d "$folder" ] || { kb_msg "$T" "There is no folder $folder." 8 60; return; }
+    who=$(kb_dialog --title " ${folder##*/} " --ok-label "Next" --cancel-label "Back" --menu "Who may open it?" 0 66 0 \
+        me  "Whoever knows my name and a password" \
+        all "Everybody in this network, without a password") || return
+    how=$(kb_dialog --title " ${folder##*/} " --ok-label "Next" --cancel-label "Back" --menu "What may they do?" 0 66 0 \
+        ro "Look at the files and copy them" \
+        rw "Change and delete them, too") || return
+    if [ "$who$how" = allrw ]; then
+        kb_dialog --title " $T " --defaultno --yes-label "Share it" --no-label "Back" --yesno \
+            "Everybody in this network can then change and delete what is in \Zb${folder##*/}\Zn.\n\nIn a network you share with strangers (a hotel, a school) that is not a good idea." 11 64 || return
+    fi
+    name=$(kb_input "$T" "The name others see:" "$(basename "$folder" | tr -cd 'A-Za-z0-9 ._-' | cut -c1-40)") || return
+    [ -n "$name" ] || return
+    kb_sudo || return
+    if ! command -v smbd >/dev/null; then
+        kb_info "Installing Samba, the program for it (about 25 MB)..."
+    else
+        kb_info "One moment..."
+    fi
+    root_do add "$name" "$folder" "$USER" "$who" "$how" || return
+    if [ "$who" = me ] && ! sudo "$SHARE" known "$USER"; then
+        ask_password || { kb_msg "$T" "Without a password nobody can open it. You can set one in the list." 8 60; }
+    fi
+    kb_msg "$name is shared" "$(where "$name")" 18 66
+}
+
+if [ -n "${1:-}" ]; then
+    share_folder "$1"
+    exit
+fi
+sel=""
+while true; do
+    items=()
+    while IFS=$'\t' read -r name folder owner who how; do
+        [ -n "$name" ] && items+=("$name" "${folder/#$HOME/~}  ($([ "$who" = all ] && echo everybody || echo "$owner"), $([ "$how" = rw ] && echo changes || echo "only looking"))")
+    done < <("$SHARE" list)
+    n=$((${#items[@]} / 2))
+    items+=("» Share" "Share a folder")
+    if [ $n -gt 0 ]; then items+=("» Password" "Change the password for others" "» Stop" "Share nothing any more"); fi
+    sel=$(kb_dialog --title " $T " --default-item "$sel" --ok-label "Open" --cancel-label "Close" --menu \
+        "Folders of this computer that others in the network can use." 0 74 0 "${items[@]}") || exit 0
+    case $sel in
+        "» Share")    share_folder ;;
+        "» Password") kb_sudo && ask_password && kb_msg "$T" "The password is changed." 7 44 ;;
+        "» Stop")     kb_yesno "$T" "Stop sharing all of them? The files stay where they are." 8 56 && kb_sudo && root_do off ;;
+        *)
+            act=$(kb_dialog --title " $sel " --ok-label "Select" --cancel-label "Back" --menu "" 0 60 0 \
+                Where "How others get there" \
+                Stop  "Do not share it any more (the files stay)") || continue
+            case $act in
+                Where) kb_msg "$sel" "$(where "$sel")" 18 66 ;;
+                Stop)  kb_sudo && root_do remove "$sel" ;;
+            esac ;;
+    esac
+done

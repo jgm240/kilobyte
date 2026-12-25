@@ -22,6 +22,9 @@ impl Moment {
         let day = BEFORE[month.min(11)] + day_of_month - 1;
         Moment { minute, month: month.min(11), day, moon: (day as f32 / 29.53).fract() }
     }
+    pub fn moon(&self) -> f32 {
+        self.moon
+    }
     pub fn now() -> Moment {
         let t = sys::now();
         let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() / 86400.0);
@@ -30,12 +33,12 @@ impl Moment {
         Moment { moon, ..Moment::at(t.hour * 60 + t.min, t.month as usize, t.day) }
     }
     /// When the sun rises and sets, in hours, somewhere in the middle of the north.
-    fn sun(&self) -> (f32, f32) {
+    pub fn sun(&self) -> (f32, f32) {
         let long = 12.0 + 4.0 * (std::f32::consts::TAU * (self.day - 80) as f32 / 365.0).sin();
         (12.4 - long / 2.0, 12.4 + long / 2.0)
     }
     /// 0 deep night to 1 day, and how red the sky is.
-    fn light(&self) -> (f32, f32) {
+    pub fn light(&self) -> (f32, f32) {
         let (up, down) = self.sun();
         let t = self.minute as f32 / 60.0;
         let soft = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
@@ -43,7 +46,7 @@ impl Moment {
         let red = (-((t - up) / 0.75).powi(2)).exp().max((-((t - down) / 0.85).powi(2)).exp());
         (l, red)
     }
-    fn winter(&self) -> bool {
+    pub fn winter(&self) -> bool {
         matches!(self.month, 11 | 0 | 1)
     }
 }
@@ -57,6 +60,9 @@ pub struct Air {
     pub white: f32,
 }
 impl Air {
+    pub fn clouds(&self) -> f32 {
+        self.clouds
+    }
     pub fn of(sky: Sky, degrees: f32, m: &Moment) -> Air {
         let clouds = match sky { Sky::Sun => 0.12, Sky::Some => 0.45, Sky::Fog => 0.6, Sky::Cloud => 0.85, _ => 0.95 };
         // (at Christmas there is snow, whatever the weather says)
