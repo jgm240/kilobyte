@@ -26,8 +26,14 @@ have_dosbox() {
 
 # On the graphics screen, full screen; Ctrl+F9 or "exit" ends DOSBox.
 run_dosbox() {
-    kb_dialog --title " $T " --infobox "Starting DOSBox ...\n\nCtrl+F9 ends it; Ctrl+Alt+Backspace leaves at once." 7 60
-    "$KB_LIB/kb-x" dosbox -fullscreen "$@" ||
+    local how=-fullscreen
+    if [ -n "${KB_X_DESK:-}" ]; then
+        how=""
+        kb_dialog --title " $T " --infobox "Starting DOSBox ...\n\nIt has a window of its own. Ctrl+F9 ends it." 7 60
+    else
+        kb_dialog --title " $T " --infobox "Starting DOSBox ...\n\nCtrl+F9 ends it; Ctrl+Alt+Backspace leaves at once." 7 60
+    fi
+    "$KB_LIB/kb-x" dosbox $how "$@" ||
         kb_msg "$T" "The graphics screen could not start.\n\nDetails are in ~/.cache/kilobyte-x.log." 9 60
 }
 

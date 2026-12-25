@@ -84,6 +84,7 @@ pub const TABS: &[Tab] = &[
         row("rewind", "Keep versions of my files", "For Rewind: Documents, Desktop and Pictures, once an hour", "1", Switch),
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
         row("shadows", "Shadows", "Under windows and menus", "1", Switch),
+        row("on_x", "Windows of all programs", "Browser, office and others have real windows of their own. Counts from the next login", "1", Switch),
         row("first", "Programs opens with", "", "start", Choice(&[("start", "Start here"), ("all", "All programs")])),
         row("recent", "Recent files in Programs", "What you worked on lately", "1", Switch),
     ] },

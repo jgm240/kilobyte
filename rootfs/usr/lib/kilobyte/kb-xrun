@@ -1,0 +1,23 @@
+#!/bin/bash
+# kb-xrun ID NAME: start an installed program (its .desktop file's name) on
+# Megabyte's desktop when that runs on an X server: graphical ones open their
+# own windows, those for the terminal get a window with a terminal.
+. /usr/lib/kilobyte/lib.sh
+mapfile -t how < <(python3 "$KB_LIB/py/aptapps.py" exec "${1:?usage: kb-xrun ID [NAME]}")
+[ ${#how[@]} -ge 3 ] || { echo "It is not installed any more." >&2; exit 1; }
+if [ "${how[0]}" = terminal ]; then
+    exec python3 "$KB_LIB/py/deskrun.py" window "${how[1]}" L "${how[@]:2}"
+fi
+# LibreOffice from "apt install libreoffice" has no modern controls: they are
+# in a package that Debian only suggests.
+case ${how[2]} in
+    *libreoffice* | *soffice* | */lo[a-z]*)
+        if [ -d /usr/lib/libreoffice/program ] && ! ls /usr/lib/libreoffice/program/*gtk3* >/dev/null 2>&1 &&
+            [ ! -e "$KB_CONF/office-plain" ]; then
+            mkdir -p "$KB_CONF" && : > "$KB_CONF/office-plain"      # (said once)
+            python3 "$KB_LIB/py/deskrun.py" notify "LibreOffice looks old?" \
+                "Its modern controls are missing. In the Terminal: sudo apt install libreoffice-gtk3"
+        fi ;;
+esac
+cd "$HOME" || exit 1
+exec "${how[@]:2}"

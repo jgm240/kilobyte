@@ -29,6 +29,7 @@ extern "C" {
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
     fn setsid() -> c_int;
     fn killpg(pg: c_int, sig: c_int) -> c_int;
+    fn kill(pid: c_int, sig: c_int) -> c_int;
     fn tcgetpgrp(fd: c_int) -> c_int;
     fn tcflush(fd: c_int, which: c_int) -> c_int;
     fn signal(sig: c_int, handler: usize) -> usize;
@@ -307,6 +308,11 @@ pub fn end_group(mut c: Child) {
         unsafe { killpg(pid, SIGKILL) };
         let _ = c.wait();
     });
+}
+
+/// SIGTERM.
+pub fn ask_to_end(c: &Child) {
+    unsafe { kill(c.id() as c_int, SIGTERM) };
 }
 
 /// Nobody waits for it; it is still cleared away when it ends.

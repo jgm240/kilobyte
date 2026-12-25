@@ -8,6 +8,8 @@ use crate::more;
 use crate::pets::{self, On, Pet, World};
 use crate::visit;
 use crate::form::Form;
+use crate::guest::{without, Guest, Info, Plan, Spot};
+use crate::x11::Id;
 use crate::icons;
 use crate::json::Json;
 use crate::lock::Lock;
@@ -299,6 +301,11 @@ pub struct Desk {
     shuffled: Instant,
     /// Kilobyte is really here (not a test on another computer).
     kilobyte: bool,
+    /// The desktop looks after the windows of an X server.
+    pub on_x: bool,
+    /// The X server shows the pointer.
+    pub no_pointer: bool,
+    awaited: Vec<Awaited>,
 }
 
 fn clipboard_file() -> PathBuf {
@@ -378,6 +385,9 @@ impl Desk {
             wants: vec![],
             dying: vec![],
             kilobyte: Path::new(LIB).is_dir(),
+            on_x: false,
+            no_pointer: false,
+            awaited: vec![],
         };
         d.new_pets();
         d.make_wall();
@@ -562,6 +572,22 @@ impl Desk {
             e("KB_WIN", id.to_string()),
             e("NCURSES_NO_UTF8_ACS", "1".into()),
         ]
+        .into_iter()
+        .chain(if self.on_x {
+            let dark = crate::look::is_dark(&self.look);
+            let mut v = vec![e("KB_X_DESK", "1".into()), e("XDG_CURRENT_DESKTOP", "Megabyte".into()), e("GTK_THEME", if dark { "Adwaita:dark" } else { "Adwaita" }.into())];
+            if self.scale > 1 {
+                v.extend([e("GDK_SCALE", self.scale.min(3).to_string()), e("QT_SCALE_FACTOR", self.scale.min(3).to_string())]);
+            }
+            // (LibreOffice takes its own old controls on a desktop it does not know)
+            if std::fs::read_dir("/usr/lib/libreoffice/program").is_ok_and(|mut d| d.any(|f| f.is_ok_and(|f| f.file_name().to_string_lossy().contains("gtk3")))) {
+                v.push(e("SAL_USE_VCLPLUGIN", "gtk3".into()));
+            }
+            v
+        } else {
+            vec![]
+        })
+        .collect()
     }
 
     /// Where a new window of this inside size goes.
@@ -612,6 +638,9 @@ impl Desk {
     }
 
     fn open_native(&mut self, id: &str, path: Option<&Path>) {
+        if self.on_x && id == "mb:browser" && crate::xapp::has_browser() {
+            return self.browse(path);
+        }
         // One window each for those that show only one thing.
         let again = self.windows.iter().find(|w| {
             w.app == id
@@ -676,6 +705,10 @@ impl Desk {
             "Lock" => return self.lock(None),
             "Saver" => return self.save_screen(None),
             _ => {}
+        }
+        if self.on_x && id.starts_with("Apt:") {
+            let id = id.to_string();
+            return self.run_x(&id, &name, &[format!("{}/kb-xrun", LIB), id[4..].to_string(), name.clone()]);
         }
         let argv = if self.kilobyte { vec!["/usr/bin/kilobyte".into(), "--app".into(), id.into()] } else { vec![std::env::var("SHELL").unwrap_or("/bin/sh".into())] };
         self.open_term(id, &name, &size, &argv, None);
@@ -1963,6 +1996,7 @@ impl Desk {
             }
             self.read_desktop();
             self.idle();
+            self.x_wait();
             if self.kilobyte && self.settings.get("rewind", "1") == "1" {
                 crate::rewind::hourly();
             }
@@ -2644,6 +2678,7 @@ fn word_at(v: &TermView, at: (usize, usize)) -> ((usize, usize), (usize, usize))
 impl Drop for Desk {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.sock_path);
+        self.awaited.drain(..).for_each(|a| sys::end_group(a.child));
         for w in self.windows.drain(..).collect::<Vec<_>>() {
             if let Body::Term(t) = w.body {
                 self.put_away(*t);
@@ -2663,4 +2698,5 @@ impl Drop for Desk {
 }
 
 include!("around.rs");
+include!("guests.rs");
 include!("pops.rs");

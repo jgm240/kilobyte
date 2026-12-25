@@ -40,6 +40,38 @@ shot() { # shot SECONDS: the screen that long after the start
     echo "screendump $out/$how-$(printf %03d "$1").ppm" | socat - "UNIX-CONNECT:$sock" > /dev/null || true
 }
 for t in $times; do shot $t; done
+# Then somebody types: is the desktop on its X server, and does a program get a
+# window there? (US keyboard; ARM without an accelerator is too slow for it.)
+keys() { # keys NAME...: press keys, as QEMU calls them
+    local k
+    for k in "$@"; do
+        echo "sendkey $k" | socat - "UNIX-CONNECT:$sock" > /dev/null || true
+        sleep 0.12
+    done
+}
+words() { # words TEXT: type it (small and capital letters, digits, and /.- )
+    local i c
+    for ((i = 0; i < ${#1}; i++)); do
+        c=${1:i:1}
+        case $c in
+            [A-Z]) keys "shift-${c,,}" ;;
+            " ")   keys spc ;;
+            /)     keys slash ;;
+            .)     keys dot ;;
+            -)     keys minus ;;
+            *)     keys "$c" ;;
+        esac
+    done
+}
+if [ "$how" = bios ] || [ "$how" = uefi ]; then
+    now() { echo $(($(date +%s) - start)); }
+    keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
+    words "ls /tmp/.X11-unix"; keys ret; sleep 0.5
+    words "tail -n 12 .cache/megabyte-x.log"; keys ret; sleep 1.5
+    shot "$(now)"
+    keys meta_l; sleep 1.5; words browser; sleep 1; keys ret; sleep 14
+    shot "$(now)"; sleep 8; shot "$(now)"
+fi
 sleep 1
 for f in "$out/$how"-*.ppm; do
     ffmpeg -loglevel error -y -i "$f" "${f%.ppm}.png" && rm "$f"

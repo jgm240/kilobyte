@@ -127,6 +127,14 @@ pub trait Native {
     fn icon(&self, _n: i32) -> Option<std::rc::Rc<crate::vector::Img>> {
         None
     }
+    /// The window of an X program (guest.rs).
+    fn guest(&mut self) -> Option<&mut crate::guest::Guest> {
+        None
+    }
+    /// Its number on the X server, or 0.
+    fn x_id(&self) -> u32 {
+        0
+    }
     /// The folder or file it shows, to find it again.
     fn shows(&self) -> Option<PathBuf> {
         None
