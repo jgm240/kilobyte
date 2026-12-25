@@ -183,6 +183,7 @@ mb:cards|accessories|Flashcards|Learn words, or anything with question and answe
 mb:piano|media|Piano|Play with the mouse or the keyboard; it teaches four songs|Pi|M
 mb:recorder|media|Recorder|Record your voice|Re|M
 mb:breathe|accessories|Breathe|A quiet minute|Br|S
+mb:calm|media|Calm|Rain, the sea or a fire, to work, read or fall asleep by|Ca|M
 mb:rewind|main|Rewind|Your files as they were an hour, a day or a month ago|«R|L
 mb:phone|main|From My Phone|Photos and files from your phone, and to it|Ph|M
 mb:visit|internet|Visit Somebody|Your pet goes to another Megabyte computer, with a few words from you|Vi|M
@@ -316,6 +317,7 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:piano" => Box::new(more::Piano::new()),
         "mb:recorder" => Box::new(more::Recorder::new()),
         "mb:breathe" => Box::new(more::Breathe::new()),
+        "mb:calm" => Box::new(crate::calm::Calm::new()),
         "mb:rewind" => Box::new(crate::rewind::Rewind::new(path)),
         "mb:phone" => Box::new(crate::phone::Phone::new(path)),
         "mb:maker" => Box::new(crate::maker::Maker::new(path)),
@@ -420,6 +422,12 @@ const BOX: (i32, i32) = (92, 78);
 
 fn plural(n: usize) -> String {
     if n == 1 { "1 item".into() } else { format!("{} items", n) }
+}
+
+/// `name`, or with a number if there is one already.
+pub fn free_name(dir: &Path, name: &str) -> Option<PathBuf> {
+    let (stem, ext) = match name.rsplit_once('.') { Some((s, e)) if !s.is_empty() => (s, format!(".{}", e)), _ => (name, String::new()) };
+    (1..1000).map(|i| dir.join(if i == 1 { name.to_string() } else { format!("{} {}{}", stem, i, ext) })).find(|p| std::fs::symlink_metadata(p).is_err())
 }
 
 pub fn size_text(n: u64) -> String {
@@ -586,6 +594,12 @@ impl Files {
                 }
             }
             "earlier" => self.asks.extend(files.into_iter().take(1).map(|f| Ask::With("mb:rewind", f))),
+            "shortcut" => {
+                let desk = home().join("Desktop");
+                let _ = std::fs::create_dir_all(&desk);
+                let n = files.iter().filter(|f| f.parent() != Some(&desk)).filter(|f| free_name(&desk, &f.file_name().unwrap_or_default().to_string_lossy()).is_some_and(|to| std::os::unix::fs::symlink(f, to).is_ok())).count();
+                self.asks.push(Ask::Tell("Files".into(), if n > 0 { "The shortcut is on the desktop." } else { "It is on the desktop already." }.into()));
+            }
             "phone" => self.asks.extend(files.into_iter().filter(|f| f.is_file()).map(|f| Ask::With("mb:phone", f))),
             "trash" if !files.is_empty() => self.asks.push(Ask::Discard(files)),
             "rename" => {
@@ -796,7 +810,7 @@ impl Native for Files {
                     if self.sel.is_empty() {
                         v.extend([item("New folder", "folder"), item(if self.hidden { "Hide hidden files" } else { "Show hidden files" }, "hidden")]);
                     } else {
-                        v.extend([item("Open", "open"), item("Open with…", "with"), item("Copy", "copy"), item("Cut", "cut"), item("Rename", "rename"), item("Throw away", "trash"), item("Earlier versions…", "earlier"), item("Send to my phone", "phone")]);
+                        v.extend([item("Open", "open"), item("Open with…", "with"), item("Copy", "copy"), item("Cut", "cut"), item("Rename", "rename"), item("Throw away", "trash"), item("Earlier versions…", "earlier"), item("Send to my phone", "phone"), item("Shortcut on the desktop", "shortcut")]);
                     }
                     if self.held.is_some() {
                         v.push(item("Paste", "paste"));

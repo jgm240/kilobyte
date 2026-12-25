@@ -16,6 +16,7 @@ use crate::look::{home, chosen, kilobyte_setting, text_colours, wallpaper, Look,
 use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, Native, Picture};
 use crate::png;
 use crate::sys;
+use crate::tones;
 use crate::three::Saver;
 use crate::tune;
 use crate::window::{outer, Body, Over, Part, Pixels, TermView, Window, CELL_H, CELL_W, FRAME, PAD, SHADOW};
@@ -119,6 +120,10 @@ enum Do {
     Shot,
     Set(&'static str, &'static str),
     With(&'static str, PathBuf),
+    /// A program's picture on the desktop.
+    Shortcut(String),
+    /// Choose one for it in Programs.
+    ToDesktop,
     /// What a guest brought.
     Take(PathBuf),
     /// Something with one of the animals.
@@ -203,6 +208,28 @@ struct DeskIcon {
     name: String,
     path: PathBuf,
     dir: bool,
+    /// The program a shortcut is for ("" for files).
+    app: String,
+    /// It lies elsewhere.
+    link: bool,
+}
+impl DeskIcon {
+    fn read(path: PathBuf) -> DeskIcon {
+        let mut name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut app = String::new();
+        if let Some(stem) = name.strip_suffix(".desktop").map(String::from) {
+            let t = std::fs::read_to_string(&path).unwrap_or_default();
+            let get = |k: &str| t.lines().find_map(|l| l.strip_prefix(k)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            // (one of an installed program that somebody copied here)
+            let installed = || Path::new("/usr/share/applications").join(&name).exists().then(|| format!("Apt:{}", stem));
+            if let Some(id) = get("X-Megabyte=").or_else(installed) {
+                app = id;
+                name = get("Name=").unwrap_or(stem);
+            }
+        }
+        let link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_symlink());
+        DeskIcon { kind: "", dir: path.is_dir(), name, path, app, link }
+    }
 }
 
 pub struct Desk {
@@ -481,6 +508,9 @@ impl Desk {
     fn set_focus(&mut self, id: Option<u32>) {
         if let Some(i) = id.and_then(|id| self.index(id)) {
             let mut w = self.windows.remove(i);
+            if w.minimised {
+                tones::play("up");
+            }
             w.minimised = false;
             let r = w.with_shadow();
             let space = w.space;
@@ -511,6 +541,7 @@ impl Desk {
 
     fn go_space(&mut self, n: usize) {
         if n < SPACES && n != self.space {
+            tones::play("space");
             self.space = n;
             self.drag = None;
             self.snap = None;
@@ -552,6 +583,7 @@ impl Desk {
         let mut w = Window { id, app: app.into(), page: None, sign, cat, title, rect, restore: None, minimised: false, space: self.space, body };
         w.place(rect);
         self.windows.push(w);
+        tones::play("open");
         self.pop = None;
         self.set_focus(Some(id));
         self.hurt_all();
@@ -718,6 +750,7 @@ impl Desk {
     pub fn at_start(&mut self) {
         crate::look::TWELVE.store(self.set_on("clock12"), std::sync::atomic::Ordering::Relaxed);
         crate::gfx::set_shadows(self.set_on("shadows"));
+        tones::listen(&self.settings);
         self.light();
         if !self.settings.get("key_delay", "").is_empty() || !self.settings.get("key_rate", "").is_empty() {
             self.wants.push(Want::Repeat(self.setting("key_delay") as u32, self.setting("key_rate") as u32));
@@ -771,6 +804,10 @@ impl Desk {
     }
 
     pub fn greet(&mut self) {
+        tones::listen(&self.settings);
+        // (the first one after the computer was switched on hears more)
+        let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split('.').next()?.parse::<u32>().ok()).unwrap_or(u32::MAX);
+        tones::play(if up < 240 { "start" } else { "login" });
         self.stickies(false);
         self.focus = None;
         self.focus_top();
@@ -790,6 +827,7 @@ impl Desk {
         let name = files.first().and_then(|f| f.file_name()).map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let what = if files.len() == 1 { name } else { format!("{} things", files.len()) };
         self.slow_next = Instant::now();
+        tones::play(if ok { "trash" } else { "error" });
         if ok {
             self.note_with("In the trash", &what, 12, Some(("Put back".into(), Do::Restore(files))));
         } else {
@@ -798,6 +836,7 @@ impl Desk {
     }
 
     fn restore(&mut self, files: &[PathBuf]) {
+        tones::play("back");
         for f in files {
             if !crate::more::restore(f) {
                 self.note("Trash", &format!("{} could not be put back.", f.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())), 8);
@@ -807,6 +846,12 @@ impl Desk {
     }
 
     fn open(&mut self, p: &Path, choose: bool) {
+        if !choose && p.extension().is_some_and(|e| e == "desktop") && p.parent() == Some(&home().join("Desktop")) {
+            let k = DeskIcon::read(p.to_path_buf());
+            if !k.app.is_empty() {
+                return self.start(&k.app);
+            }
+        }
         if !choose && p.is_dir() {
             return self.open_native("mb:files", Some(p));
         }
@@ -879,6 +924,9 @@ impl Desk {
     fn close(&mut self, id: u32) {
         let Some(i) = self.index(id) else { return };
         let w = self.windows.remove(i);
+        if w.space == self.space && !w.minimised {
+            tones::play("close");
+        }
         self.hurt(w.with_shadow());
         if let Body::Term(t) = w.body {
             self.put_away(*t);
@@ -905,6 +953,7 @@ impl Desk {
         let a = self.work();
         if let Some(w) = self.win(id) {
             let old = w.with_shadow();
+            tones::play(if w.restore.is_some() { "small" } else { "large" });
             let r = match w.restore.take() {
                 Some(r) => r,
                 None => {
@@ -927,6 +976,7 @@ impl Desk {
             _ => a,
         };
         let Some(w) = self.win(id) else { return };
+        tones::play(if side == 8 { "small" } else { "snap" });
         let old = w.with_shadow();
         if side == 8 {
             match w.restore.take() {
@@ -958,6 +1008,7 @@ impl Desk {
                 }
             }
             Do::Minimise(id) => {
+                tones::play("down");
                 self.hurt_window(id);
                 if let Some(w) = self.win(id) {
                     w.minimised = true;
@@ -993,6 +1044,7 @@ impl Desk {
             Do::Restore(p) => self.restore(&p),
             Do::AskEmpty => self.ask("Empty the trash", "Delete everything in the trash for good? It cannot be brought back then.", "Delete", Do::Empty),
             Do::Empty => {
+                tones::play("empty");
                 let _ = sys::quiet(&[&format!("{}/kb-trash", LIB), "empty"], &[]);
                 self.slow_next = Instant::now() + Duration::from_millis(400);
             }
@@ -1029,6 +1081,11 @@ impl Desk {
             }
             Do::Set(k, v) => self.change(k, v),
             Do::With(n, p) => self.open_native(n, Some(&p)),
+            Do::Shortcut(id) => self.shortcut_for(&id),
+            Do::ToDesktop => {
+                self.toggle_launcher();
+                self.note("Shortcuts", "Find the program, press the right mouse button on it and choose \"Put on the desktop\".", 14);
+            }
             Do::Copy(id) => self.copy_from(id),
             Do::Paste(id) => {
                 let t = self.clip.clone();
@@ -1055,12 +1112,33 @@ impl Desk {
                 self.slow_next = Instant::now();
             }
             Do::Power(what) => {
-                let _ = sys::quiet(&["bash", "-c", &format!(". {0}/lib.sh; kb_sound shutdown wait; exec sudo -n {0}/kb-root power {1}", LIB, what)], &[]);
+                let _ = sys::quiet(&["bash", "-c", &format!(". {0}/lib.sh; timeout 5 /usr/bin/megabyte --sound {2}; exec sudo -n {0}/kb-root power {1}", LIB, what, if what == "reboot" { "restart" } else { "shutdown" })], &[]);
             }
             Do::Lock => self.lock(None),
-            Do::Logout => self.wants.push(Want::Logout),
+            Do::Logout => {
+                tones::play("logout");
+                self.wants.push(Want::Logout);
+            }
             Do::Nothing => {}
         }
+    }
+
+    /// Put a program on the desktop: a small file as other desktops have it, too.
+    fn shortcut_for(&mut self, id: &str) {
+        let name = self.app(id).or_else(|| self.extra.iter().find(|a| a.id == id)).map_or(id.to_string(), |a| a.name.clone());
+        let dir = home().join("Desktop");
+        let _ = std::fs::create_dir_all(&dir);
+        let old = self.icons.iter().any(|k| k.app == id);
+        let to = natives::free_name(&dir, &format!("{}.desktop", name.replace('/', "-")));
+        let text = format!("[Desktop Entry]\nType=Application\nName={}\nExec=/usr/bin/megabyte --start {}\nX-Megabyte={}\n", name, id, id);
+        match to.filter(|_| !old).map(|p| std::fs::write(p, text)) {
+            None => self.note("Desktop", &format!("{} is on the desktop already.", name), 5),
+            Some(Err(e)) => self.note("Not moved", &format!("No shortcut: {}", e), 8),
+            Some(Ok(())) => tones::play("point"),
+        }
+        // (at once: a second click must see the first one's)
+        self.icons_seen = None;
+        self.read_desktop();
     }
 
     fn save_pins(&mut self) {
@@ -1129,8 +1207,13 @@ impl Desk {
         self.settings.set(k, v);
         match k {
             "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" => {}
-            "chime" if v == "1" => crate::more::chime(),
-            "chime" => {}
+            "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
+                tones::listen(&self.settings);
+                // (so that one hears what was chosen)
+                if v != "0" {
+                    tones::play(match k { "sound_loud" => "volume", "snd_start" => "login", "snd_windows" => "open", "snd_devices" => "plug", "snd_acts" => "shot", "snd_games" => "win", "sound_set" => "done", _ => "note" });
+                }
+            }
             "night" | "warmth" | "night_from" | "night_to" => self.light(),
             "clock12" | "shadows" => {
                 self.at_start();
@@ -1340,7 +1423,11 @@ impl Desk {
         if !std::mem::replace(&mut self.status_seen, true) {
             return;
         }
+        if old[1].ends_with('+') != new[1].ends_with('+') && !old[1].is_empty() && !new[1].is_empty() {
+            tones::play(if new[1].ends_with('+') { "power" } else { "battery" });
+        }
         if old[0] != new[0] && !new[0].is_empty() {
+            tones::play("network");
             self.note("Network", &new[0], 6);
         }
         if new[2] == "update" && old[2] != "update" {
@@ -1349,9 +1436,11 @@ impl Desk {
         let list = |s: &str| s.split(';').filter(|u| !u.is_empty()).map(String::from).collect::<Vec<_>>();
         let (was, is) = (list(&old[4]), list(&new[4]));
         for u in is.iter().filter(|u| !was.contains(u)) {
+            tones::play("plug");
             self.note_with("USB stick", &format!("{} was plugged in.", u), 15, Some(("Open".into(), Do::Start("USB".into()))));
         }
         for u in was.iter().filter(|u| !is.contains(u)) {
+            tones::play("unplug");
             self.note("USB stick", &format!("{} was removed.", u), 6);
         }
     }
@@ -1367,8 +1456,14 @@ impl Desk {
             return;
         }
         let seconds = if title == "Volume" { seconds } else { (seconds * self.setting("note_time").max(1) as u64 / 10).max(2) };
-        if self.set_on("chime") && title != "Volume" {
-            crate::more::chime();
+        match title {
+            // (these have a sound of their own, or somebody just did it)
+            "Volume" | "In the trash" | "Screenshot" | "USB stick" | "Disc" | "Network" | "Power" => {}
+            "Battery low" => tones::play("low"),
+            "Not moved" | "Trash" | "Sorry" => tones::play("error"),
+            "Email" | "New mail" => tones::play("mail"),
+            "Update" | "Timer" => tones::play("important"),
+            _ => tones::play("note"),
         }
         let mut lines = wrap(text, NOTE_W - 28);
         lines.truncate(5);
@@ -1445,6 +1540,7 @@ impl Desk {
             self.pop = None;
             self.drag = None;
             self.lock = Some(Lock::new(reply));
+            tones::play("lock");
             self.hurt_all();
         }
     }
@@ -1763,6 +1859,7 @@ impl Desk {
             let again = k.tick();
             if k.open {
                 self.lock = None;
+                tones::play("unlock");
                 self.last_input = Instant::now();
             }
             if again {
@@ -1879,12 +1976,12 @@ impl Desk {
         if seen != self.icons_seen || (self.icons.is_empty() && self.settings.get("desk_icons", "1") == "1") {
             self.icons_seen = seen;
             self.icons = std::fs::read_dir(&d).into_iter().flatten().flatten()
-                .map(|e| DeskIcon { kind: "", name: e.file_name().to_string_lossy().into_owned(), dir: e.path().is_dir(), path: e.path() })
+                .map(|e| DeskIcon::read(e.path()))
                 .filter(|i| !i.name.starts_with('.')).collect();
-            self.icons.sort_by_key(|i| (!i.dir, i.name.to_lowercase()));
+            self.icons.sort_by_key(|i| (i.app.is_empty(), !i.dir, i.name.to_lowercase()));
             if self.settings.get("desk_icons", "1") == "1" {
                 let own = [("home", "My files", home()), ("trash", "Trash", crate::more::bin().join("files")), ("help", "Help", PathBuf::new())];
-                self.icons.splice(0..0, own.map(|(kind, name, path)| DeskIcon { kind, name: name.into(), path, dir: kind == "home" }));
+                self.icons.splice(0..0, own.map(|(kind, name, path)| DeskIcon { kind, name: name.into(), path, dir: kind == "home", app: String::new(), link: false }));
             }
             self.icon_sel = None;
             self.hurt_all();
@@ -2457,8 +2554,14 @@ impl Desk {
         let t = sys::now();
         let name = format!("Screenshot-{:04}-{:02}-{:02}-{:02}{:02}{:02}.png", t.year + 1900, t.month + 1, t.day, t.hour, t.min, t.sec);
         match png::save(&dir.join(&name), &self.canvas.px, self.canvas.w, self.canvas.h) {
-            Ok(()) => self.note_with("Screenshot", "It is in your folder Pictures.", 10, Some(("Look at it".into(), Do::Open(dir.join(&name), false)))),
-            Err(e) => self.note("Screenshot", &format!("Not saved: {}", e), 8),
+            Ok(()) => {
+                tones::play("shot");
+                self.note_with("Screenshot", "It is in your folder Pictures.", 10, Some(("Look at it".into(), Do::Open(dir.join(&name), false))))
+            }
+            Err(e) => {
+                tones::play("error");
+                self.note("Screenshot", &format!("Not saved: {}", e), 8);
+            }
         }
         self.hurt_all();
     }
@@ -2475,6 +2578,7 @@ impl Desk {
         if self.pop.is_none() {
             let t = format!("{}%", self.level().unwrap_or(0));
             self.hurt(self.notes_rect());
+            tones::play("volume");
             self.notes.retain(|n| n.title != "Volume");
             self.note("Volume", &t, 2);
         }

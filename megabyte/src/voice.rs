@@ -5,7 +5,7 @@
 use crate::games::Dice;
 
 pub const RATE: usize = 22050;
-const DT: f32 = 1.0 / RATE as f32;
+pub const DT: f32 = 1.0 / RATE as f32;
 const TAU: f32 = std::f32::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -21,7 +21,7 @@ pub enum What {
 }
 
 /// A value over the course of a call: (0 to 1, value), smooth in between.
-type Curve = &'static [(f32, f32)];
+pub type Curve = &'static [(f32, f32)];
 fn at(c: Curve, t: f32) -> f32 {
     let i = c.iter().position(|p| p.0 > t).unwrap_or(c.len());
     if i == 0 {
@@ -52,10 +52,10 @@ struct Call {
     rough: f32,
 }
 
-struct Rng(Dice);
+pub struct Rng(pub Dice);
 impl Rng {
     /// -1 to 1
-    fn next(&mut self) -> f32 {
+    pub fn next(&mut self) -> f32 {
         self.0.roll(1 << 16) as f32 / 32768.0 - 1.0
     }
     /// Around 1, by as much as `by`.
@@ -191,7 +191,7 @@ fn sing(c: &Call, r: &mut Rng) -> Vec<f32> {
 }
 
 /// No click at the beginning and the end.
-fn fade(x: &mut [f32], a: f32, b: f32) {
+pub fn fade(x: &mut [f32], a: f32, b: f32) {
     let n = x.len();
     let (a, b) = ((a * RATE as f32) as usize + 1, (b * RATE as f32) as usize + 1);
     for i in 0..n {
@@ -199,7 +199,7 @@ fn fade(x: &mut [f32], a: f32, b: f32) {
     }
 }
 /// Put a sound into another one, from a moment on.
-fn put(out: &mut Vec<f32>, when: f32, x: &[f32], loud: f32) {
+pub fn put(out: &mut Vec<f32>, when: f32, x: &[f32], loud: f32) {
     let from = (when.max(0.0) * RATE as f32) as usize;
     if out.len() < from + x.len() {
         out.resize(from + x.len(), 0.0);
@@ -208,7 +208,7 @@ fn put(out: &mut Vec<f32>, when: f32, x: &[f32], loud: f32) {
 }
 /// Something struck: tones that die away, each (Hz, seconds, strength), and falls
 /// in pitch by `drop` at the very first.
-fn struck(tones: &[(f32, f32, f32)], drop: f32, tick: f32, r: &mut Rng) -> Vec<f32> {
+pub fn struck(tones: &[(f32, f32, f32)], drop: f32, tick: f32, r: &mut Rng) -> Vec<f32> {
     let long = tones.iter().map(|t| t.1).fold(0.0, f32::max) * 5.0;
     let n = (long * RATE as f32) as usize;
     let mut phases = vec![0.0f32; tones.len()];
@@ -227,7 +227,7 @@ fn struck(tones: &[(f32, f32, f32)], drop: f32, tick: f32, r: &mut Rng) -> Vec<f
     out
 }
 /// Rushing air or rustling: (0 to 1, strength), between two pitches.
-fn rush(seconds: f32, loud: Curve, hz: Curve, wide: f32, r: &mut Rng) -> Vec<f32> {
+pub fn rush(seconds: f32, loud: Curve, hz: Curve, wide: f32, r: &mut Rng) -> Vec<f32> {
     let n = (seconds * RATE as f32) as usize;
     let (mut b, mut b2) = (Band::default(), Band::default());
     let mut out: Vec<f32> = (0..n)
@@ -605,7 +605,7 @@ fn strength(kind: &str, what: What) -> f32 {
 }
 
 /// Samples as aplay takes them: the room around it, no rumble, the right loudness.
-fn finish(mut x: Vec<f32>, loud: f32, room: f32) -> Vec<u8> {
+pub fn finish(mut x: Vec<f32>, loud: f32, room: f32) -> Vec<u8> {
     let tail = RATE / 6;
     let dry = x.len();
     x.resize(dry + tail, 0.0);

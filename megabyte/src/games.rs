@@ -114,6 +114,7 @@ impl Mines {
             if self.seen[i] {
                 continue;
             }
+            crate::tones::play("move");
             if self.mines[i] {
                 self.cur = i;
                 return self.end(false);
@@ -128,6 +129,7 @@ impl Mines {
         }
     }
     fn end(&mut self, won: bool) {
+        crate::tones::play(if won { "win" } else { "lose" });
         self.over = Some(won);
         self.took = self.since.map_or(0, |s| s.elapsed().as_secs());
     }
@@ -678,6 +680,7 @@ impl Reversi {
         self.b = put(&self.b, at, self.turn);
         self.last = Some(at);
         self.next();
+        crate::tones::play(match self.said { "You won!" => "win", "The computer won" => "lose", _ => "move" });
     }
     fn next(&mut self) {
         self.turn = -self.turn;
@@ -1085,6 +1088,7 @@ impl Chess {
             self.over = false;
             if me < 0 { "The computer thinks…" } else if check { "Check!" } else { "Your turn" }.into()
         };
+        crate::tones::play(if !self.over { if check { "bump" } else { "move" } } else if check { if me > 0 { "lose" } else { "win" } } else { "point" });
         if me < 0 && !self.over {
             let (tx, rx) = channel();
             let (p, level) = (self.p.clone(), self.level);
@@ -1553,6 +1557,7 @@ impl Robots {
         let me = self.me;
         let v: Vec<(i32, i32)> = self.robots.iter().map(|r| (r.0 + (me.0 - r.0).signum(), r.1 + (me.1 - r.1).signum())).collect();
         self.dead = v.contains(&me) || self.robots.contains(&me);
+        crate::tones::play(if self.dead { "lose" } else { "move" });
         let hit = |p: &(i32, i32)| self.scrap.contains(p) || v.iter().filter(|q| *q == p).count() > 1;
         let (gone, left): (Vec<_>, Vec<_>) = v.iter().copied().partition(hit);
         self.score += gone.len() * 10;

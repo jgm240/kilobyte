@@ -230,7 +230,7 @@ pub struct Settings {
     path: PathBuf,
 }
 
-fn config() -> PathBuf {
+pub fn config() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config"))
 }
 

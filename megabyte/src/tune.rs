@@ -52,9 +52,19 @@ pub const TABS: &[Tab] = &[
     Tab { id: "Notes", title: "Messages and tips", help: "The notes in the corner", rows: &[
         row("quiet", "Do not disturb", "Only what is important, such as an empty battery", "0", Switch),
         row("note_time", "How long they stay", "A click puts a note away at any time", "10", Choice(&[("6", "Short"), ("10", "Normal"), ("20", "Long")])),
-        row("chime", "Sound", "A quiet tone with every note", "0", Switch),
         row("hints", "Hints for new programs", "When you open one for the first time", "1", Switch),
         row("tips", "Tip of the day", "Something new at the first login of a day", "1", Switch),
+    ] },
+    Tab { id: "Sounds", title: "Sounds", help: "What the desktop sounds like, and when", rows: &[
+        row("sounds", "Sounds of the desktop", "Music, films and your pet are not meant", "1", Switch),
+        row("sound_set", "They sound like", "Listen: each choice plays something", "bells", Choice(&crate::tones::SETS)),
+        row("sound_loud", "How loud", "Compared with everything else", "70", Slider(10, 100, 10, "%")),
+        row("snd_start", "Start, end and lock", "When the computer starts, turns off, locks and unlocks", "1", Switch),
+        row("snd_windows", "Windows and menus", "They open, close, go away and come back", "1", Switch),
+        row("chime", "Messages", "Notes in the corner, questions, mistakes", "1", Switch),
+        row("snd_devices", "Sticks, discs and power", "Plugged in, taken out, an empty battery, the network", "1", Switch),
+        row("snd_acts", "What you do", "Screenshots, the trash, copying, how loud it is", "1", Switch),
+        row("snd_games", "Games", "Won, lost, a move, a point", "1", Switch),
     ] },
     Tab { id: "Clock", title: "Clock and calendar", help: "12 or 24 hours, the first day of the week", rows: &[
         row("clock12", "The clock", "In the dock, on the lock screen and in the screen saver", "0", Choice(&[("0", "24 hours"), ("1", "12 hours")])),

@@ -44,10 +44,12 @@ impl Pairs {
             return;
         }
         self.open.push(i);
+        crate::tones::play("deal");
         if let [a, b] = self.open[..] {
             self.tries += 1;
             if self.cards[a] == self.cards[b] {
                 (self.found[a], self.found[b]) = (true, true);
+                crate::tones::play(if self.found.iter().all(|f| *f) { "win" } else { "point" });
                 self.open.clear();
             } else {
                 self.back = Some(Instant::now() + Duration::from_millis(1300));
@@ -240,6 +242,7 @@ impl Four {
             self.turn = 0;
             self.said = "Nobody won";
         }
+        crate::tones::play(match self.won { Some(_) if me == 1 => "win", Some(_) => "lose", None => "move" });
         self.wait = (self.turn == -1).then(|| Instant::now() + Duration::from_millis(650));
     }
 }
@@ -391,6 +394,7 @@ impl Puzzle {
         }
         self.moves += 1;
         self.won = self.at.iter().enumerate().all(|(a, b)| a == *b);
+        crate::tones::play(if self.won { "win" } else { "move" });
     }
 }
 
@@ -659,6 +663,7 @@ impl Bricks {
             let (bx, by) = Bricks::brick(i);
             if self.wall[i] > 0 && x > bx - 1.2 && x < bx + 11.2 && y > by - 1.2 && y < by + 6.2 {
                 self.wall[i] = 0;
+                crate::tones::play("point");
                 self.points += 5 + 5 * (5 - (i / COLS) as u32);
                 // from which side did it come?
                 let side = (x - bx - 5.0).abs() / 5.0 > (y - by - 2.5).abs() / 2.5;
@@ -671,15 +676,18 @@ impl Bricks {
             let speed = (self.way.0.powi(2) + self.way.1.powi(2)).sqrt() * 1.012;
             let a = (x - self.bat) / (BAT / 2.0 + 1.5) * 1.05;
             self.way = (speed * a.sin(), -speed * a.cos());
+            crate::tones::play("bump");
             y = 92.0;
         }
         self.ball = (x, y);
         if y > 102.0 {
             self.balls -= 1;
             self.state = if self.balls == 0 { 3 } else { 0 };
+            crate::tones::play("lose");
         }
         if self.wall.iter().all(|w| *w == 0) {
             self.level += 1;
+            crate::tones::play("win");
             self.points += 100;
             self.build();
         }

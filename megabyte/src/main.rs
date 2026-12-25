@@ -12,6 +12,7 @@
 mod appicon;
 mod apps;
 mod ask;
+mod calm;
 mod console;
 mod desk;
 mod drm;
@@ -49,6 +50,7 @@ mod sys;
 mod talk;
 mod term;
 mod three;
+mod tones;
 mod tune;
 mod vector;
 mod web;
@@ -106,6 +108,7 @@ fn main() {
             }
         },
         Some("--splash") => splash::run(),
+        Some("--sound") if args.len() == 2 => tones::alone(&args[1]),
         Some("--dialog") => ask::dialog(&args[1..]),
         Some("--native") if args.len() > 1 => ask::native(&args[1], args.get(2).map(String::as_str)),
         Some("--set") if args.len() == 3 => ask::set(&args[1], &args[2]),
@@ -405,6 +408,13 @@ fn script(text: &str) -> i32 {
                 }
             }
             // sounds as files: voice KIND call|happy|eat|play FILE, noise NAME FILE
+            ("tone", _) => {
+                let f: Vec<&str> = rest.split_whitespace().collect();
+                let [set, id, file] = f[..] else { return bad("which set, which sound, which file?") };
+                if let Err(e) = std::fs::write(file, voice::wav(&tones::sound(set, id, 100))) {
+                    return bad(&e.to_string());
+                }
+            }
             ("voice" | "noise", _) => {
                 let f: Vec<&str> = rest.split_whitespace().collect();
                 let d = match f[..] {

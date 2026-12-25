@@ -703,7 +703,7 @@ if [ -z "${KILOBYTE_DESK:-}" ] && [ ! -e "$KB_CONF/windows-off" ] && [ ! -e "$KB
    [ -z "$kb_speech_boot" ] && [ -t 0 ] && command -v megabyte >/dev/null; then
     case $(tty) in
         /dev/tty[0-9]*)
-            kb_sound startup
+            # (its start has a sound of its own)
             # If it stops with an error it is started again: whoever uses it
             # knows no text mode. (Three times within a short while is enough;
             # status 3: it cannot run here at all.)

@@ -1312,26 +1312,17 @@ fn tone(freq: f32, seconds: f32, kind: usize) -> Vec<u8> {
     out
 }
 pub fn play_sound(d: Vec<u8>) {
-    std::thread::spawn(move || {
-        let r = Command::new("aplay").args(["-q", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", &RATE.to_string(), "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
-        if let Ok(mut p) = r {
-            if let Some(mut i) = p.stdin.take() {
-                let _ = i.write_all(&d);
-            }
-            let _ = p.wait();
-        }
-    });
+    std::thread::spawn(move || hear(&d));
 }
-/// The quiet tone of a note in the corner.
-pub fn chime() {
-    let (mut a, b) = (tone(880.0, 0.35, 2), tone(1174.7, 0.5, 2));
-    a.truncate(RATE / 8 * 2);
-    a.extend(b);
-    for s in a.chunks_exact_mut(2) {
-        let v = i16::from_le_bytes([s[0], s[1]]) / 3;
-        s.copy_from_slice(&v.to_le_bytes());
+/// Play it, and come back when it was heard.
+pub fn hear(d: &[u8]) {
+    let r = Command::new("aplay").args(["-q", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r", &RATE.to_string(), "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    if let Ok(mut p) = r {
+        if let Some(mut i) = p.stdin.take() {
+            let _ = i.write_all(d);
+        }
+        let _ = p.wait();
     }
-    play_sound(a);
 }
 pub struct Piano {
     kind: usize,

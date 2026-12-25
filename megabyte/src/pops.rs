@@ -178,6 +178,12 @@ impl Desk {
     // --- opening and closing them ---------------------------------------------------------
     fn show_pop(&mut self, p: Pop) {
         self.end_pop();
+        match &p {
+            Pop::Question(_) => tones::play("question"),
+            Pop::Launcher(_) => tones::play("programs"),
+            Pop::Switcher(..) => {}
+            _ => tones::play("menu"),
+        }
         self.pop = Some(p);
         self.hover(self.pointer.0, self.pointer.1);
         self.hurt_pop();
@@ -483,7 +489,7 @@ impl Desk {
                             if let Some(id) = self.found(l).get(i).map(|a| a.id.clone()) {
                                 if b == 3 && !id.starts_with("file:") {
                                     let pin = if self.pins.contains(&id) { ("Take out of the dock".into(), Do::Unpin(id.clone())) } else { ("Keep in the dock".into(), Do::Pin(id.clone())) };
-                                    self.open_menu(vec![("Open".into(), Do::Start(id)), pin], x, y);
+                                    self.open_menu(vec![("Open".into(), Do::Start(id.clone())), pin, ("Put on the desktop".into(), Do::Shortcut(id))], x, y);
                                 } else {
                                     self.end_pop();
                                     self.start(&id);
@@ -711,7 +717,7 @@ impl Desk {
         let start = |t: &str, id: &str| (t.to_string(), Do::Start(id.to_string()));
         let Some(k) = i.map(|i| &self.icons[i]) else {
             if b == 3 {
-                self.open_menu(vec![start("New sticky note", "mb:sticky"), ("New folder".into(), Do::NewFolder), start("Change the wallpaper…", "Settings:Wallpaper"), start("Settings", "mb:settings"), start("Terminal", "Terminal"), start("Help", "mb:help")], x, y);
+                self.open_menu(vec![start("New sticky note", "mb:sticky"), ("New folder".into(), Do::NewFolder), ("Shortcut to a program…".into(), Do::ToDesktop), start("Change the wallpaper…", "Settings:Wallpaper"), start("Settings", "mb:settings"), start("Terminal", "Terminal"), start("Help", "mb:help")], x, y);
             }
             return;
         };
@@ -737,6 +743,10 @@ impl Desk {
             (3, "home" | "help") => {
                 let id = if k.kind == "home" { "mb:files" } else { "mb:help" };
                 self.open_menu(vec![start("Open", id), ("Hide these three".into(), Do::Set("desk_icons", "0"))], x, y);
+            }
+            (3, _) if !k.app.is_empty() => {
+                let id = k.app.clone();
+                self.open_menu(vec![("Open".into(), Do::Start(id.clone())), ("Keep in the dock".into(), Do::Pin(id)), ("Take off the desktop".into(), Do::Trash(vec![p]))], x, y);
             }
             (3, _) => {
                 let mut v = vec![("Open".into(), Do::Open(p.clone(), false)), ("Open with…".into(), Do::Open(p.clone(), true))];
@@ -874,10 +884,23 @@ impl Desk {
                 c.chip(r, l.accent);
             }
             let art = match k.kind { "home" => "Files", "trash" => "Trash", "help" => "Help", _ => icons::file_kind(&k.name, k.dir) };
+            let a = self.app(&k.app).or_else(|| self.extra.iter().find(|a| a.id == k.app));
+            let (art, sign, cat) = if k.app.is_empty() { (art, "", "") } else { (k.app.as_str(), a.map_or("?", |a| &a.sign), a.map_or("more", |a| &a.cat)) };
             if k.kind == "trash" && self.trash_full {
                 icons::draw(c, r.x + r.w / 2 - 10, r.y - 3, 1, "file", "", "");
             }
-            icons::draw(c, r.x + (r.w - 32) / 2, r.y + 3, 2, art, "", "");
+            icons::draw(c, r.x + (r.w - 32) / 2, r.y + 3, 2, art, sign, cat);
+            if k.link {
+                // a small arrow: it lies somewhere else
+                let q = Rect::new(r.x + (r.w - 32) / 2 - 3, r.y + 22, 14, 14);
+                c.fill(q, l.line);
+                c.fill(q.inset(1), 0xffffff);
+                for i in 0..5 {
+                    c.fill(Rect::new(q.x + 3 + i, q.y + 9 - i, 2, 2), 0x20242c);
+                }
+                c.fill(Rect::new(q.x + 5, q.y + 4, 6, 2), 0x20242c);
+                c.fill(Rect::new(q.x + 9, q.y + 4, 2, 6), 0x20242c);
+            }
             for (n, t) in name_lines(&k.name, r.w - 6).iter().enumerate() {
                 let w = text_width(t);
                 let (x, y) = (r.x + (r.w - w) / 2, r.y + 38 + 17 * n as i32);
@@ -1309,7 +1332,11 @@ mod tests {
     fn desk(w: i32, h: i32) -> (Desk, std::sync::MutexGuard<'static, ()>) {
         let one = crate::natives::tests_home();
         let home = home();
-        let mut d = Desk::new(w, h, home.join("sock"));
+        // (one of its own: the last test's desktop takes its away when it ends,
+        // and that may be after this one began)
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut d = Desk::new(w, h, home.join(format!("sock{}", n)));
         d.kilobyte = false;
         d.tick();
         d.compose();
@@ -1519,6 +1546,36 @@ mod tests {
         d.input(Input::Move(r.right() + 40, r.bottom() + 25));
         d.input(Input::Button(1, false));
         assert_eq!((d.windows[0].rect.w, d.windows[0].rect.h), (r.w + 41, r.h + 26));
+    }
+
+    #[test]
+    fn programs_and_files_have_shortcuts_on_the_desktop() {
+        let (mut d, _one) = desk(1024, 768);
+        let n = d.icons.len();
+        d.act(Do::Shortcut("mb:calc".into()));
+        d.act(Do::Shortcut("mb:calc".into()));
+        d.icons_seen = None;
+        d.read_desktop();
+        // (once is enough)
+        assert_eq!(d.icons.len(), n + 1);
+        let i = d.icons.iter().position(|k| k.app == "mb:calc").unwrap();
+        assert!(!d.icons[i].name.contains("desktop"), "{}", d.icons[i].name);
+        let r = d.icon_rect(i);
+        click(&mut d, r.x + 20, r.y + 20, 1);
+        click(&mut d, r.x + 20, r.y + 20, 1);
+        assert_eq!(d.windows.last().map(|w| w.app.as_str()), Some("mb:calc"));
+        click(&mut d, r.x + 20, r.y + 20, 3);
+        assert!(matches!(&d.pop, Some(Pop::Menu(m)) if m.items.iter().any(|t| t.0 == "Take off the desktop")));
+        std::fs::remove_file(&d.icons[i].path).unwrap();
+        // a file that lies elsewhere
+        let to = home().join("Desktop/There");
+        std::os::unix::fs::symlink("/usr", &to).unwrap();
+        d.icons_seen = None;
+        d.read_desktop();
+        let k = d.icons.iter().find(|k| k.name == "There").unwrap();
+        assert!(k.link && k.dir);
+        std::fs::remove_file(to).unwrap();
+        assert_eq!(natives::free_name(Path::new("/"), "usr"), Some(PathBuf::from("/usr 2")));
     }
 
     #[test]
