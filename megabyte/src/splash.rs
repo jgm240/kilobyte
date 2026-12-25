@@ -7,8 +7,8 @@
 //!   /run/megabyte-splash/text   made by whoever needs the text console: end
 //!                               and show it
 use crate::console::Screen;
-use crate::gfx::{mix, text_width, Canvas, Color, Rect, BAYER};
-use crate::look::{hash, Look, LOOKS};
+use crate::gfx::{mix, modern, set_modern, text_width, Canvas, Color, Rect, BAYER};
+use crate::look::{hash, Look, LOOKS, MODERN};
 use crate::sys;
 use std::os::fd::AsRawFd;
 use std::path::Path;
@@ -27,6 +27,9 @@ const SIGN: [&str; 6] = ["##...##", "###.###", "#######", "##.#.##", "##...##", 
 /// The picture `t` seconds after the start. The same time gives the same
 /// picture, so one that is started again goes on where the last one was.
 pub fn frame(c: &mut Canvas, t: f32) {
+    if modern() {
+        return calm(c, t);
+    }
     let l: &Look = &LOOKS[0];
     let (w, h) = (c.w, c.h);
     let all = c.all();
@@ -129,6 +132,42 @@ pub fn frame(c: &mut Canvas, t: f32) {
     }
 }
 
+/// The one of the modern style: the sign, its name, and a ring of dots.
+fn calm(c: &mut Canvas, t: f32) {
+    let l = &MODERN[1];
+    let (w, h) = (c.w, c.h);
+    c.set_clip(Rect::new(0, 0, w, h));
+    let ease = |x: f32| { let x = x.clamp(0.0, 1.0); x * x * (3.0 - 2.0 * x) };
+    for y in 0..h {
+        let p = mix(0x0a0c10, l.sky[1], (y as f32 / h as f32 * 150.0) as u32);
+        c.fill(Rect::new(0, y, w, 1), p);
+    }
+    let ground = c.get(w / 2, h * 38 / 100);
+    let n = (h / 36).max(3);
+    let (x0, y0) = (w / 2 - n * 7 / 2, h * 36 / 100 - n * 3);
+    for (row, s) in SIGN.iter().enumerate() {
+        for (col, _) in s.chars().enumerate().filter(|(_, ch)| *ch == '#') {
+            let f = ease((t - 0.2 - (col + row) as f32 * 0.05) / 0.5);
+            c.fill(Rect::new(x0 + col as i32 * n, y0 + row as i32 * n, n, n), mix(ground, 0xffffff, (f * 256.0) as u32));
+        }
+    }
+    let big = (h / 260).max(1);
+    let f = ease((t - 1.0) / 0.6);
+    let name = "Megabyte";
+    c.text_big(w / 2 - text_width(name) * big / 2, y0 + n * 6 + h / 22, name, mix(ground, 0xffffff, (f * 240.0) as u32), big);
+    let r = (h / 26).max(6) as f32;
+    let (x, y) = (w as f32 / 2.0, h as f32 * 0.76);
+    for i in 0..5 {
+        // each dot runs round, quick at the top and slow at the bottom
+        let p = (t * 0.55 - i as f32 * 0.055).max(0.0);
+        let k = p.fract();
+        let a = (k + 0.12 * (k * std::f32::consts::TAU).sin()) * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        let s = (h / 130).max(2);
+        let seen = ease((t - 0.8 - i as f32 * 0.1) / 0.3);
+        c.round(Rect::new((x + r * a.cos()) as i32 - s / 2, (y + r * a.sin()) as i32 - s / 2, s, s), s / 2, mix(c.get(x as i32, y as i32), 0xffffff, (seen * 235.0) as u32));
+    }
+}
+
 fn uptime() -> f32 {
     std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split_whitespace().next()?.parse().ok()).unwrap_or(0.0)
 }
@@ -163,6 +202,7 @@ pub fn run() -> i32 {
     let Ok(signals) = sys::catch(&[sys::SIGTERM, sys::SIGINT, sys::SIGHUP]) else { return 1 };
     let _ = std::fs::remove_file(dir.join("again"));
     let _ = std::fs::write(&on, format!("{}\n", std::process::id()));
+    set_modern(std::fs::read_to_string("/etc/kilobyte/splash").map_or(true, |t| t.trim() != "classic"));
     let start = began();
     let since = Instant::now();
     let mut screen: Option<Screen> = None;
@@ -260,5 +300,11 @@ mod tests {
         assert!(a.px == b.px);
         frame(&mut b, 3.0);
         assert!(a.px != b.px);
+        set_modern(true);
+        for (w, h) in [(1, 1), (640, 400), (300, 700)] {
+            for t in [0.0, 0.4, 1.7, 77.7] {
+                frame(&mut Canvas::new(w, h), t);
+            }
+        }
     }
 }

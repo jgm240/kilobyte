@@ -1,5 +1,7 @@
 //! Megabyte: the desktop of Kilobyte with real pixels.
-//!   megabyte                      the desktop, on this text console
+//!   megabyte                      the desktop, on this text console (or, where there is
+//!                                 none, on the X server of $DISPLAY)
+//!   megabyte --x [full|WxH]       on the X server: the whole screen, or a window
 //!   megabyte --restore-console    text again, after a crash
 //!   megabyte --dialog ...         dialog(1)'s boxes as forms, for the program in a window
 //!   megabyte --native ID [FILE]   one of its own programs in this window
@@ -7,6 +9,7 @@
 //!   megabyte --set KEY VALUE      change a setting of the desktop (Looks)
 //!   megabyte --splash             the picture while the computer starts (root)
 //!   megabyte --script FILE        without a screen: do what FILE says (tests)
+mod appicon;
 mod apps;
 mod ask;
 mod console;
@@ -45,10 +48,12 @@ mod talk;
 mod term;
 mod three;
 mod tune;
+mod vector;
 mod web;
 mod window;
 mod x11;
 mod xapp;
+mod xseat;
 
 use console::{Console, Input, Inputs, Screen};
 use desk::{Desk, Want};
@@ -57,6 +62,7 @@ use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use sys::{PollFd, POLLIN};
+use xseat::{How, Seat};
 
 /// The desktop cannot run here; Kilobyte shows its text-mode one instead.
 const NOT_HERE: i32 = 3;
@@ -65,6 +71,20 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rc = match args.first().map(String::as_str) {
         None => session(),
+        Some("--x") => {
+            let how = match args.get(1).map(String::as_str) {
+                None => How::Usual,
+                Some("full") => How::Full,
+                Some(s) => match s.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))) {
+                    Some((w, h)) => How::Window(w, h),
+                    None => {
+                        eprintln!("usage: megabyte --x [full | WIDTHxHEIGHT]");
+                        std::process::exit(2);
+                    }
+                },
+            };
+            on_x(how)
+        }
         Some("--version") => {
             println!("Megabyte Desktop {}", env!("CARGO_PKG_VERSION"));
             0
@@ -89,7 +109,7 @@ fn main() {
         Some("--set") if args.len() == 3 => ask::set(&args[1], &args[2]),
         Some("--start") if args.len() == 2 => ask::start(&args[1]),
         _ => {
-            eprintln!("usage: megabyte [--restore-console | --script FILE | --version]");
+            eprintln!("usage: megabyte [--x [full | WIDTHxHEIGHT] | --restore-console | --script FILE | --version]");
             2
         }
     };
@@ -110,6 +130,8 @@ fn session() -> i32 {
     let opened = Console::open().and_then(|c| Screen::open().map(|s| (c, s)));
     let (mut con, mut screen) = match opened {
         Ok(v) => v,
+        // (in a terminal of another desktop)
+        Err(_) if std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) => return on_x(How::Usual),
         Err(e) => {
             eprintln!("megabyte: no screen for pixels here: {}", e);
             return NOT_HERE;
@@ -140,6 +162,80 @@ fn session() -> i32 {
     con.text();
     print!("\x1b[0m\x1b[2J\x1b[H");
     rc
+}
+
+/// The desktop as a program of an X server.
+fn on_x(how: How) -> i32 {
+    let mut seat = match Seat::open(how) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("megabyte: no X server: {}", e);
+            return NOT_HERE;
+        }
+    };
+    let set = look::Settings::load();
+    seat.screen.set_scale(set.int("scale", 0));
+    let Ok(signals) = sys::catch(&[sys::SIGTERM, sys::SIGHUP, sys::SIGINT]) else { return NOT_HERE };
+    let (w, h) = seat.screen.size();
+    let mut desk = Desk::new(w, h, socket_path());
+    desk.on_x = true;
+    desk.set_scale(seat.screen.scale);
+    desk.greet();
+    desk.at_start();
+    loop {
+        desk.tick();
+        for want in std::mem::take(&mut desk.wants) {
+            match want {
+                Want::Logout => return 0,
+                Want::Warm(n) => seat.screen.warm = n,
+                Want::Rescale(n) => {
+                    seat.screen.set_scale(n);
+                    let (w, h) = seat.screen.size();
+                    desk.set_scale(seat.screen.scale);
+                    desk.resize(w, h);
+                }
+                // (these belong to the X server or need a console)
+                Want::Console(..) => {
+                    desk.console_done(0);
+                    desk.note("Not here", "This needs the computer's own console: start Megabyte without X for it.", 12);
+                }
+                Want::SwitchConsole(_) | Want::Speed(_) | Want::Repeat(..) => {}
+            }
+        }
+        if let Some((w, h)) = seat.resized.take() {
+            let warm = seat.screen.warm;
+            seat.screen = Screen::memory(w, h, seat.x.bpp as usize);
+            seat.screen.warm = warm;
+            seat.screen.set_scale(look::Settings::load().int("scale", 0));
+            let (w, h) = seat.screen.size();
+            desk.set_scale(seat.screen.scale);
+            desk.resize(w, h);
+        }
+        if let Some(w) = desk.fine_wall.take() {
+            seat.screen.wall = w;
+        }
+        desk.render(|c, r| seat.screen.show(c, r));
+        seat.offer(desk.copied());
+        if let Err(e) = seat.flush() {
+            eprintln!("megabyte: the X server is gone: {}", e);
+            return 0;
+        }
+        let mut fds: Vec<PollFd> = [signals.as_raw_fd(), seat.x.fd()].into_iter().chain(desk.fds()).map(|fd| PollFd { fd, events: POLLIN, revents: 0 }).collect();
+        sys::wait_for(&mut fds, desk.patience());
+        if fds[0].revents != 0 {
+            return 0;
+        }
+        match seat.events() {
+            Ok(v) => v.into_iter().for_each(|e| desk.input(e)),
+            Err(_) => return 0,
+        }
+        if let Some(t) = seat.copied.take() {
+            desk.set_clip(t);
+        }
+        if std::mem::take(&mut seat.closed) {
+            desk.wish_logout();
+        }
+    }
 }
 
 fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32) -> i32 {

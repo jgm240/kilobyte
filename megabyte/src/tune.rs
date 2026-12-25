@@ -4,7 +4,7 @@
 use crate::gfx::{mix, text_width, Canvas, Rect};
 use crate::icons;
 use crate::keys::{Key, Sym};
-use crate::look::{Look, Settings};
+use crate::look::{said, Look, Settings};
 use crate::natives::{button, scroll_mark, Ask, Mouse, Native};
 use std::collections::HashMap;
 use std::path::Path;
@@ -67,7 +67,8 @@ pub const TABS: &[Tab] = &[
         row("night_from", "Evening begins at", "", "20", Slider(16, 23, 1, ":00")),
         row("night_to", "and ends at", "", "7", Slider(4, 10, 1, ":00")),
     ] },
-    Tab { id: "Desk", title: "Desktop and windows", help: "Icons, a changing wallpaper, windows", rows: &[
+    Tab { id: "Desk", title: "Desktop and windows", help: "Modern or classic, icons, windows", rows: &[
+        row("style", "Style of the desktop", "Each keeps its own colours, wallpaper and dock", "modern", Choice(&[("modern", "Modern"), ("classic", "Classic")])),
         row("desk_icons", "My files, Trash and Help", "Their pictures on the desktop", "1", Switch),
         row("shuffle", "Change the wallpaper by itself", "Another one of the scenes", "0", Choice(&[("0", "Never"), ("day", "Daily"), ("hour", "Hourly"), ("ten", "10 min")])),
         row("living_sky", "Weather in the living valley", "The wallpaper Living valley: as outside, or as you like it", "auto", Choice(&[("auto", "As outside"), ("sun", "Sun"), ("rain", "Rain"), ("snow", "Snow"), ("fog", "Fog")])),
@@ -78,6 +79,7 @@ pub const TABS: &[Tab] = &[
         row("recent", "Recent files in Programs", "What you worked on lately", "1", Switch),
     ] },
     Tab { id: "Dock", title: "Dock", help: "Where it is and what it says", rows: &[
+        row("search_box", "Search box", "In the taskbar of the modern style; otherwise only its sign", "1", Switch),
         row("dock", "The dock is", "", "left", Choice(&[("left", "Left"), ("bottom", "Bottom"), ("right", "Right"), ("top", "Top")])),
         row("spaces", "Four desktops", "The squares near the clock: room for more windows", "1", Switch),
         row("dock_tips", "Explain what is there", "When the pointer rests on something", "1", Switch),
@@ -218,9 +220,9 @@ impl Native for Tune {
             c.chip_in(q, 1, mix(l.panel, l.text, 14));
             let two = !row.help.is_empty();
             let room = q.w - 36 - if below { 0 } else { wide };
-            c.text_fit(q.x + 16, q.y + if two { 11 } else { 21 }, room, row.label, l.text);
+            c.text_fit(q.x + 16, q.y + if two { 11 } else { 21 }, room, &said(row.label), l.text);
             if two {
-                c.text_fit(q.x + 16, q.y + 30, room, row.help, l.dim);
+                c.text_fit(q.x + 16, q.y + 30, room, &said(row.help), l.dim);
             }
             let line = Rect::new(q.x + 16, q.y + if below { 54 } else { (h - 30) / 2 }, q.w - 30, 30);
             let now = &self.s[row.key];

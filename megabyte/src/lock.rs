@@ -1,7 +1,7 @@
 //! The lock screen: the wallpaper gone dark, a large clock, and the password
 //! of whoever locked it. unix_chkpwd checks it, the helper PAM itself uses.
 use crate::edit::Field;
-use crate::gfx::{corner, text_width, Canvas, Rect};
+use crate::gfx::{corner, modern, text_width, Canvas, Rect};
 use crate::keys::{Key, Sym, CTRL};
 use crate::look::Look;
 use crate::natives::MONTHS;
@@ -105,6 +105,9 @@ impl Lock {
     pub fn draw(&self, c: &mut Canvas, wall: &Canvas, l: &Look, status: &[String; 5]) {
         let all = Rect::new(0, 0, c.w, c.h);
         c.blit(&wall.px, wall.w, wall.h, 0, 0);
+        if modern() {
+            return self.draw_modern(c, l, status);
+        }
         c.shade(all, l.line, 120);
         // and darker still towards the bottom
         for i in 0..32 {
@@ -151,6 +154,35 @@ impl Lock {
         if !bat.is_empty() {
             let s = format!("Battery {}{}", bat, if status[1].ends_with('+') { ", charging" } else { "" });
             c.text(all.w - text_width(&s) - 18, all.h - 30, &s, dim);
+        }
+    }
+
+    /// A quiet one: the time at the lower left, the way in in the middle.
+    fn draw_modern(&self, c: &mut Canvas, l: &Look, status: &[String; 5]) {
+        let all = Rect::new(0, 0, c.w, c.h);
+        c.shade(all, 0x07090c, 105);
+        let t = sys::now();
+        let hour = if crate::look::twelve() { (t.hour + 11) % 12 + 1 } else { t.hour };
+        let n = (all.w / 260).clamp(2, 6);
+        let y = all.h - 16 * n - 62;
+        c.text_big(40, y, &format!("{:02}:{:02}", hour, t.min), 0xffffff, n);
+        let day = format!("{}, {} {}", DAYS[t.weekday.clamp(0, 6) as usize], t.day, MONTHS[t.month.clamp(0, 11) as usize]);
+        c.text(42, y + 16 * n + 6, &day, 0xe6eaf0);
+        let (x, y) = (all.w / 2, (all.h - 260) / 2);
+        crate::face::draw(c, Rect::new(x - 48, y, 96, 96), &self.user, l);
+        let name = crate::gfx::fit(&self.user, 200);
+        c.text_big(x - text_width(&name), y + 108, &name, 0xffffff, 2);
+        let f = Rect::new(x - 140, y + 156, 280, 32);
+        self.field.draw(c, f, l, self.checking.is_none());
+        if self.field.text.is_empty() {
+            c.text(f.x + 14, f.y + 8, "Password", l.dim);
+        }
+        let m = if self.checking.is_some() { "One moment…" } else if self.message.is_empty() { "Enter unlocks" } else { self.message };
+        c.text_center(Rect::new(0, f.bottom() + 14, all.w, 18), m, 0xe6eaf0);
+        let bat = status[1].trim_end_matches('+');
+        if !bat.is_empty() {
+            let s = format!("Battery {}{}", bat, if status[1].ends_with('+') { ", charging" } else { "" });
+            c.text(all.w - text_width(&s) - 24, all.h - 40, &s, 0xe6eaf0);
         }
     }
 

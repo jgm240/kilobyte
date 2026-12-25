@@ -1,7 +1,7 @@
 //! The desktop: windows on four workspaces, the rail at a side with the
 //! programs, the Programs panel, menus, notes and what programs ask for.
 use crate::console::{Input, WALL};
-use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
+use crate::gfx::{corner, fit, luma, mix, modern, shadow_box, text_width, wrap, Canvas, Color, Rect};
 use crate::easy;
 use crate::living;
 use crate::more;
@@ -12,7 +12,7 @@ use crate::icons;
 use crate::json::Json;
 use crate::lock::Lock;
 use crate::keys::{Key, Sym, ALT, CTRL, SHIFT, SUPER};
-use crate::look::{home, chosen, kilobyte_setting, text_colours, wallpaper, Look, Settings};
+use crate::look::{home, chosen, kilobyte_setting, looks, text_colours, wallpaper, Look, Settings};
 use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, Native, Picture};
 use crate::png;
 use crate::sys;
@@ -95,6 +95,11 @@ enum Hit {
     Space(usize),
     Status,
     Clock,
+    // (these only in the modern style)
+    Search,
+    Tasks,
+    Messages,
+    Desktop,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,8 +133,12 @@ enum Do {
     Native(u32, String),
     NewFolder,
     Power(&'static str),
+    AskPower(&'static str),
     Lock,
     Logout,
+    AskLogout,
+    /// Put a program on the tiles of the start menu, or take it off.
+    Tile(String, bool),
     Nothing,
 }
 
@@ -144,6 +153,8 @@ struct Launcher {
     query: String,
     sel: usize,
     top: usize,
+    /// Chosen with the keys, not only the first one.
+    moved: bool,
 }
 
 struct Question {
@@ -162,6 +173,8 @@ enum Pop {
     Calendar(i32),
     Question(Question),
     Switcher(Vec<u32>, usize),
+    /// All windows of this desktop, with their pictures.
+    Overview(Vec<(u32, Img)>),
 }
 
 struct Note {
@@ -226,6 +239,9 @@ pub struct Desk {
     pins: Vec<String>,
     pop: Option<Pop>,
     notes: Vec<Note>,
+    /// What was said lately (title, text, time), and how much of it is new.
+    past: Vec<(String, String, String)>,
+    news: usize,
     drag: Option<Drag>,
     snap: Option<Rect>,
     pub pointer: (i32, i32),
@@ -270,6 +286,8 @@ pub struct Desk {
     trash_full: bool,
     /// When the wallpaper changed by itself.
     shuffled: Instant,
+    /// On an X server, not on the computer's own screen.
+    pub on_x: bool,
     /// Kilobyte is really here (not a test on another computer).
     kilobyte: bool,
 }
@@ -311,6 +329,8 @@ impl Desk {
             pins,
             pop: None,
             notes: vec![],
+            past: vec![],
+            news: 0,
             drag: None,
             snap: None,
             pointer: (w / 2, h / 2),
@@ -350,6 +370,7 @@ impl Desk {
             damage: vec![],
             wants: vec![],
             dying: vec![],
+            on_x: false,
             kilobyte: Path::new(LIB).is_dir(),
         };
         d.new_pets();
@@ -364,21 +385,21 @@ impl Desk {
     }
     /// Where windows go: everything but the rail.
     fn work(&self) -> Rect {
-        let (w, h) = self.size;
+        let ((w, h), t) = (self.size, self.thick());
         match self.side {
-            Side::Left => Rect::new(RAIL, 0, w - RAIL, h),
-            Side::Right => Rect::new(0, 0, w - RAIL, h),
-            Side::Top => Rect::new(0, RAIL, w, h - RAIL),
-            Side::Bottom => Rect::new(0, 0, w, h - RAIL),
+            Side::Left => Rect::new(t, 0, w - t, h),
+            Side::Right => Rect::new(0, 0, w - t, h),
+            Side::Top => Rect::new(0, t, w, h - t),
+            Side::Bottom => Rect::new(0, 0, w, h - t),
         }
     }
     fn rail_box(&self) -> Rect {
-        let (w, h) = self.size;
+        let ((w, h), t) = (self.size, self.thick());
         match self.side {
-            Side::Left => Rect::new(0, 0, RAIL, h),
-            Side::Right => Rect::new(w - RAIL, 0, RAIL, h),
-            Side::Top => Rect::new(0, 0, w, RAIL),
-            Side::Bottom => Rect::new(0, h - RAIL, w, RAIL),
+            Side::Left => Rect::new(0, 0, t, h),
+            Side::Right => Rect::new(w - t, 0, t, h),
+            Side::Top => Rect::new(0, 0, w, t),
+            Side::Bottom => Rect::new(0, h - t, w, t),
         }
     }
     fn upright(&self) -> bool {
@@ -771,6 +792,7 @@ impl Desk {
     }
 
     pub fn greet(&mut self) {
+        let known = self.settings.get("welcomed", "") == "1";
         self.stickies(false);
         self.focus = None;
         self.focus_top();
@@ -783,6 +805,11 @@ impl Desk {
         if std::env::var_os("KB_MEGABYTE_AGAIN").is_some() {
             self.note("Sorry", "The desktop had a problem and started again. Windows that were open are closed; what you saved is safe.", 20);
         }
+        // (who has been here before finds everything changed: once)
+        if known && modern() && self.settings.get("style", "").is_empty() && self.settings.get("style_told", "").is_empty() {
+            self.note_with("The desktop has a new style", "It is called Modern. The one you know is still there: Looks, Desktop, Classic.", 40, Some(("Back to Classic".into(), Do::Set("style", "classic"))));
+        }
+        self.settings.set("style_told", "1");
     }
 
     fn throw_away(&mut self, files: Vec<PathBuf>) {
@@ -997,13 +1024,13 @@ impl Desk {
                 self.slow_next = Instant::now() + Duration::from_millis(400);
             }
             Do::Reset => {
-                self.settings.clear(&["welcomed", "hinted", "tip_day", "tip"]);
+                self.settings.clear(&["welcomed", "hinted", "tip_day", "tip", "style", "style_told"]);
                 self.pins = USUAL_PINS.split(' ').map(String::from).collect();
                 self.pets.clear();
                 (self.icons_seen, self.wall_picture) = (None, None);
                 self.icons.clear();
                 self.wants.extend([Want::Rescale(0), Want::Speed(1), Want::Repeat(400, 33)]);
-                self.change("look", "dusk");
+                self.change("look", looks()[0].id);
                 // (open pages show old values)
                 for id in self.windows.iter().filter(|w| w.page.is_some() || w.app == "mb:looks").map(|w| w.id).collect::<Vec<_>>() {
                     self.close(id);
@@ -1057,6 +1084,9 @@ impl Desk {
             Do::Power(what) => {
                 let _ = sys::quiet(&["bash", "-c", &format!(". {0}/lib.sh; kb_sound shutdown wait; exec sudo -n {0}/kb-root power {1}", LIB, what)], &[]);
             }
+            Do::AskPower(what) => self.ask_power(what),
+            Do::AskLogout => self.power_button(1),
+            Do::Tile(id, on) => self.set_tile(&id, on),
             Do::Lock => self.lock(None),
             Do::Logout => self.wants.push(Want::Logout),
             Do::Nothing => {}
@@ -1184,12 +1214,25 @@ impl Desk {
                 self.look = chosen(&self.settings);
                 self.theme = text_colours(&self.look);
                 crate::gfx::set_radius(self.settings.int("corners", 6));
-                if self.side != side_of(&self.settings) {
+                if k == "style" {
+                    self.pop = None;
+                    if self.kilobyte && !self.on_x {
+                        let _ = sys::quiet(&["sudo", "-n", &format!("{}/kb-root", LIB), "splash", if modern() { "modern" } else { "classic" }], &[]);
+                    }
+                    // (Looks shows what the other style has)
+                    for w in self.windows.iter_mut().filter(|w| w.app == "mb:looks") {
+                        if let Some(mut n) = natives::make("mb:looks", None, &self.settings) {
+                            n.menu("desktop");
+                            w.body = Body::Native(n);
+                        }
+                    }
+                }
+                if self.side != side_of(&self.settings) || k == "style" {
                     self.side = side_of(&self.settings);
                     self.fit_windows();
                 }
                 self.at_start();
-                if matches!(k, "look" | "accent" | "wallpaper" | "picture" | "detail") {
+                if matches!(k, "style" | "look" | "accent" | "wallpaper" | "picture" | "detail") {
                     self.make_wall();
                 }
                 self.hurt_all();
@@ -1361,6 +1404,7 @@ impl Desk {
     }
 
     fn note_with(&mut self, title: &str, text: &str, seconds: u64, act: Option<(String, Do)>) {
+        self.remember(title, text);
         // (what somebody just did themself, and an empty battery, is always said)
         let must = matches!(title, "Battery low" | "Volume" | "In the trash" | "Screenshot" | "Not moved" | "Worked out" | "Hints");
         if self.set_on("quiet") && !must {
@@ -1402,10 +1446,18 @@ impl Desk {
     }
     fn notes_rect(&self) -> Rect {
         let r = self.note_rects().into_iter().fold(Rect::default(), |a, b| a.or(b));
-        Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW)
+        shadow_box(r, SHADOW)
     }
 
-    fn set_clip(&mut self, t: String) {
+    /// What was copied last.
+    pub fn copied(&self) -> &str {
+        &self.clip
+    }
+    /// Somebody closed the window that all this is in.
+    pub fn wish_logout(&mut self) {
+        self.power_button(1);
+    }
+    pub fn set_clip(&mut self, t: String) {
         let f = clipboard_file();
         if let Some(d) = f.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -1560,7 +1612,7 @@ impl Desk {
             "clip" => self.set_clip(j.get("text").text()),
             "set" => {
                 let (k, v) = (j.get("key").text(), j.get("value").text());
-                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_climb", "pet_sound", "pet_visits", "living_sky", "rewind", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
+                if !["style", "look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_climb", "pet_sound", "pet_visits", "living_sky", "rewind", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
                     return Some("1".into());
                 }
                 self.change(&k, &v);
@@ -1782,9 +1834,13 @@ impl Desk {
         while let Ok(j) = self.jobs.1.try_recv() {
             match j {
                 Job::Apps(mut v) => {
+                    crate::appicon::forget();
                     // Its own programs take the place of Kilobyte's; those that
                     // are not in the list are turned off.
                     for a in &mut v {
+                        if let Some(n) = a.help.find(" (a graphical program") {
+                            a.help.truncate(n);
+                        }
                         if let Some(n) = natives::instead(&a.id) {
                             a.id = n.into();
                             if let Some(own) = read_table(natives::TABLE).into_iter().find(|o| o.id == n) {
@@ -2072,10 +2128,10 @@ impl Desk {
             self.hover_rail = rail;
             let b = self.rail_box();
             self.hurt(match self.side {
-                Side::Left => Rect::new(0, 0, RAIL + 350, b.h),
-                Side::Right => Rect::new(b.x - 350, 0, RAIL + 350, b.h),
-                Side::Top => Rect::new(0, 0, b.w, RAIL + 60),
-                Side::Bottom => Rect::new(0, b.y - 60, b.w, RAIL + 60),
+                Side::Left => Rect::new(0, 0, b.w + 350, b.h),
+                Side::Right => Rect::new(b.x - 350, 0, b.w + 350, b.h),
+                Side::Top => Rect::new(0, 0, b.w, b.h + 60),
+                Side::Bottom => Rect::new(0, b.y - 60, b.w, b.h + 60),
             });
         }
         let part = if !self.rail_box().contains(x, y) && self.pop.is_none() { self.at(x, y).filter(|(_, p)| matches!(p, Part::Close | Part::Max | Part::Min)) } else { None };
@@ -2285,6 +2341,7 @@ impl Desk {
             Sym::Mute => return self.volume("mute"),
             Sym::VolumeUp => return self.volume_step(5),
             Sym::VolumeDown => return self.volume_step(-5),
+            Sym::Tab if modern() && k.mods & SUPER != 0 => return self.toggle_overview(),
             Sym::Tab if k.mods & (ALT | SUPER) != 0 => return self.switch(if k.mods & SHIFT != 0 { -1 } else { 1 }),
             Sym::F(4) if k.mods & ALT != 0 => {
                 if let Some(id) = self.focus {
@@ -2394,20 +2451,12 @@ impl Desk {
                 ('i', _) if !k.repeat => self.look_inside(),
                 ('i', _) => if let Some(i) = &mut self.inside { i.stays = true },
                 ('f', _) => self.start("Find"),
-                ('d', _) => {
-                    // the desktop alone, and back
-                    let all = self.windows.iter().filter(|w| self.visible(w)).map(|w| w.id).collect::<Vec<_>>();
-                    let hide = !all.is_empty();
-                    let space = self.space;
-                    for w in self.windows.iter_mut().filter(|w| w.space == space) {
-                        w.minimised = hide;
-                    }
-                    self.focus = None;
-                    self.focus_top();
-                    self.hurt_all();
-                }
+                ('d', _) => self.show_desktop(),
+                ('a', _) if modern() => self.rail_do(Hit::Messages),
+                ('s', _) if modern() => self.rail_do(Hit::Programs),
                 _ => {}
             },
+            (Sym::Tab, _) => self.toggle_overview(),
             (Sym::Left, Some(id)) => self.dock(id, 1),
             (Sym::Right, Some(id)) => self.dock(id, 2),
             (Sym::Up, Some(id)) => self.dock(id, 4),
@@ -2478,8 +2527,8 @@ impl Desk {
         self.hurt_rail();
     }
     fn volume_at(&mut self, x: i32) {
-        let r = self.quick_rect();
-        self.set_volume((x - r.x - 16) * 100 / (r.w - 32));
+        let r = self.volume_bar(self.quick_rect());
+        self.set_volume((x - r.x - 4) * 100 / (r.w - 8));
     }
 }
 
@@ -2548,3 +2597,4 @@ impl Drop for Desk {
 
 include!("around.rs");
 include!("pops.rs");
+include!("modern.rs");

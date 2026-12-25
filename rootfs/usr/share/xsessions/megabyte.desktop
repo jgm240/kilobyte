@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Megabyte
+Comment=The desktop of Megabyte, on an X server
+Exec=/usr/bin/megabyte --x
+DesktopNames=Megabyte

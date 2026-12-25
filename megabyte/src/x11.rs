@@ -4,7 +4,8 @@ use crate::keys::{Key, Sym, ALT, CTRL, SHIFT, SUPER};
 use crate::sys::{self, PollFd, POLLIN};
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, ErrorKind};
-use std::os::fd::{AsRawFd, RawFd};
+use std::fs::File;
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ pub const ATOM: u32 = 4;
 pub const CARDINAL: u32 = 6;
 pub const WINDOW: u32 = 33;
 
-fn u16_at(b: &[u8], i: usize) -> u16 {
+pub fn u16_at(b: &[u8], i: usize) -> u16 {
     b.get(i..i + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))
 }
 pub fn u32_at(b: &[u8], i: usize) -> u32 {
@@ -52,7 +53,8 @@ pub enum Event {
 }
 
 pub struct X {
-    s: UnixStream,
+    /// The socket, whatever kind it is.
+    s: File,
     out: Vec<u8>,
     buf: Vec<u8>,
     seq: u16,
@@ -60,9 +62,13 @@ pub struct X {
     pub root: Id,
     /// Our own window, never seen: it owns what is copied.
     pub me: Id,
+    /// Bits of a pixel of the screen, those that count and all of them.
+    pub depth: u8,
+    pub bpp: u8,
     events: VecDeque<Packet>,
     atoms: HashMap<String, u32>,
     first_code: u8,
+    last_code: u8,
     per: usize,
     keymap: Vec<u32>,
     /// Key codes without a meaning, for letters the layout has not.
@@ -79,6 +85,33 @@ impl X {
     pub fn connect(n: u32, cookie: &[u8; 16]) -> io::Result<X> {
         let s = UnixStream::connect(format!("/tmp/.X11-unix/X{}", n))?;
         s.set_nonblocking(true)?;
+        let mut x = X::hello(File::from(OwnedFd::from(s)), Some(cookie))?;
+        x.manage()?;
+        Ok(x)
+    }
+
+    /// Be an ordinary program on a display, with what ~/.Xauthority says.
+    pub fn join(host: &str, n: u32) -> io::Result<X> {
+        let near = host.is_empty() || host == "unix";
+        let s: OwnedFd = if near {
+            let s = UnixStream::connect(format!("/tmp/.X11-unix/X{}", n))?;
+            s.set_nonblocking(true)?;
+            s.into()
+        } else {
+            let s = std::net::TcpStream::connect((host, 6000 + n as u16))?;
+            s.set_nonblocking(true)?;
+            let _ = s.set_nodelay(true);
+            s.into()
+        };
+        let mut x = X::hello(File::from(s), cookie_for(n).as_ref())?;
+        x.read_keys()?;
+        x.me = x.id();
+        let (me, root) = (x.me, x.root);
+        x.request(1, 0, &[me, root, 0, 1 | 1 << 16, 2 << 16, 0, 0]);
+        Ok(x)
+    }
+
+    fn hello(s: File, cookie: Option<&[u8; 16]>) -> io::Result<X> {
         let mut x = X {
             s,
             out: vec![],
@@ -90,6 +123,7 @@ impl X {
             events: VecDeque::new(),
             atoms: HashMap::new(),
             first_code: 8,
+            last_code: 255,
             per: 1,
             keymap: vec![],
             spare: vec![],
@@ -98,11 +132,18 @@ impl X {
             damage: (0, 0),
             fixes: (0, 0),
             hurt: 0,
+            depth: 24,
+            bpp: 32,
         };
         let name = b"MIT-MAGIC-COOKIE-1";
-        x.out.extend([b'l', 0, 11, 0, 0, 0, name.len() as u8, 0, 16, 0, 0, 0]);
-        x.out.extend(padded(name));
-        x.out.extend(cookie);
+        match cookie {
+            Some(c) => {
+                x.out.extend([b'l', 0, 11, 0, 0, 0, name.len() as u8, 0, 16, 0, 0, 0]);
+                x.out.extend(padded(name));
+                x.out.extend(c);
+            }
+            None => x.out.extend([b'l', 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        }
         x.flush()?;
         let end = Instant::now() + Duration::from_secs(3);
         let hello = loop {
@@ -116,14 +157,40 @@ impl X {
             x.wait(end)?;
         };
         if hello[0] != 1 {
-            return Err(bad("the X server said no"));
+            let why = String::from_utf8_lossy(hello.get(8..8 + hello[1] as usize).unwrap_or(&[])).trim().to_string();
+            return Err(bad(&format!("the X server said no: {}", why)));
         }
         x.next = u32_at(&hello, 12);
         let (first, last) = (hello[34], hello[35]);
         let formats = hello[29] as usize;
-        x.root = u32_at(&hello, 40 + (u16_at(&hello, 24) as usize).div_ceil(4) * 4 + formats * 8);
+        let list = 40 + (u16_at(&hello, 24) as usize).div_ceil(4) * 4;
+        let screen = list + formats * 8;
+        x.root = u32_at(&hello, screen);
+        x.depth = hello.get(screen + 38).copied().unwrap_or(24);
+        x.bpp = (0..formats).map(|i| list + i * 8).find(|i| hello.get(*i) == Some(&x.depth)).map_or(32, |i| hello[i + 1]);
         x.first_code = first;
+        x.last_code = last;
+        Ok(x)
+    }
 
+    /// What every key means.
+    pub fn read_keys(&mut self) -> io::Result<()> {
+        let n = self.last_code - self.first_code + 1;
+        let first = self.first_code;
+        self.raw(101, 0, &[first, n, 0, 0]);
+        let k = self.reply()?;
+        self.per = (k[1] as usize).max(1);
+        self.keymap = k[32..].chunks_exact(4).map(|c| u32_at(c, 0)).collect();
+        Ok(())
+    }
+    pub fn meanings(&self, code: u8) -> &[u32] {
+        let at = (code.saturating_sub(self.first_code)) as usize * self.per;
+        self.keymap.get(at..at + self.per).unwrap_or(&[])
+    }
+
+    /// Look after the windows of the others.
+    fn manage(&mut self) -> io::Result<()> {
+        let x = self;
         x.test = x.extension("XTEST")?.0;
         x.damage = x.extension("DAMAGE")?;
         x.fixes = x.extension("XFIXES")?;
@@ -132,11 +199,8 @@ impl X {
             x.request(op, 0, &[major, minor]);
             x.reply()?;
         }
-        let n = last - first + 1;
-        x.raw(101, 0, &[first, n, 0, 0]);
-        let k = x.reply()?;
-        x.per = (k[1] as usize).max(1);
-        x.keymap = k[32..].chunks_exact(4).map(|c| u32_at(c, 0)).collect();
+        x.read_keys()?;
+        let first = x.first_code;
         x.spare = x.keymap.chunks(x.per).enumerate().filter(|(_, c)| c.iter().all(|s| *s == 0)).map(|(i, _)| first + i as u8).take(24).collect();
 
         // The windows of the others come through us.
@@ -151,14 +215,13 @@ impl X {
         x.hurt = x.id();
         let hurt = x.hurt;
         x.request(op2, 1, &[hurt, root, 3]);
-        x.flush()?;
-        Ok(x)
+        x.flush()
     }
 
     pub fn fd(&self) -> RawFd {
         self.s.as_raw_fd()
     }
-    fn id(&mut self) -> Id {
+    pub fn id(&mut self) -> Id {
         self.next += 1;
         self.next
     }
@@ -167,11 +230,11 @@ impl X {
     fn raw(&mut self, op: u8, detail: u8, body: &[u8]) {
         let body = padded(body);
         self.out.extend([op, detail]);
-        self.out.extend((1 + body.len() as u16 / 4).to_le_bytes());
+        self.out.extend(((1 + body.len() / 4) as u16).to_le_bytes());
         self.out.extend(body);
         self.seq = self.seq.wrapping_add(1);
     }
-    fn request(&mut self, op: u8, detail: u8, words: &[u32]) {
+    pub fn request(&mut self, op: u8, detail: u8, words: &[u32]) {
         let b: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         self.raw(op, detail, &b);
     }
@@ -372,6 +435,41 @@ impl X {
         Ok(())
     }
 
+    /// Pixels for a part of a window.
+    pub fn picture(&mut self, w: Id, gc: Id, r: crate::gfx::Rect, d: &[u8]) {
+        let mut b: Vec<u8> = Vec::with_capacity(d.len() + 24);
+        for v in [w, gc, r.w as u32 & 0xffff | (r.h as u32) << 16, r.x as u32 & 0xffff | (r.y as u32) << 16, (self.depth as u32) << 8] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend(d);
+        self.raw(72, 2, &b);
+    }
+    /// Ask whoever looks after the windows for something.
+    pub fn ask_wm(&mut self, w: Id, what: &str, v: [u32; 5]) -> io::Result<()> {
+        let a = self.atom(what)?;
+        let mut e = vec![33u8, 32, 0, 0];
+        for n in [w, a].into_iter().chain(v) {
+            e.extend(n.to_le_bytes());
+        }
+        let root = self.root;
+        self.send(root, 0x180000, e);
+        Ok(())
+    }
+    /// Everything that came, as it came.
+    pub fn packets(&mut self) -> io::Result<Vec<Packet>> {
+        self.flush()?;
+        let r = self.fill();
+        while let Some(p) = self.packet() {
+            match p[0] {
+                0 => complain(&p),
+                1 => {}
+                _ => self.events.push_back(p),
+            }
+        }
+        r?;
+        Ok(std::mem::take(&mut self.events).into())
+    }
+
     // --- the mouse and the keys ------------------------------------------------------
     fn fake(&mut self, kind: u8, detail: u8, x: i32, y: i32) {
         let mut b = [0u8; 32];
@@ -494,6 +592,30 @@ pub fn keysym(s: Sym) -> Option<u32> {
     })
 }
 
+/// The key for display `n` in ~/.Xauthority: parts, each with its length in two
+/// bytes (big end first): address, display, kind, key.
+fn cookie_for(n: u32) -> Option<[u8; 16]> {
+    let f = std::env::var_os("XAUTHORITY").map(std::path::PathBuf::from).unwrap_or_else(|| crate::look::home().join(".Xauthority"));
+    cookie_in(&std::fs::read(f).ok()?, n)
+}
+fn cookie_in(d: &[u8], n: u32) -> Option<[u8; 16]> {
+    let mut at = 0;
+    while at + 2 < d.len() {
+        at += 2;
+        let mut part = || {
+            let len = u16::from_be_bytes([*d.get(at)?, *d.get(at + 1)?]) as usize;
+            let v = d.get(at + 2..at + 2 + len)?;
+            at += 2 + len;
+            Some(v)
+        };
+        let (_, number, kind, key) = (part()?, part()?, part()?, part()?);
+        if (number.is_empty() || number == n.to_string().as_bytes()) && kind == b"MIT-MAGIC-COOKIE-1" {
+            return key.try_into().ok();
+        }
+    }
+    None
+}
+
 /// The file by which programs may use the display (.Xauthority).
 pub fn authority(cookie: &[u8; 16]) -> Vec<u8> {
     // (any address, any display)
@@ -540,5 +662,7 @@ mod tests {
         let a = authority(&[5; 16]);
         assert_eq!(a.len(), 6 + 2 + 18 + 2 + 16);
         assert_eq!(&a[..8], &[0xff, 0xff, 0, 0, 0, 0, 0, 18]);
+        assert_eq!(cookie_in(&authority(&[7; 16]), 3), Some([7; 16]));
+        assert!(cookie_in(&[1, 0, 9, 9], 0).is_none() && cookie_in(b"", 0).is_none());
     }
 }

@@ -54,6 +54,12 @@ case "${1:-} ${2:-}" in
             [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
         done ;;
     "boot animation" | "boot text") /usr/lib/kilobyte/boot-style set "$2" ;;
+    "splash modern" | "splash classic")
+        # the picture while the computer starts: like the desktop's style
+        [ "$(cat /etc/kilobyte/splash 2>/dev/null || echo modern)" != "$2" ] || exit 0
+        mkdir -p /etc/kilobyte; echo "$2" > /etc/kilobyte/splash
+        # (a live system starts from its medium)
+        [ -d /run/live/medium ] || update-initramfs -u -k all >/dev/null 2>&1 ;;
     "post on")    rm -f /etc/kilobyte/post-off ;;
     "post off")   mkdir -p /etc/kilobyte; : > /etc/kilobyte/post-off ;;
     "usb mount")

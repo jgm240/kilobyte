@@ -1,32 +1,181 @@
 # Get Programs (Megabyte): graphical programs from Debian, chosen for people
 # who want to do something with their computer rather than to it.
-# id|packages|its .desktop file|category|name|what it is|download in MB (about)
-writer|libreoffice-writer libreoffice-gtk3|libreoffice-writer|Office|LibreOffice Writer|Letters and documents, also DOCX|130
-calc|libreoffice-calc libreoffice-gtk3|libreoffice-calc|Office|LibreOffice Calc|Large tables and charts, also XLSX|130
-impress|libreoffice-impress libreoffice-gtk3|libreoffice-impress|Office|LibreOffice Impress|Slides for a talk, also PPTX|130
-abiword|abiword|abiword|Office|AbiWord|A small, quick word processor|25
-gnumeric|gnumeric|org.gnumeric.gnumeric|Office|Gnumeric|A small, quick spreadsheet|20
-evince|evince|org.gnome.Evince|Office|Document Viewer|Read PDF files|10
-xournal|xournalpp|com.github.xournalpp.xournalpp|Office|Xournal++|Write on PDF files, handwritten notes|15
+# id|packages|its .desktop file|category|name|what it is|download in MB (about)|where it is missing (i386, or forky: the Mac version)
+writer|libreoffice-writer libreoffice-gtk3|libreoffice-writer|Office|LibreOffice Writer|Letters and documents, also DOCX|90
+calc|libreoffice-calc libreoffice-gtk3|libreoffice-calc|Office|LibreOffice Calc|Large tables and charts, also XLSX|90
+impress|libreoffice-impress libreoffice-gtk3|libreoffice-impress|Office|LibreOffice Impress|Slides for a talk, also PPTX|80
+draw|libreoffice-draw libreoffice-gtk3|libreoffice-draw|Office|LibreOffice Draw|Posters, plans and flow charts; also opens PDF|80
+base|libreoffice-base libreoffice-gtk3|libreoffice-base|Office|LibreOffice Base|Databases with forms and reports|75
+abiword|abiword|abiword|Office|AbiWord|A small, quick word processor|17|forky
+gnumeric|gnumeric|org.gnumeric.gnumeric|Office|Gnumeric|A small, quick spreadsheet|8
+evince|evince|org.gnome.Evince|Office|Document Viewer|Read PDF files|7|forky
+okular|okular|org.kde.okular|Office|Okular|Read PDF and EPUB, with marks and notes|50
+xournal|xournalpp|com.github.xournalpp.xournalpp|Office|Xournal++|Write on PDF files, handwritten notes|3
+pdfarranger|pdfarranger|com.github.jeromerobert.pdfarranger|Office|PDF Arranger|Join, split and turn the pages of PDF files|5
+scribus|scribus|scribus|Office|Scribus|Lay out a newspaper, a leaflet or a book|80
 homebank|homebank|homebank|Office|HomeBank|Look after your money|5
-simplescan|simple-scan|org.gnome.SimpleScan|Office|Document Scanner|Scan paper with your scanner|10
-gimp|gimp|gimp|Pictures|GIMP|Retouch and change photos|60
-inkscape|inkscape|org.inkscape.Inkscape|Pictures|Inkscape|Draw logos, signs and pictures|80
-kolourpaint|kolourpaint|org.kde.kolourpaint|Pictures|KolourPaint|Simple painting|60
-drawing|drawing|com.github.maoschanz.drawing|Pictures|Drawing|Cut, turn and scribble on pictures|10
-shotwell|shotwell|org.gnome.Shotwell|Pictures|Shotwell|Keep your photos in order|20
-audacity|audacity|audacity|Music and film|Audacity|Record and cut sound|30
-vlc|vlc|vlc|Music and film|VLC|Plays nearly every film and song|60
-lmms|lmms|lmms|Music and film|LMMS|Make your own music|35
-tuxpaint|tuxpaint|tuxpaint|Learning|Tux Paint|Painting for children, with stamps|40
-gcompris|gcompris-qt|org.kde.gcompris|Learning|GCompris|A hundred learning games for children|180
-klavaro|klavaro|klavaro|Learning|Klavaro|Learn to type|3
-kturtle|kturtle|org.kde.kturtle|Learning|KTurtle|First steps in programming|60
-blinken|blinken|org.kde.blinken|Learning|Blinken|Remember colours and sounds|50
-khangman|khangman|org.kde.khangman|Learning|KHangMan|Guess the word|55
-mahjongg|gnome-mahjongg|org.gnome.Mahjongg|Games|Mahjongg|Take away pairs of tiles|10
-aisleriot|aisleriot|sol|Games|AisleRiot|Eighty kinds of patience|15
-gnomechess|gnome-chess|org.gnome.Chess|Games|GNOME Chess|Chess with a nice board|10
-frozenbubble|frozen-bubble|frozen-bubble|Games|Frozen Bubble|Shoot bubbles of the same colour|20
-lbreakout|lbreakout2|lbreakout2|Games|LBreakout2|Break the bricks with a ball|5
-thunderbird|thunderbird|thunderbird|Internet|Thunderbird|A large email program with a calendar|65
+gnucash|gnucash|gnucash|Office|GnuCash|Accounts for a home or a small business|70
+kmymoney|kmymoney|org.kde.kmymoney|Office|KMyMoney|Accounts, budgets and bills|120
+simplescan|simple-scan|org.gnome.SimpleScan|Office|Document Scanner|Scan paper with your scanner|18
+planner|planner|planner|Office|Planner|Plan a project with its tasks and people|4
+zim|zim|org.zim_wiki.Zim|Office|Zim|A notebook whose pages link to each other|2
+focuswriter|focuswriter|focuswriter|Office|FocusWriter|Write without anything around it|20
+calibre|calibre|calibre-gui|Office|calibre|Keep, change and read e-books|190
+gimp|gimp|gimp|Pictures|GIMP|Retouch and change photos|35
+krita|krita|org.kde.krita|Pictures|Krita|Paint and draw like on canvas|150
+inkscape|inkscape|org.inkscape.Inkscape|Pictures|Inkscape|Draw logos, signs and pictures|30
+mypaint|mypaint|mypaint|Pictures|MyPaint|Simple painting with many brushes|11
+kolourpaint|kolourpaint|org.kde.kolourpaint|Pictures|KolourPaint|Simple painting|45
+drawing|drawing|com.github.maoschanz.drawing|Pictures|Drawing|Cut, turn and scribble on pictures|5
+shotwell|shotwell|org.gnome.Shotwell|Pictures|Shotwell|Keep your photos in order|45
+digikam|digikam|org.kde.digikam|Pictures|digiKam|A large photo collection, with faces and places|200
+darktable|darktable|darktable|Pictures|darktable|Develop RAW photos|14|i386
+rawtherapee|rawtherapee|rawtherapee|Pictures|RawTherapee|Develop RAW photos, with every detail|30
+gthumb|gthumb|org.gnome.gThumb|Pictures|gThumb|Look through photos and change them quickly|13
+hugin|hugin|hugin|Pictures|Hugin|Join photos into a panorama|35
+blender|blender|blender|Pictures|Blender|Models, animation and films in 3D|120|i386
+pencil2d|pencil2d|org.pencil2d.Pencil2D|Pictures|Pencil2D|Cartoons, drawn picture by picture|12
+fontforge|fontforge|org.fontforge.FontForge|Pictures|FontForge|Make letters of your own|6
+gpick|gpick|gpick|Pictures|Gpick|Find and mix colours|1
+dia|dia|org.gnome.Dia|Pictures|Dia|Diagrams and flow charts|8
+audacity|audacity|audacity|Music and film|Audacity|Record and cut sound|16
+ardour|ardour|ardour|Music and film|Ardour|A recording studio with many tracks|30
+lmms|lmms|lmms|Music and film|LMMS|Make your own music|35|i386
+hydrogen|hydrogen|org.hydrogenmusic.Hydrogen|Music and film|Hydrogen|A drum machine|20
+musescore|musescore3|mscore3|Music and film|MuseScore|Write sheet music and hear it|65
+rosegarden|rosegarden|com.rosegardenmusic.rosegarden|Music and film|Rosegarden|Compose with notes and MIDI|20
+tuxguitar|tuxguitar|tuxguitar|Music and film|TuxGuitar|Guitar tabs to read, write and play|170
+mixxx|mixxx|org.mixxx.Mixxx|Music and film|Mixxx|Be the DJ|30|forky
+vmpk|vmpk|net.sourceforge.VMPK|Music and film|Virtual Piano|A MIDI keyboard on the screen|17
+easytag|easytag|easytag|Music and film|EasyTAG|Put names and covers into music files|2
+picard|picard|org.musicbrainz.Picard|Music and film|MusicBrainz Picard|Finds out which songs you have|18
+strawberry|strawberry|strawberry|Music and film|Strawberry|A player for a large music collection|20
+rhythmbox|rhythmbox|org.gnome.Rhythmbox3|Music and film|Rhythmbox|Music, radio and podcasts|10
+clementine|clementine|org.clementine_player.Clementine|Music and film|Clementine|A music player with radio|20
+soundjuicer|sound-juicer|org.gnome.SoundJuicer|Music and film|Sound Juicer|Copy your CDs to the computer|11
+vlc|vlc|vlc|Music and film|VLC|Plays nearly every film and song|18
+mpv|mpv|mpv|Music and film|mpv|A small, quick film player|1
+kdenlive|kdenlive|org.kde.kdenlive|Music and film|Kdenlive|Cut films, with effects and titles|200
+shotcut|shotcut|org.shotcut.Shotcut|Music and film|Shotcut|Cut films|95
+openshot|openshot-qt|org.openshot.OpenShot|Music and film|OpenShot|Cut films, simple to begin with|150
+obs|obs-studio|com.obsproject.Studio|Music and film|OBS Studio|Record the screen, or go live|25
+handbrake|handbrake|fr.handbrake.ghb|Music and film|HandBrake|Make films smaller or change their format|8
+subtitles|subtitleeditor|org.kitone.subtitleeditor|Music and film|Subtitle Editor|Write subtitles|11
+brasero|brasero|brasero|Music and film|Brasero|Burn CDs and DVDs|11
+tuxpaint|tuxpaint|tuxpaint|Learning|Tux Paint|Painting for children, with stamps|110
+gcompris|gcompris-qt|org.kde.gcompris|Learning|GCompris|A hundred learning games for children|65
+klavaro|klavaro|klavaro|Learning|Klavaro|Learn to type|1
+kturtle|kturtle|org.kde.kturtle|Learning|KTurtle|First steps in programming|35
+blinken|blinken|org.kde.blinken|Learning|Blinken|Remember colours and sounds|25
+khangman|khangman|org.kde.khangman|Learning|KHangMan|Guess the word|45
+kanagram|kanagram|org.kde.kanagram|Learning|Kanagram|Put the letters in order|40
+klettres|klettres|org.kde.klettres|Learning|KLettres|Learn the alphabet and the first syllables|65
+parley|parley|org.kde.parley|Learning|Parley|Learn vocabulary|130
+artikulate|artikulate|org.kde.artikulate|Learning|Artikulate|Practise how foreign words sound|50
+kbruch|kbruch|org.kde.kbruch|Learning|KBruch|Practise fractions|25
+geogebra|geogebra|geogebra|Learning|GeoGebra|Geometry and algebra to move around|70
+kig|kig|org.kde.kig|Learning|Kig|Geometry with ruler and compass|55
+tuxmath|tuxmath|tuxmath|Learning|Tux of Math Command|Sums against falling comets|19
+tuxtype|tuxtype|tuxtype|Learning|Tux Typing|Learn to type with fish and comets|20
+minuet|minuet|minuet|Learning|Minuet|Train your ear for music|70
+stellarium|stellarium|org.stellarium.Stellarium|Science and maps|Stellarium|The night sky over your house|330
+kstars|kstars|org.kde.kstars|Science and maps|KStars|Stars, planets and telescopes|140
+marble|marble|org.kde.marble|Science and maps|Marble|A globe and maps of the world|170
+qgis|qgis|qgis|Science and maps|QGIS|Make maps and work with places|280
+josm|josm|org.openstreetmap.josm|Science and maps|JOSM|Draw on the free map of the world|80
+kalzium|kalzium|org.kde.kalzium|Science and maps|Kalzium|The elements and what they are like|45
+avogadro|avogadro|org.openchemistry.Avogadro2|Science and maps|Avogadro|Build molecules|16
+step|step|org.kde.step|Science and maps|Step|Try out physics|35
+labplot|labplot|org.kde.labplot|Science and maps|LabPlot|Charts and calculations from data|65
+wxmaxima|wxmaxima|io.github.wxmaxima_developers.wxMaxima|Science and maps|wxMaxima|Algebra and calculus, step by step|60
+freecad|freecad|org.freecad.FreeCAD|Science and maps|FreeCAD|Build parts and houses in 3D|310
+openscad|openscad|openscad|Science and maps|OpenSCAD|3D parts from a description, for printing|16|forky
+librecad|librecad|librecad|Science and maps|LibreCAD|Technical drawings|16
+kicad|kicad|org.kicad.kicad|Science and maps|KiCad|Design circuits and circuit boards|100
+fritzing|fritzing|org.fritzing.Fritzing|Science and maps|Fritzing|Wire up electronics on a breadboard|40
+gramps|gramps|org.gramps_project.Gramps|Science and maps|Gramps|Your family tree|11
+sweethome|sweethome3d|sweethome3d|Science and maps|Sweet Home 3D|Furnish your home, in 3D|85
+mahjongg|gnome-mahjongg|org.gnome.Mahjongg|Games|Mahjongg|Take away pairs of tiles|11
+aisleriot|aisleriot|sol|Games|AisleRiot|Eighty kinds of patience|9
+gnomechess|gnome-chess|org.gnome.Chess|Games|GNOME Chess|Chess with a nice board|9
+nibbles|gnome-nibbles|org.gnome.Nibbles|Games|Nibbles|Worms in a maze, also for several|9
+taquin|gnome-taquin|org.gnome.Taquin|Games|Taquin|Slide tiles into order|5
+tetravex|gnome-tetravex|org.gnome.Tetravex|Games|Tetravex|Squares whose numbers must match|1
+swellfoop|swell-foop|org.gnome.SwellFoop|Games|Swell Foop|Clear the board of coloured groups|9
+lightsoff|lightsoff|org.gnome.LightsOff|Games|Lights Off|Turn all the lights off|8
+iagno|iagno|org.gnome.Reversi|Games|Reversi (Iagno)|Turn the stones over|1
+kpat|kpat|org.kde.kpat|Games|KPatience|Patience with fine cards|45
+kmahjongg|kmahjongg|org.kde.kmahjongg|Games|KMahjongg|Take away pairs of tiles, with many layouts|30
+kigo|kigo|org.kde.kigo|Games|Kigo|The board game Go|40
+ksudoku|ksudoku|org.kde.ksudoku|Games|KSudoku|Sudoku in many shapes|35
+knights|knights|org.kde.knights|Games|Knights|Chess against the computer or others|30
+frozenbubble|frozen-bubble|frozen-bubble|Games|Frozen Bubble|Shoot bubbles of the same colour|30
+lbreakout|lbreakout2|lbreakout2|Games|LBreakout2|Break the bricks with a ball|4
+supertux|supertux|supertux2|Games|SuperTux|Run and jump with a penguin|180
+supertuxkart|supertuxkart|supertuxkart|Games|SuperTuxKart|Kart races with friends|650
+etr|extremetuxracer|net.sourceforge.extremetuxracer|Games|Extreme Tux Racer|Down the snowy hill|40
+hedgewars|hedgewars|hedgewars|Games|Hedgewars|Hedgehogs fight in turns|170
+wesnoth|wesnoth|wesnoth|Games|Battle for Wesnoth|Fantasy strategy with a long story|140
+openttd|openttd|openttd|Games|OpenTTD|Build railways, roads and a company|13
+simutrans|simutrans|simutrans|Games|Simutrans|Move people and goods around|13
+freeciv|freeciv-client-gtk4|org.freeciv.gtk4|Games|Freeciv|Lead a people through the ages|30
+widelands|widelands|org.widelands.Widelands|Games|Widelands|Settle, build and trade|440
+lincity|lincity-ng|lincity-ng|Games|LinCity-NG|Build a city and keep it running|45
+luanti|luanti|net.minetest.minetest|Games|Luanti|Worlds of blocks to dig and build in|8
+pingus|pingus|pingus|Games|Pingus|Lead the penguins home|19
+neverball|neverball|neverball|Games|Neverball|Tilt the floor and roll the ball|35
+pinball|pinball|pinball|Games|Emilia Pinball|Pinball|5
+billard|foobillardplus|foobillardplus|Games|FooBillard|Billiards in 3D|30
+flightgear|flightgear|org.flightgear.FlightGear|Games|FlightGear|Learn to fly|1410|forky
+torcs|torcs|torcs|Games|TORCS|Car races|330
+trigger|trigger-rally|trigger-rally|Games|Trigger|A rally through the country|120
+gweled|gweled|org.gweled.gweled|Games|Gweled|Swap gems to make rows|2|forky
+hex|hex-a-hop|hex-a-hop|Games|Hex-a-Hop|Hop over tiles that vanish|16
+xmoto|xmoto|xmoto|Games|X-Moto|Motorbike tricks|40
+scummvm|scummvm|org.scummvm.scummvm|Games|ScummVM|Play your old point-and-click adventures|110
+thunderbird|thunderbird|thunderbird|Internet|Thunderbird|A large email program with a calendar|75
+chromium|chromium|chromium|Internet|Chromium|Another web browser|120
+falkon|falkon|org.kde.falkon|Internet|Falkon|A small web browser|110
+evolution|evolution|org.gnome.Evolution|Internet|Evolution|Email, calendar and contacts together|70
+transmission|transmission-gtk|transmission-gtk|Internet|Transmission|BitTorrent|10
+qbittorrent|qbittorrent|org.qbittorrent.qBittorrent|Internet|qBittorrent|BitTorrent, with a search|20
+filezilla|filezilla|filezilla|Internet|FileZilla|Files to and from a web server|11
+remmina|remmina|org.remmina.Remmina|Internet|Remmina|Work on a computer far away|2
+hexchat|hexchat|io.github.Hexchat|Internet|HexChat|Chat rooms (IRC)|6|forky
+pidgin|pidgin|pidgin|Internet|Pidgin|Chat in several networks|14
+dino|dino-im|im.dino.Dino|Internet|Dino|Private chat and calls (XMPP)|12
+liferea|liferea|net.sourceforge.liferea|Internet|Liferea|News from the pages you like|40
+nextcloud|nextcloud-desktop|com.nextcloud.desktopclient.nextcloud|Internet|Nextcloud|Your files on your own cloud|110
+syncthing|syncthing-gtk|syncthing-gtk|Internet|Syncthing|The same folders on several computers|2
+mumble|mumble|info.mumble.Mumble|Internet|Mumble|Talk while you play|17
+keepassxc|keepassxc|keepassxc|Tools|KeePassXC|One safe place for all passwords|20
+seahorse|seahorse|org.gnome.seahorse.Application|Tools|Passwords and Keys|Keys and certificates|12
+filelight|filelight|org.kde.filelight|Tools|Filelight|What fills your disk|35
+baobab|baobab|org.gnome.baobab|Tools|Disk Usage Analyzer|What fills your disk, as a chart|8
+gparted|gparted|gparted|Tools|GParted|Change the partitions of disks; be careful|5
+gnomedisks|gnome-disk-utility|org.gnome.DiskUtility|Tools|Disks|Look at, test and format disks|4
+bleachbit|bleachbit|org.bleachbit.BleachBit|Tools|BleachBit|Clear away what nobody needs|2
+meld|meld|org.gnome.Meld|Tools|Meld|See what differs between two files or folders|3
+krename|krename|org.kde.krename|Tools|KRename|New names for many files at once|30
+fileroller|file-roller|org.gnome.FileRoller|Tools|Archive Manager|Open and make ZIP and other archives|10
+dejadup|deja-dup|org.gnome.DejaDup|Tools|Backups|Copies of your files, to another place|15
+virtmanager|virt-manager|virt-manager|Tools|Virtual Machine Manager|A computer inside the computer|11
+dosbox|dosbox|dosbox|Tools|DOSBox|Old DOS programs and games|1
+hardinfo|hardinfo|hardinfo|Tools|Hardware Information|What is in this computer|14
+synaptic|synaptic|synaptic|Tools|Synaptic|Every package Debian has|4
+gnomecharacters|gnome-characters|org.gnome.Characters|Tools|Characters|Signs and emoji to copy|25
+flameshot|flameshot|org.flameshot.Flameshot|Tools|Flameshot|Pictures of the screen, with arrows and text|10
+geany|geany|geany|Programming|Geany|A quick editor for programs|5
+thonny|thonny|org.thonny.Thonny|Programming|Thonny|Learn Python|20
+idle|idle|idle|Programming|IDLE|Python's own small editor|11
+codeblocks|codeblocks|codeblocks|Programming|Code::Blocks|Programs in C and C++|20|forky
+kdevelop|kdevelop|org.kde.kdevelop|Programming|KDevelop|Large programs in C++ and Python|150
+qtcreator|qtcreator|org.qt-project.qtcreator|Programming|Qt Creator|Programs with windows|85
+godot|godot3|org.godotengine.Godot3|Programming|Godot|Make games in 2D and 3D|30
+arduino|arduino|arduino|Programming|Arduino IDE|Programs for small boards|150
+gitg|gitg|org.gnome.gitg|Programming|gitg|Look through the history of a project|18
+gitgui|git-cola|git-cola|Programming|Git Cola|Git with buttons|45
+dbbrowser|sqlitebrowser|sqlitebrowser|Programming|DB Browser for SQLite|Look into database files|14
+kate|kate|org.kde.kate|Programming|Kate|An editor for text and programs|55
+bluefish|bluefish|bluefish|Programming|Bluefish|Write web pages|19
+glade|glade|org.gnome.Glade|Programming|Glade|Draw the windows of a program|55|forky

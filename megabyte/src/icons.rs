@@ -1,8 +1,12 @@
 //! Icons, 16x16 pixels drawn twice as large. The usual programs have a picture;
 //! every other one gets a tile in its category's colour with the two
 //! characters Kilobyte's table has for it.
-use crate::gfx::{luma, mix, Canvas, Color, Rect};
+use crate::gfx::{luma, mix, modern, Canvas, Color, Rect};
 use crate::look::category_colour;
+use crate::vector::{coverage, oval, over, svg, Img};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 const PALETTE: &[(char, Color)] = &[
     ('k', 0x1b1726), ('w', 0xffffff), ('g', 0xb9b6c6), ('d', 0x6c6880), ('y', 0xffd35c), ('o', 0xf08a3c), ('r', 0xe0455a), ('b', 0x3f6fe0),
@@ -613,8 +617,125 @@ fn art_for(id: &str) -> Option<&'static str> {
     })
 }
 
+/// The drawn ones of the modern style, where shapes of whole pixels are not enough.
+const FLAT: &[(&str, &str)] = &[
+    ("folder", "<path d='M1 2.5h5.2l1.6 1.8H15v2H1z' fill='#d99a1e'/><path d='M1 5.6h14v8.4H1z' fill='#ffcb4f'/><path d='M1 13h14v1H1z' fill='#eab038'/>"),
+    ("page", "<path d='M3 .8h7l3 3v11.4H3z' fill='#fff'/><path d='M10 .8v3h3z' fill='#b9c2cf'/><path d='M5 6.4h6M5 8.4h6M5 10.4h6M5 12.4h4' stroke='#3f7fc4' stroke-width='.9'/>"),
+    ("table", "<path d='M1.5 1.5h13v13h-13z' fill='#1f8a53'/><path d='M3 5h10v8H3z' fill='#fff'/><path d='M3 7.6h10M3 10.3h10M6.3 5v8M9.7 5v8' stroke='#1f8a53' stroke-width='.8'/><path d='M3 2.8h6v1H3z' fill='#bfe5cf'/>"),
+    ("globe", "<circle cx='8' cy='8' r='7' fill='#2f86d6'/><path d='M8 1c-5 4-5 10 0 14M8 1c5 4 5 10 0 14M1.4 6h13.2M1.4 10h13.2M8 1v14' fill='none' stroke='#d9ecfb' stroke-width='.8'/>"),
+    ("browser", "<circle cx='8' cy='8' r='7' fill='#2f86d6'/><path d='M8 1c-5 4-5 10 0 14M8 1c5 4 5 10 0 14M1.4 6h13.2M1.4 10h13.2' fill='none' stroke='#d9ecfb' stroke-width='.8'/><path d='M7.5 7.5l7.5 3-3.2 1.2-1.2 3.3z' fill='#fff' stroke='#1d4f86' stroke-width='.6'/>"),
+    ("mail", "<path d='M1 3h14v10.5H1z' fill='#3f8ad8'/><path d='M1 3l7 6 7-6z' fill='#dcebfa'/><path d='M1 13.5l5-5.6M15 13.5l-5-5.6' stroke='#2b69ab' stroke-width='.7'/>"),
+    ("terminal", "<path d='M1 2h14v12H1z' fill='#24282f'/><path d='M1 2h14v1.8H1z' fill='#7d8694'/><path d='M3.2 6l2.6 2.2-2.6 2.2M7.4 11h4' fill='none' stroke='#fff' stroke-width='1.1'/>"),
+    ("settings", "<path d='M6.9 1h2.2l.4 1.9 1.3.5 1.6-1 1.6 1.6-1 1.6.5 1.3 1.9.4v2.2l-1.9.4-.5 1.3 1 1.6-1.6 1.6-1.6-1-1.3.5-.4 1.9H6.9l-.4-1.9-1.3-.5-1.6 1L2 12.8l1-1.6-.5-1.3L.6 9.5V7.3l1.9-.4.5-1.3-1-1.6 1.6-1.6 1.6 1 1.3-.5z' fill='#6b7686'/><circle cx='8' cy='8.3' r='2.6' fill='#eef1f5'/>"),
+    ("trash", "<path d='M3.4 4.5h9.2l-.8 10.5H4.2z' fill='#8f9aab'/><path d='M2.4 2.8h11.2v1.7H2.4zM6 1.4h4v1.4H6z' fill='#69758a'/><path d='M6.2 6.5l.3 6.5M8 6.5V13M9.8 6.5L9.5 13' stroke='#e4e9f0' stroke-width='.8'/>"),
+    ("music", "<path d='M1 1h14v14H1z' fill='#d0407c'/><path d='M6.2 4.2l5.6-1.2v7.2' fill='none' stroke='#fff' stroke-width='1.2'/><path d='M6.2 4v7.4' stroke='#fff' stroke-width='1.2'/><ellipse cx='5' cy='11.6' rx='1.8' ry='1.4' fill='#fff'/><ellipse cx='10.6' cy='10.4' rx='1.8' ry='1.4' fill='#fff'/>"),
+    ("video", "<path d='M1 2.5h14v11H1z' fill='#3d4350'/><path d='M1 2.5h2.2v11H1zM12.8 2.5H15v11h-2.2z' fill='#2a2f39'/><path d='M1.6 4h1v1.2h-1zM1.6 7.4h1v1.2h-1zM1.6 10.8h1V12h-1zM13.4 4h1v1.2h-1zM13.4 7.4h1v1.2h-1zM13.4 10.8h1V12h-1z' fill='#cfd6e0'/><path d='M6.4 5.2l4.4 2.8-4.4 2.8z' fill='#fff'/>"),
+    ("picture", "<path d='M1 2.5h14v11H1z' fill='#fff'/><path d='M2 3.5h12v9H2z' fill='#8fcbf2'/><circle cx='5' cy='6' r='1.3' fill='#ffd65c'/><path d='M2 12.5l4-4.5 2.6 2.8 2.4-2.6 3 3.4v.9z' fill='#2f8f5b'/>"),
+    ("palette", "<path d='M8 1.4C4 1.4 1 4.2 1 7.9s2.9 6.7 6.4 6.7c1.6 0 1.4-1.4 1-2.2-.5-1.2.3-2 1.5-2h2.2c1.7 0 2.9-1.1 2.9-2.7C15 4 12 1.4 8 1.4z' fill='#e9c79a'/><circle cx='4.3' cy='6.4' r='1.2' fill='#d9424e'/><circle cx='7.2' cy='4.2' r='1.2' fill='#f0b429'/><circle cx='10.7' cy='4.7' r='1.2' fill='#3a9b5c'/><circle cx='4.5' cy='9.9' r='1.2' fill='#3578c9'/>"),
+    ("gauge", "<path d='M1 2.5h14v11H1z' fill='#f7f9fb'/><path d='M1 2.5h14v11H1z' fill='none' stroke='#2b7fc7' stroke-width='1'/><path d='M1.5 9.5h2.6l1.7-4.2 2.5 6.4 1.9-4 .9 1.8h3.4' fill='none' stroke='#2b7fc7' stroke-width='1.1'/>"),
+    ("help", "<circle cx='8' cy='8' r='7' fill='#2b7fc7'/><path d='M5.8 6.2c0-1.4 1-2.3 2.3-2.3s2.3.8 2.3 2c0 1.7-2.3 1.7-2.3 3.5' fill='none' stroke='#fff' stroke-width='1.4'/><circle cx='8.1' cy='11.7' r='.95' fill='#fff'/>"),
+    ("game", "<path d='M4.2 4h7.6c2 0 3.2 2.5 3.2 5.5 0 3-2.4 3.4-3.6 1.4l-.4-.7H5l-.4.7C3.4 12.9 1 12.5 1 9.5 1 6.5 2.2 4 4.2 4z' fill='#5a6577'/><path d='M3.8 7.3h3M5.3 5.8v3' stroke='#fff' stroke-width='1'/><circle cx='10.3' cy='8.2' r='.9' fill='#f0b429'/><circle cx='12' cy='6.5' r='.9' fill='#e25563'/>"),
+    ("chat", "<path d='M1 2.5h14v9H7.5L4 14.7v-3.2H1z' fill='#2f9e78'/><path d='M3.5 5.5h9M3.5 8.3h6' stroke='#fff' stroke-width='1'/>"),
+    ("find", "<circle cx='6.5' cy='6.5' r='4.4' fill='#dcecfb' stroke='#4b5768' stroke-width='1.5'/><path d='M9.9 9.9l4.3 4.3' stroke='#4b5768' stroke-width='2'/>"),
+    ("lock", "<path d='M4.8 7.5V5a3.2 3.2 0 016.4 0v2.5' fill='none' stroke='#6b7686' stroke-width='1.5'/><path d='M3 7h10v7.5H3z' fill='#e5a823'/><path d='M7.3 9.5h1.4v2.8H7.3z' fill='#5e430a'/>"),
+    ("power", "<circle cx='8' cy='8' r='7' fill='#c9343f'/><path d='M5.4 5.2a3.9 3.9 0 105.2 0M8 3.2v4.6' fill='none' stroke='#fff' stroke-width='1.3'/>"),
+    ("wifi", "<circle cx='8' cy='8' r='7' fill='#2b7fc7'/><path d='M3.6 7.2a6.2 6.2 0 018.8 0M5.2 9a4 4 0 015.6 0' fill='none' stroke='#fff' stroke-width='1.2'/><circle cx='8' cy='11.3' r='1.2' fill='#fff'/>"),
+    ("clock", "<circle cx='8' cy='8' r='7' fill='#3b4555'/><circle cx='8' cy='8' r='5.7' fill='#f7f9fb'/><path d='M8 4.2V8l2.7 1.7' fill='none' stroke='#3b4555' stroke-width='1.2'/>"),
+    ("info", "<circle cx='8' cy='8' r='7' fill='#2b7fc7'/><circle cx='8' cy='4.6' r='1' fill='#fff'/><path d='M8 6.8v5' stroke='#fff' stroke-width='1.6'/>"),
+    ("calendar", "<path d='M1.5 2.5h13V14.5h-13z' fill='#fff'/><path d='M1.5 2.5h13v3.2h-13z' fill='#c9343f'/><path d='M4.3 1v2.8M11.7 1v2.8' stroke='#5e6877' stroke-width='1.2'/><path d='M4 8h1.6M7.2 8h1.6M10.4 8H12M4 10.3h1.6M7.2 10.3h1.6M10.4 10.3H12M4 12.5h1.6M7.2 12.5h1.6' stroke='#5e6877' stroke-width='1.3'/>"),
+    ("shop", "<path d='M2 5.2h12l-.8 9.6H2.8z' fill='#2b7fc7'/><path d='M5.4 7V4a2.6 2.6 0 015.2 0v3' fill='none' stroke='#1c568a' stroke-width='1.1'/><path d='M8 7.7v4.2M6.1 10.2L8 12.1l1.9-1.9' fill='none' stroke='#fff' stroke-width='1.2'/>"),
+    ("users", "<circle cx='11' cy='5.5' r='2.3' fill='#8fa3bd'/><path d='M7.5 13.5c0-3 1.3-4.6 3.5-4.6s4 1.6 4 4.6z' fill='#8fa3bd'/><circle cx='5.5' cy='5' r='2.8' fill='#2b7fc7'/><path d='M1 14c0-3.6 1.7-5.4 4.5-5.4S10 10.4 10 14z' fill='#2b7fc7'/>"),
+    ("me", "<circle cx='8' cy='8' r='7.2' fill='#8fa3bd'/><circle cx='8' cy='6' r='2.7' fill='#fff'/><path d='M3 13.2c.6-2.7 2.3-4 5-4s4.4 1.3 5 4a7.2 7.2 0 01-10 0z' fill='#fff'/>"),
+    ("keyboard", "<path d='M1 4h14v8.5H1z' fill='#5e6877'/><path d='M2.5 6h1.3M5 6h1.3M7.4 6h1.3M9.8 6h1.3M12.2 6h1.3M2.5 8.2h1.3M5 8.2h1.3M7.4 8.2h1.3M9.8 8.2h1.3M12.2 8.2h1.3M4.5 10.6h7' stroke='#fff' stroke-width='1.2'/>"),
+    ("speaker", "<path d='M1.5 5.7h3L8.3 2.3v11.4L4.5 10.3h-3z' fill='#4b5768'/><path d='M10.2 5.6a3.6 3.6 0 010 4.8M12 3.7a6.2 6.2 0 010 8.6' fill='none' stroke='#2b7fc7' stroke-width='1.2'/>"),
+    ("calculator", "<path d='M2.5 1h11v14h-11z' fill='#4b5768'/><path d='M4 2.5h8v3H4z' fill='#d3ecd9'/><path d='M4 7h2v2H4zM7 7h2v2H7zM4 10h2v2H4zM7 10h2v2H7zM4 13h5v1H4z' fill='#eef1f5'/><path d='M10 7h2v2h-2zM10 10h2v4h-2z' fill='#e5a823'/>"),
+    ("note", "<path d='M2 1.5h12v13H2z' fill='#ffd95c'/><path d='M2 1.5h12v2.2H2z' fill='#e5b022'/><path d='M4 6.5h8M4 8.8h8M4 11.1h5' stroke='#7a5c0c' stroke-width='.9'/>"),
+    ("weather", "<circle cx='10.7' cy='5.2' r='3.4' fill='#ffc233'/><path d='M4.3 13a3 3 0 01-.3-6 4 4 0 017.5 1h.6a2.5 2.5 0 010 5z' fill='#a9bdd4'/><path d='M4.3 12.2a2.2 2.2 0 01-.1-4.4 3.4 3.4 0 016.5.9h1.4a1.75 1.75 0 010 3.5z' fill='#eef4fa'/>"),
+    ("welcome", "<circle cx='8' cy='8' r='7' fill='#2f9e78'/><path d='M4.6 8.2l2.5 2.5 4.5-5' fill='none' stroke='#fff' stroke-width='1.5'/>"),
+    ("again", "<path d='M12.9 5.3A5.7 5.7 0 1013.7 8' fill='none' stroke='#2f9e78' stroke-width='1.7'/><path d='M14.3 2v4.5H9.8z' fill='#2f9e78'/>"),
+    ("fresh", "<circle cx='8' cy='8' r='7' fill='#2b7fc7'/><path d='M8 3.5v6.3M5.3 7.3L8 10l2.7-2.7M4.8 12.2h6.4' fill='none' stroke='#fff' stroke-width='1.3'/>"),
+    ("door", "<path d='M3 1h8v14H3z' fill='#8a5a34'/><path d='M4.3 2.3h5.4v11.4H4.3z' fill='#b98050'/><circle cx='8.7' cy='8.3' r='.7' fill='#ffe08a'/><path d='M10.5 6.5l3 1.9-3 1.9' fill='none' stroke='#2b7fc7' stroke-width='1.3'/>"),
+];
+
+/// A picture without an outline of its own gets a faint one, to be seen on
+/// every ground.
+fn rimmed(i: Img) -> Img {
+    let (w, h) = (i.w, i.h);
+    let at = |x: i32, y: i32| if (0..w).contains(&x) && (0..h).contains(&y) { i.px[(y * w + x) as usize] >> 24 } else { 0 };
+    let mut out = i.clone();
+    for y in 0..h {
+        for x in 0..w {
+            let near = at(x - 1, y).max(at(x + 1, y)).max(at(x, y - 1)).max(at(x, y + 1));
+            let k = (y * w + x) as usize;
+            if near > at(x, y) {
+                out.px[k] = over(near * 60 / 255 << 24, out.px[k]);
+            }
+        }
+    }
+    out
+}
+
+/// The shapes of an icon without outline and with smooth edges.
+fn shapes(ops: &str, n: i32) -> Img {
+    let mut out = Img::new(n, n);
+    let k = n as f32 / 16.0;
+    for op in ops.split(';') {
+        let col = PALETTE.iter().find(|p| op.starts_with(p.0)).map(|p| p.1);
+        let v: Vec<f32> = op[1..].split(' ').filter_map(|v| v.parse::<f32>().ok()).map(|v| v * k).collect();
+        let line = match v[..] {
+            [x, y, w, h] => vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
+            [x, y, r] => oval(x, y, r, r),
+            _ => continue,
+        };
+        for (p, a) in out.px.iter_mut().zip(coverage(&[line], n, n, false)).filter(|(_, a)| *a > 0) {
+            *p = match col {
+                Some(c) => over(*p, (a as u32) << 24 | c),
+                None => ((*p >> 24) * (255 - a as u32) / 255) << 24 | (*p & 0xffffff),
+            };
+        }
+    }
+    out
+}
+
+/// The modern picture `name`, `n` pixels a side.
+fn flat(name: &str, n: i32) -> Option<Rc<Img>> {
+    thread_local!(static ALL: RefCell<HashMap<(String, i32), Rc<Img>>> = RefCell::new(HashMap::new()));
+    let key = (name.to_string(), n);
+    if let Some(i) = ALL.with(|a| a.borrow().get(&key).cloned()) {
+        return Some(i);
+    }
+    let i = match FLAT.iter().find(|f| f.0 == name) {
+        Some((_, s)) => svg(&format!("<svg viewBox='0 0 16 16'>{}</svg>", s), n)?,
+        None => shapes(SHAPES.iter().find(|s| s.0 == name)?.1, n),
+    };
+    let i = Rc::new(rimmed(i));
+    ALL.with(|a| a.borrow_mut().insert(key, i.clone()));
+    Some(i)
+}
+
+/// The same in any size, for the modern style.
+pub fn sized(c: &mut Canvas, x: i32, y: i32, n: i32, id: &str, sign: &str, cat: &str) {
+    if let Some(i) = crate::appicon::of(id, n) {
+        return i.draw(c, x, y);
+    }
+    if let Some(i) = art_for(id).and_then(|a| flat(a, n)) {
+        return i.draw(c, x, y);
+    }
+    // A tile with the two letters it has.
+    let bg = mix(category_colour(cat), 0x40506a, 90);
+    c.fill(Rect::new(x, y, n, n), bg);
+    let t: String = sign.chars().filter(|c| !c.is_whitespace()).take(2).collect();
+    c.text_center(Rect::new(x, y, n, n), &t, 0xffffff);
+}
+
 /// Draw the program's icon with pixels `n` times as large (16n x 16n).
 pub fn draw(c: &mut Canvas, x: i32, y: i32, n: i32, id: &str, sign: &str, cat: &str) {
+    if modern() {
+        return sized(c, x, y, 16 * n, id, sign, cat);
+    }
+    if let Some(i) = crate::appicon::of(id, 16 * n) {
+        return i.draw(c, x, y);
+    }
     if let Some(art) = art_for(id).and_then(pixels) {
         for (i, ch) in art.iter().enumerate() {
             if let Some((_, p)) = PALETTE.iter().find(|p| p.0 == *ch) {
@@ -701,12 +822,24 @@ mod tests {
     fn every_program_has_a_picture() {
         for (n, ops) in SHAPES {
             assert!(ops.split(';').all(|o| (o.starts_with('.') || PALETTE.iter().any(|p| o.starts_with(p.0))) && matches!(o[1..].split(' ').filter(|v| v.parse::<f32>().is_ok()).count(), 3 | 4)), "{}", n);
+            assert!(flat(n, 24).is_some(), "{}", n);
             let p = pixels(n).unwrap();
             assert!(p.iter().filter(|c| **c != '.').count() > 60, "{}", n);
         }
         for l in crate::natives::TABLE.lines() {
             let id = l.split('|').next().unwrap();
             assert!(art_for(id).and_then(pixels).is_some(), "{}", id);
+        }
+    }
+
+    #[test]
+    fn the_flat_ones_can_be_drawn() {
+        for (n, _) in FLAT {
+            for size in [16, 32, 48] {
+                let i = flat(n, size).unwrap_or_else(|| panic!("{}", n));
+                assert!(i.px.iter().filter(|p| **p >> 24 > 200).count() as i32 > size * size / 10, "{} {}", n, size);
+            }
+            assert!(pixels(n).is_some(), "{}", n);
         }
     }
 

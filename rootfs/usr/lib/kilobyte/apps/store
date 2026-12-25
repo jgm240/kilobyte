@@ -90,7 +90,7 @@ apt_bar() { # apt_bar TITLE APT-GET-ARGS...: apt-get as root behind a gauge
 }
 
 if [ "${1:-}" = --get ] || [ "${1:-}" = --remove ]; then
-    IFS='|' read -r id pkgs desktop cat name desc size <<< "$(grep "^${2:-}|" "$SHOP" | head -n 1)"
+    IFS='|' read -r id pkgs desktop cat name desc size _ <<< "$(grep "^${2:-}|" "$SHOP" | head -n 1)"
     [ -n "$pkgs" ] || { kb_msg "Get Programs" "There is no program \"${2:-}\" in the list."; exit 1; }
     kb_title "$name"
     if [ "$1" = --remove ]; then

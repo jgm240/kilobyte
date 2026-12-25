@@ -40,6 +40,25 @@ const ACCENTS: &[(&str, &str)] = &[
     ("MOGON", "ĄAąaĘEęeĮIįiŲUųu"),
 ];
 
+/// The letter `c` with the accent of a dead key.
+pub fn accented(dead: char, c: char) -> Option<char> {
+    let mark = match dead {
+        '\'' | '´' => "MACUTE",
+        '`' => "MGRAVE",
+        '^' => "MCIRC",
+        '"' | '¨' => "MUML",
+        '~' => "MTILDE",
+        '°' => "MRING",
+        'ˇ' => "MCARON",
+        ',' | '¸' => "MCEDIL",
+        _ => return None,
+    };
+    // (written with an i without its dot)
+    let c = if c == 'i' { 'ı' } else { c };
+    let pairs: Vec<char> = ACCENTS.iter().find(|a| a.0 == mark)?.1.chars().collect();
+    pairs.chunks(2).find(|p| p[1] == c).map(|p| p[0])
+}
+
 impl Ui {
     fn parse(src: &str) -> Ui {
         let mut raw: HashMap<String, Glyph> = HashMap::new();

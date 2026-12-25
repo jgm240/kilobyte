@@ -7,11 +7,14 @@ use crate::keys::{Key, Sym, CTRL};
 use crate::look::{home, Look};
 use crate::natives::{button, Ask, Mouse, Native};
 use crate::sys::{self, Map};
+use crate::vector::Img;
 use crate::x11::{authority, Event, Id, ATOM, CARDINAL, WINDOW, X};
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::DirBuilderExt;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::process::Child;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -79,6 +82,10 @@ pub struct XApp {
     last: Instant,
     clip: String,
     asks: Vec<Ask>,
+    /// The icon its main window gives, in the sizes asked for.
+    pic: Vec<u32>,
+    class: String,
+    pics: std::cell::RefCell<HashMap<i32, Option<Rc<Img>>>>,
     closing: Option<Instant>,
     alone: Option<Instant>,
 }
@@ -165,6 +172,9 @@ impl XApp {
             last: Instant::now(),
             clip: String::new(),
             asks: vec![],
+            pic: vec![],
+            class: String::new(),
+            pics: Default::default(),
             closing: None,
             alone: None,
         }
@@ -311,6 +321,14 @@ impl XApp {
                 let at = if main { [0, 0, w, h] } else { centred(x.place(id).unwrap_or([0, 0, 300, 200]), (w, h)) };
                 let title = title_of(x, id);
                 x.watch(id);
+                if main || self.pic.is_empty() {
+                    self.pic = x.numbers(id, "_NET_WM_ICON");
+                    if self.pic.is_empty() {
+                        // (some only have a name that an icon file has, too)
+                        self.class = x.text(id, "WM_CLASS").split('\0').next().unwrap_or("").to_lowercase();
+                    }
+                    self.pics.borrow_mut().clear();
+                }
                 self.wins.push(Win { id, main, full: false, at, title });
                 self.states(self.wins.len() - 1)?;
                 if let Some(x) = &mut self.x {
@@ -350,6 +368,10 @@ impl XApp {
             Event::Property(id, _) => {
                 if let Some(w) = self.wins.iter_mut().find(|w| w.id == id) {
                     w.title = title_of(x, id);
+                    if w.main && self.pic.is_empty() {
+                        self.pic = x.numbers(id, "_NET_WM_ICON");
+                        self.pics.borrow_mut().clear();
+                    }
                 }
             }
             Event::Message(id, what, v) => {
@@ -578,6 +600,12 @@ impl Native for XApp {
         }
         let _ = x.flush();
         false
+    }
+    fn icon(&self, n: i32) -> Option<Rc<Img>> {
+        if self.profile.is_some() || !matches!(self.state, State::Running) {
+            return None; // (the Browser has one of ours)
+        }
+        self.pics.borrow_mut().entry(n).or_insert_with(|| crate::appicon::from_window(&self.pic, n).map(Rc::new).or_else(|| crate::appicon::of(&format!("icon:{}", self.class), n))).clone()
     }
     fn process(&self) -> Option<u32> {
         self.child.as_ref().map(|c| c.id())

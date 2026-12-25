@@ -218,6 +218,45 @@ pub fn paint(name: &str, l: &Look, w: i32, h: i32) -> Option<Canvas> {
                 if across.abs() > 0.465 { l.line } else { blend(blend(band, l.line, 0.65), blend(band, l.sky[2], 0.35), light) }
             });
         }
+        // broad ribbons of light, one behind the other
+        "ribbons" => each(&mut c, |x, y, i, j| {
+            let x = x / wide * 1.7;
+            let mut p = blend(l.sky[0], l.sky[1], (y * 0.7 + x * 0.35 - 0.1).clamp(0.0, 1.0));
+            p = blend(p, l.sky[2], 0.5 * (-far(x, y, 1.25, 0.3) * 2.2).exp());
+            for k in 0..8 {
+                let f = k as f32;
+                let mid = 0.47 + 0.055 * f + 0.17 * (x * 1.9 + f * 0.33 + 0.6).sin() + 0.05 * (x * 3.7 - f * 0.6).sin() - x * 0.12;
+                let deep = 0.13 + 0.06 * (x * 1.3 + f * 0.9).sin();
+                let d = (y - mid) / deep;
+                if d > -0.02 && d < 1.0 {
+                    let t = (1.0 - d.max(0.0)).powi(2) * (0.35 + 0.35 * (0.5 + 0.5 * (x * 2.1 - f * 0.7).sin()));
+                    p = blend(p, blend(l.sky[2], l.sky[3], 0.25 + 0.09 * f), t * inside(-(y - mid), 0.0));
+                    p = blend(p, l.sky[4], 0.30 * (-((y - mid) / (one * 1.6)).powi(2)).exp() * (0.4 + 0.6 * (0.5 + 0.5 * (x * 2.6 + f).sin())));
+                }
+            }
+            blend(p, 0, (unit(i, j) - 0.5) * 0.02 + 0.01)
+        }),
+        // large sheets of paper, each with its shadow on the next
+        "layers" => each(&mut c, |x, y, i, j| {
+            let x = x / wide * 1.7;
+            let mut p = blend(l.sky[3], l.sky[4], 0.35 + 0.5 * (1.0 - y));
+            for k in 0..6 {
+                let f = k as f32;
+                let edge = 0.30 + 0.135 * f + 0.10 * (x * (1.5 + 0.23 * f) + f * 1.9).sin() + 0.035 * (x * 4.1 + f * 2.3).sin();
+                let d = y - edge;
+                if d < 0.0 {
+                    p = blend(p, 0, 0.26 * (d * 26.0).exp());
+                }
+                p = blend(p, blend(l.sky[3], l.sky[0], (f + 0.6) / 6.2), inside(-d, 0.0));
+            }
+            blend(p, 0, (unit(i, j) - 0.5) * 0.016 + 0.008)
+        }),
+        "calm" => each(&mut c, |x, y, i, j| {
+            let x = x / wide;
+            let p = blend(l.sky[1], l.sky[2], (x * 0.6 + y * 0.5).clamp(0.0, 1.0));
+            let p = blend(p, l.sky[3], 0.6 * (-far(x, y, 0.8, 0.15) * 2.4).exp());
+            blend(blend(p, l.sky[0], 0.55 * (-far(x, y, 0.1, 1.0) * 1.8).exp()), 0, (unit(i, j) - 0.5) * 0.016 + 0.008)
+        }),
         "plain" => each(&mut c, |x, y, i, j| {
             let d = far(x / wide, y, 0.5, 0.42);
             blend(blend(l.hills[1], l.hills[0], 0.35), l.hills[2], d * 1.1 + (unit(i, j) - 0.5) * 0.012)

@@ -1,6 +1,6 @@
 //! A window: its frame, and in it either a terminal with a text-mode program
 //! or one of the desktop's own programs.
-use crate::gfx::{corner, mix, Canvas, Color, Rect};
+use crate::gfx::{Canvas, Color, corner, mix, modern, Rect, shadow_box};
 use crate::icons;
 use crate::keys::Key;
 use crate::look::Look;
@@ -349,9 +349,12 @@ impl Window {
         Rect::new(r.x + FRAME.0, r.y + FRAME.1, r.w - FRAME.0 - FRAME.2, r.h - FRAME.1 - FRAME.3)
     }
     pub fn with_shadow(&self) -> Rect {
-        Rect::new(self.rect.x, self.rect.y, self.rect.w + SHADOW, self.rect.h + SHADOW)
+        shadow_box(self.rect, SHADOW)
     }
     fn button(&self, i: i32) -> Rect {
+        if modern() {
+            return Rect::new(self.rect.right() - 1 - 46 * (i + 1), self.rect.y + 1, 46, TITLE_H);
+        }
         Rect::new(self.rect.right() - 6 - 28 * (i + 1), self.rect.y + 5, 26, 22)
     }
 
@@ -417,6 +420,19 @@ impl Window {
         }
     }
 
+    /// Its picture: its own if it brings one (programs of others), or that of
+    /// the program it is.
+    pub fn icon(&self, c: &mut Canvas, x: i32, y: i32, n: i32) {
+        let own = match &self.body {
+            Body::Native(b) => b.icon(16 * n),
+            Body::Term(t) => t.over.as_ref().and_then(|o| o.native.icon(16 * n)),
+        };
+        match own {
+            Some(i) => i.draw(c, x, y),
+            None => icons::draw(c, x, y, n, self.page.as_deref().unwrap_or(&self.app), &self.sign, &self.cat),
+        }
+    }
+
     pub fn draw(&mut self, c: &mut Canvas, l: &Look, theme: &[u32; 16], active: bool, hover: Option<Part>) {
         let r = self.rect;
         if !self.with_shadow().hits(c.clip()) {
@@ -426,25 +442,50 @@ impl Window {
         let rad = if self.restore.is_some() { 0 } else { corner(r) };
         c.shadow(r, rad, SHADOW, l.line);
         let under = c.corners(r, rad);
-        let rim = crate::desk::rim(l);
-        let tint = if active { mix(l.panel, l.line, 70) } else { mix(l.panel, l.line, 110) };
+        let flat = modern();
+        let rim = match flat {
+            true if active => l.accent,
+            true => mix(l.panel, l.text, 90),
+            _ => crate::desk::rim(l),
+        };
+        let tint = if flat { if active { l.well } else { l.panel } } else if active { mix(l.panel, l.line, 70) } else { mix(l.panel, l.line, 110) };
         c.round(r, rad, rim);
         c.round(r.inset(1), (rad - 1).max(0), tint);
         let bar = Rect::new(r.x + 1, r.y + 1, r.w - 2, TITLE_H);
         if bar.hits(c.clip()) {
             let ink = if active { l.text } else { l.dim };
-            icons::draw(c, bar.x + 10, bar.y + 7, 1, self.page.as_deref().unwrap_or(&self.app), &self.sign, &self.cat);
+            self.icon(c, bar.x + if flat { 8 } else { 10 }, bar.y + 7, 1);
             c.text_fit(bar.x + 34, bar.y + 7, self.button(2).x - bar.x - 44, &self.title, ink);
             // the window in use has a line in the accent colour
+            if !flat {
             c.fill(Rect::new(bar.x, bar.bottom() - if active { 2 } else { 1 }, bar.w, if active { 2 } else { 1 }), if active { l.accent } else { rim });
+            }
             for (i, p) in [Part::Close, Part::Max, Part::Min].iter().enumerate() {
                 let b = self.button(i as i32);
                 let on = hover == Some(*p);
                 if on {
-                    c.chip(b, if *p == Part::Close { 0xe0455a } else { mix(tint, l.text, 70) });
+                    let col = if *p == Part::Close { if flat { 0xd9303e } else { 0xe0455a } } else { mix(tint, l.text, if flat { 32 } else { 70 }) };
+                    if flat { c.fill(b.and(r.inset(1)), col) } else { c.chip(b, col) }
                 }
                 let sign = if on && *p == Part::Close { 0xffffff } else { ink };
                 let (x, y) = (b.x + 9, b.y + 7);
+                if flat {
+                    let (x, y) = (b.x + 18, b.y + 10);
+                    match p {
+                        Part::Close => (0..10).for_each(|k| {
+                            c.put(x + k, y + k, sign);
+                            c.put(x + 9 - k, y + k, sign);
+                        }),
+                        Part::Max if self.restore.is_some() => {
+                            c.frame(Rect::new(x, y + 2, 8, 8), 1, sign);
+                            c.fill(Rect::new(x + 2, y, 8, 1), sign);
+                            c.fill(Rect::new(x + 9, y, 1, 8), sign);
+                        }
+                        Part::Max => c.frame(Rect::new(x, y, 10, 10), 1, sign),
+                        _ => c.fill(Rect::new(x, y + 5, 10, 1), sign),
+                    }
+                    continue;
+                }
                 match p {
                     Part::Close => {
                         for k in 0..8 {

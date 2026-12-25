@@ -41,9 +41,16 @@ fn warm(p: u32, n: i32) -> u32 {
     (p & 0xff0000) | (g * kg >> 8) << 8 | (b * kb >> 8)
 }
 
+/// Where the pixels go.
+enum Target {
+    Map(Map),
+    /// Memory of our own, for an X server: with what is new in it.
+    Memory(Vec<u8>, Rect),
+}
+
 pub struct Screen {
-    map: Map,
-    _fd: OwnedFd,
+    map: Target,
+    _fd: Option<OwnedFd>,
     xres: i32,
     yres: i32,
     start: usize,
@@ -67,7 +74,7 @@ impl Screen {
         Screen::framebuffer().or_else(|e| {
             let (card, fd, map) = crate::drm::open().map_err(|d| io::Error::other(format!("/dev/fb0: {}; /dev/dri: {}", e, d)))?;
             let (xres, yres, stride) = (card.w, card.h, card.stride);
-            Ok(Screen { map, _fd: fd, xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], wall: None, warm: 0, card: Some(card) })
+            Ok(Screen { map: Target::Map(map), _fd: Some(fd), xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], wall: None, warm: 0, card: Some(card) })
         })
     }
 
@@ -83,7 +90,29 @@ impl Screen {
         let stride = num("stride").unwrap_or(v[2] as usize * bpp / 8);
         let map = Map::new(fd.as_raw_fd(), stride * v[3].max(v[1]) as usize, true)?;
         let start = v[5] as usize * stride + v[4] as usize * bpp / 8;
-        Ok(Screen { map, _fd: fd, xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], wall: None, warm: 0, card: None })
+        Ok(Screen { map: Target::Map(map), _fd: Some(fd), xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], wall: None, warm: 0, card: None })
+    }
+
+    /// Not a real one: `changed` gives what was drawn.
+    pub fn memory(w: i32, h: i32, bpp: usize) -> Screen {
+        let bpp = if bpp == 16 { 16 } else { 32 };
+        let stride = (w as usize * bpp / 8).div_ceil(4) * 4;
+        Screen { map: Target::Memory(vec![0; stride * h as usize], Rect::default()), _fd: None, xres: w, yres: h, start: 0, stride, bpp, swapped: false, scale: 1, row: vec![], wall: None, warm: 0, card: None }
+    }
+    /// What is new since the last time, all pixels, bytes a row, bits a pixel.
+    pub fn changed(&mut self) -> Option<(Rect, &[u8], usize, usize)> {
+        let (stride, bpp) = (self.stride, self.bpp);
+        match &mut self.map {
+            Target::Memory(d, r) if !r.empty() => Some((std::mem::take(r), d, stride, bpp)),
+            _ => None,
+        }
+    }
+    /// That part has to be shown again, as it is.
+    pub fn again(&mut self, q: Rect) {
+        let all = Rect::new(0, 0, self.xres, self.yres);
+        if let Target::Memory(_, r) = &mut self.map {
+            *r = r.or(q.and(all));
+        }
     }
 
     /// Every pixel of the desktop is this many pixels of the screen, both ways.
@@ -133,11 +162,20 @@ impl Screen {
                         }
                     }
                 }
-                self.map.write(self.start + (y as usize * n + k) * self.stride + r.x as usize * n * self.bpp / 8, &self.row);
+                let at = self.start + (y as usize * n + k) * self.stride + r.x as usize * n * self.bpp / 8;
+                match &mut self.map {
+                    Target::Map(m) => m.write(at, &self.row),
+                    Target::Memory(d, _) => {
+                        if let Some(d) = d.get_mut(at..at + self.row.len()) {
+                            d.copy_from_slice(&self.row);
+                        }
+                    }
+                }
             }
         }
+        let k = self.scale;
+        self.again(Rect::new(r.x * k, r.y * k, r.w * k, r.h * k));
         if let Some(c) = &mut self.card {
-            let k = self.scale;
             c.changed = c.changed.or(Rect::new(r.x * k, r.y * k, r.w * k, r.h * k));
         }
     }
@@ -145,14 +183,14 @@ impl Screen {
     /// After the last `show` of a picture: drivers with memory of their own copy it.
     pub fn flush(&mut self) {
         if let Some(c) = &mut self.card {
-            c.flush(self._fd.as_raw_fd());
+            c.flush(self._fd.as_ref().map_or(-1, |f| f.as_raw_fd()));
         }
     }
 
     /// The screen is lent to another program (false), or ours again.
     pub fn ours(&mut self, on: bool) {
         if let Some(c) = &self.card {
-            c.master(self._fd.as_raw_fd(), on);
+            c.master(self._fd.as_ref().map_or(-1, |f| f.as_raw_fd()), on);
         }
     }
 }
