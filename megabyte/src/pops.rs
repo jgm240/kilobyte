@@ -219,7 +219,7 @@ impl Desk {
     }
 
     fn quick_rect(&self) -> Rect {
-        self.beside(self.rail_place(&Hit::Status), 320, 300)
+        self.beside(self.rail_place(&Hit::Status), 364, 334)
     }
 
     fn rail_place(&self, what: &Hit) -> Rect {
@@ -419,9 +419,9 @@ impl Desk {
         std::array::from_fn(|i| Rect::new(r.x + 12 + i as i32 * (w + 6), r.bottom() - 36, w, 26))
     }
 
-    fn quick_buttons(r: Rect) -> [(Rect, &'static str); 6] {
+    fn quick_buttons(r: Rect) -> [(Rect, &'static str); 9] {
         let w = (r.w - 24 - 12) / 3;
-        std::array::from_fn(|i| (Rect::new(r.x + 12 + i as i32 % 3 * (w + 6), r.bottom() - 134 + i as i32 / 3 * 34, w, 28), ["Mute", "Night light", "Screenshot", "Wi-Fi", "Looks", "Settings"][i]))
+        std::array::from_fn(|i| (Rect::new(r.x + 12 + i as i32 % 3 * (w + 6), r.bottom() - 168 + i as i32 / 3 * 34, w, 28), ["Mute", "Night light", "Dark", "Full resolution", "Do not disturb", "Screenshot", "Wi-Fi", "Looks", "Settings"][i]))
     }
 
     fn pop_moved(&mut self, x: i32, y: i32) {
@@ -514,6 +514,9 @@ impl Desk {
                     match what {
                         "Mute" => self.volume("mute"),
                         "Night light" => self.act(Do::Night),
+                        "Dark" => self.change("mode", if crate::look::is_dark(&self.look) { "light" } else { "dark" }),
+                        "Full resolution" => self.change("detail", if self.settings.get("detail", "pixels") == "fine" { "pixels" } else { "fine" }),
+                        "Do not disturb" => self.change("quiet", if self.set_on("quiet") { "0" } else { "1" }),
                         "Screenshot" => {
                             self.end_pop();
                             self.act(Do::Shot);
@@ -961,7 +964,7 @@ impl Desk {
                     if open || over {
                         c.chip(Rect::new(r.x + 6, r.y + if up { 6 } else { 8 }, 41, 38), if open { l.well } else { mix(l.panel, l.edge, 200) });
                     }
-                    icons::logo(c, r.x + 13, r.y + if up { 13 } else { 15 }, 4, [l.accent, l.glow]);
+                    icons::logo(c, r.x + 13, r.y + if up { 13 } else { 15 }, 4, crate::look::sign(l));
                     c.fill(if up { Rect::new(r.x + 12, 50, 29, 1) } else { Rect::new(56, r.y + 12, 1, 30) }, rim(l));
                 }
                 Hit::App(a) => {
@@ -1133,7 +1136,15 @@ impl Desk {
                     c.text(r.right() - 14 - text_width("Update ready"), r.y + 98, "Update ready", l.accent);
                 }
                 for (q, t) in Desk::quick_buttons(r) {
-                    button(c, q, t, l, (t == "Night light" && self.warm > 0) || (t == "Mute" && !vol.is_empty() && v.is_none()));
+                    let on = match t {
+                        "Night light" => self.warm > 0,
+                        "Mute" => !vol.is_empty() && v.is_none(),
+                        "Dark" => crate::look::is_dark(l),
+                        "Full resolution" => self.settings.get("detail", "pixels") == "fine",
+                        "Do not disturb" => self.set_on("quiet"),
+                        _ => false,
+                    };
+                    button(c, q, t, l, on);
                 }
                 c.fill(Rect::new(r.x + 12, r.bottom() - 56, r.w - 24, 1), mix(l.panel, l.dim, 80));
                 for (q, (t, _)) in Desk::power_rects(r).into_iter().zip(&POWER) {
@@ -1584,6 +1595,59 @@ mod tests {
         d.input(Input::Move(r.right() + 40, r.bottom() + 25));
         d.input(Input::Button(1, false));
         assert_eq!((d.windows[0].rect.w, d.windows[0].rect.h), (r.w + 41, r.h + 26));
+    }
+
+    #[test]
+    fn light_dark_and_full_resolution_are_one_click() {
+        let (mut d, _one) = desk(1024, 768);
+        let press = |d: &mut Desk, what: &str| {
+            d.show_pop(Pop::Quick);
+            let r = d.pop_rect().unwrap();
+            let (q, _) = Desk::quick_buttons(r).into_iter().find(|b| b.1 == what).unwrap();
+            assert!(text_width(what) < q.w - 6, "{}", what);
+            click(d, q.x + 5, q.y + 5, 1);
+            d.end_pop();
+        };
+        let was = crate::look::is_dark(&d.look);
+        press(&mut d, "Dark");
+        assert_ne!(crate::look::is_dark(&d.look), was);
+        press(&mut d, "Dark");
+        assert_eq!(crate::look::is_dark(&d.look), was);
+        press(&mut d, "Full resolution");
+        assert!(matches!(&d.fine_wall, Some(Some(_))) && d.settings.get("detail", "") == "fine");
+        press(&mut d, "Do not disturb");
+        assert!(d.set_on("quiet"));
+        // the living valley is painted aside, and shown when it is ready
+        d.change("wallpaper", "living");
+        assert!(until(&mut d, |d| { d.slowly(); matches!(&d.fine_wall, Some(Some(c)) if c.w == 1024) }));
+        // (one that comes too late, or in another size, is not shown)
+        d.resize(800, 600);
+        assert_eq!((d.wall.w, d.wall.h), (800, 600));
+        d.fine_wall = Some(None);
+        d.fine_valley(Canvas::new(1024, 768));
+        assert!(matches!(d.fine_wall, Some(None)));
+        d.change("wallpaper", "hills");
+        d.fine_valley(Canvas::new(800, 600));
+        press(&mut d, "Full resolution");
+        assert!(matches!(d.fine_wall, Some(None)));
+    }
+
+    #[test]
+    fn all_wallpapers_can_be_reached() {
+        let (mut d, _one) = desk(1024, 768);
+        d.start("Settings:Wallpaper");
+        let r = d.windows[0].inside();
+        d.compose();
+        for _ in 0..80 {
+            d.input(Input::Move(r.x + 300, r.y + 200));
+            d.input(Input::Wheel(3));
+        }
+        d.compose();
+        // the last one, in the lowest row
+        let n = crate::look::WALLPAPERS.len() as i32 - 1;
+        click(&mut d, r.x + 16 + n % 6 * 102 + 40, r.y + 370, 1);
+        d.tick();
+        assert_eq!(d.settings.get("wallpaper", ""), crate::look::WALLPAPERS[n as usize].0);
     }
 
     #[test]

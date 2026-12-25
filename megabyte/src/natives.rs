@@ -1552,7 +1552,11 @@ impl Native for Monitor {
 struct Looks {
     tab: usize,
     s: HashMap<&'static str, String>,
-    thumbs: Vec<(String, Canvas)>,
+    /// Small wallpapers, painted when they come into sight; and for which look.
+    thumbs: Vec<Option<Canvas>>,
+    thumbs_for: String,
+    /// How far down the wallpapers are.
+    top: i32,
     asks: Vec<Ask>,
     drag: bool,
     /// The small one in the window.
@@ -1572,13 +1576,14 @@ const CHOICES: [Choice; 8] = [
     ("cat", "Desktop pet", &[("0", "No"), ("1", "Yes!")]),
 ];
 const TABS: [&str; 4] = ["Colours", "Wallpaper", "Desktop", "Screen saver"];
-const DETAILS: [(&str, &str); 2] = [("pixels", "Large pixels"), ("fine", "Full resolution")];
+const DETAILS: [(&str, &str); 2] = [("pixels", "Pixels"), ("fine", "Full resolution")];
+const MODES: [(&str, &str); 3] = [("", "As it is"), ("light", "Light"), ("dark", "Dark")];
 const MINUTES: [&str; 6] = ["1", "2", "5", "10", "15", "30"];
 const FIELD: Rect = Rect { x: 16, y: 332, w: 608, h: 96 };
 
 impl Looks {
     fn new(s: &Settings) -> Looks {
-        let names = [("look", "dusk"), ("accent", ""), ("wallpaper", "hills"), ("picture", ""), ("dock", "left"), ("corners", "6"), ("pointer", "1"), ("speed", "1"), ("scale", "0"), ("detail", "pixels"), ("night", "0"), ("desk_icons", "1"), ("cat", "0"), ("saver", ""), ("saver_minutes", ""), ("saver_lock", "")];
+        let names = [("look", "dusk"), ("mode", ""), ("accent", ""), ("wallpaper", "hills"), ("picture", ""), ("dock", "left"), ("corners", "6"), ("pointer", "1"), ("speed", "1"), ("scale", "0"), ("detail", "pixels"), ("night", "0"), ("desk_icons", "1"), ("cat", "0"), ("saver", ""), ("saver_minutes", ""), ("saver_lock", "")];
         let mut v: HashMap<&'static str, String> = names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect();
         // (until something is chosen here, what Kilobyte's settings say counts)
         for (k, old, usual) in [("saver", "saver-mode", "random"), ("saver_minutes", "saver-minutes", "5")] {
@@ -1589,7 +1594,11 @@ impl Looks {
         if v["saver_lock"].is_empty() {
             v.insert("saver_lock", if kilobyte_setting("saver-lock").is_some() { "1" } else { "0" }.into());
         }
-        Looks { tab: 0, s: v, thumbs: vec![], asks: vec![], drag: false, saver: None }
+        let mut l = Looks { tab: 0, s: v, thumbs: vec![], thumbs_for: String::new(), top: 0, asks: vec![], drag: false, saver: None };
+        // (the one that is chosen is in sight)
+        let at = WALLPAPERS.iter().position(|w| w.0 == l.s["wallpaper"]).unwrap_or(0) as i32 / 6 * 88;
+        l.scroll(at - 88);
+        l
     }
     fn set(&mut self, k: &'static str, v: String) {
         if self.s[k] != v {
@@ -1606,11 +1615,22 @@ impl Looks {
     fn accent(i: i32) -> Rect {
         if i == 0 { Rect::new(16, 260, 130, 28) } else { Rect::new(156 + (i - 1) * 38, 260, 32, 28) }
     }
-    fn thumb(i: i32) -> Rect {
-        Rect::new(16 + i % 6 * 102, 56 + i / 6 * 88, 96, 62)
+    fn mode(i: i32) -> Rect {
+        Rect::new(308 + i * 106, 52, 102, 25)
+    }
+    /// Where the wallpapers are, and each of them in it.
+    const GRID: Rect = Rect::new(10, 52, 622, 354);
+    fn thumb(&self, i: i32) -> Rect {
+        Rect::new(16 + i % 6 * 102, 57 + i / 6 * 88 - self.top, 96, 62)
+    }
+    fn high() -> i32 {
+        (WALLPAPERS.len() as i32 + 5) / 6 * 88 + 6
+    }
+    fn scroll(&mut self, to: i32) {
+        self.top = to.clamp(0, (Looks::high() - Looks::GRID.h).max(0));
     }
     fn detail(i: i32) -> Rect {
-        Rect::new(150 + i * 152, 414, 146, 28)
+        Rect::new(150 + i * 152, 416, 146, 28)
     }
     fn saver(i: i32) -> Rect {
         Rect::new(16 + i / 14 * 130, 56 + i % 14 * 29, 126, 26)
@@ -1647,8 +1667,12 @@ impl Native for Looks {
         c.fill(Rect::new(r.x + 16, r.y + 47, r.w - 32, 1), mix(l.panel, l.dim, 90));
         match self.tab {
             0 => {
-                c.text(r.x + 16, r.y + 60, "Colours", l.text);
+                c.text(r.x + 16, r.y + 57, "Colours", l.text);
+                for (i, (id, name)) in MODES.iter().enumerate() {
+                    button(c, Looks::mode(i as i32).shift(r.x, r.y), name, l, *id == self.s["mode"]);
+                }
                 for (i, k) in LOOKS.iter().enumerate() {
+                    let k = &crate::look::shown(k, &self.s["mode"]);
                     let q = Looks::swatch(i as i32).shift(r.x, r.y);
                     c.chip(q, if k.id == self.s["look"] { l.accent } else { l.line });
                     let k2 = c.corners(q, corner(q));
@@ -1695,22 +1719,31 @@ impl Native for Looks {
                 }
             }
             1 => {
-                let kind = format!("{}{}", l.id, self.s["detail"]);
-                if self.thumbs.first().map(|t| &t.0) != Some(&kind) {
-                    let fine = self.s["detail"] == "fine";
-                    self.thumbs = WALLPAPERS.iter().map(|(id, _)| (kind.clone(), if fine { crate::fine::paint(id, l, 180, 112) } else { None }.unwrap_or_else(|| wallpaper(id, l, 180, 112)))).collect();
+                let kind = format!("{:x}{:x}{}", l.accent, l.panel, self.s["detail"]);
+                if self.thumbs_for != kind {
+                    self.thumbs = vec![None; WALLPAPERS.len()];
+                    self.thumbs_for = kind;
                 }
+                let fine = self.s["detail"] == "fine";
+                let view = Looks::GRID.shift(r.x, r.y);
+                let old = c.push_clip(view);
                 for (i, (id, name)) in WALLPAPERS.iter().enumerate() {
-                    let q = Looks::thumb(i as i32).shift(r.x, r.y);
+                    let q = self.thumb(i as i32).shift(r.x, r.y);
+                    if !Rect::new(q.x, q.y, q.w, 82).hits(view) {
+                        continue;
+                    }
+                    let small = self.thumbs[i].get_or_insert_with(|| if fine { crate::fine::paint(id, l, 180, 112) } else { None }.unwrap_or_else(|| wallpaper(id, l, 180, 112)));
                     let on = *id == self.s["wallpaper"];
                     let ring = if on { l.accent } else { l.line };
                     c.chip(q, ring);
                     let k = c.corners(q, corner(q));
-                    c.stretch(&self.thumbs[i].1.px, 180, 112, q.inset(3));
+                    c.stretch(&small.px, 180, 112, q.inset(3));
                     c.cut(&k, ring);
                     c.text_center(Rect::new(q.x - 3, q.bottom() + 3, q.w + 6, 16), &fit(name, q.w + 4), if on { l.accent } else { l.text });
                 }
-                c.text(r.x + 16, r.y + 420, "Drawn with", l.text);
+                c.set_clip(old);
+                scroll_mark(c, Rect::new(view.right() - 6, view.y + 4, 6, view.h - 8), self.top, view.h, Looks::high(), l);
+                c.text(r.x + 16, r.y + 422, "The picture is in", l.text);
                 for (i, (id, name)) in DETAILS.iter().enumerate() {
                     button(c, Looks::detail(i as i32).shift(r.x, r.y), name, l, *id == self.s["detail"]);
                 }
@@ -1750,6 +1783,10 @@ impl Native for Looks {
     }
     fn key(&mut self, k: &Key) -> bool {
         match k.sym {
+            Sym::Up if self.tab == 1 => self.scroll(self.top - 88),
+            Sym::Down if self.tab == 1 => self.scroll(self.top + 88),
+            Sym::PageUp if self.tab == 1 => self.scroll(self.top - 264),
+            Sym::PageDown if self.tab == 1 => self.scroll(self.top + 264),
             Sym::Tab | Sym::Right => self.tab = (self.tab + 1) % TABS.len(),
             Sym::Left => self.tab = (self.tab + TABS.len() - 1) % TABS.len(),
             _ => return false,
@@ -1758,6 +1795,7 @@ impl Native for Looks {
     }
     fn mouse(&mut self, m: Mouse, x: i32, y: i32, _: Rect) -> bool {
         match m {
+            Mouse::Wheel(n) if self.tab == 1 => self.scroll(self.top + n * 14),
             Mouse::Up(_) => self.drag = false,
             Mouse::Move if self.drag => self.pick(x, y),
             Mouse::Down(1) | Mouse::Double => {
@@ -1767,6 +1805,9 @@ impl Native for Looks {
                 }
                 match self.tab {
                     0 => {
+                        if let Some(i) = (0..MODES.len()).find(|i| Looks::mode(*i as i32).contains(x, y)) {
+                            self.set("mode", MODES[i].0.into());
+                        }
                         if let Some(i) = (0..LOOKS.len()).find(|i| Looks::swatch(*i as i32).contains(x, y)) {
                             self.set("look", LOOKS[i].id.into());
                         }
@@ -1781,7 +1822,8 @@ impl Native for Looks {
                         }
                     }
                     1 => {
-                        if let Some(i) = (0..WALLPAPERS.len()).find(|i| Looks::thumb(*i as i32).contains(x, y)) {
+                        let i = (0..WALLPAPERS.len()).filter(|_| Looks::GRID.contains(x, y)).find(|i| self.thumb(*i as i32).contains(x, y));
+                        if let Some(i) = i {
                             self.set("wallpaper", WALLPAPERS[i].0.into());
                         }
                         if let Some(i) = (0..DETAILS.len()).find(|i| Looks::detail(*i as i32).contains(x, y)) {
@@ -1845,7 +1887,7 @@ impl Native for About {
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
-        icons::logo(c, r.x + 22, r.y + 26, 12, [l.accent, l.glow]);
+        icons::logo(c, r.x + 22, r.y + 26, 12, crate::look::sign(l));
         c.text_big(r.x + 124, r.y + 20, "Megabyte", l.text, 3);
         c.text(r.x + 126, r.y + 72, &format!("Desktop {}", env!("CARGO_PKG_VERSION")), l.dim);
         let t = "Kilobyte with real pixels: every program of Kilobyte in a window of its own, on a desktop drawn pixel by pixel, with a pixel font made for it.\n\nFree software (GNU GPL, version 3 or later). Its design follows DiomedesOS Shell. The font in the text windows is the console font of Debian.";

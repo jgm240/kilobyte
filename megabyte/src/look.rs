@@ -111,6 +111,12 @@ pub fn is_dark(l: &Look) -> bool {
     luma(l.panel) < 128
 }
 
+/// The two colours of the sign on a window: the light one would not be seen on
+/// a light window.
+pub fn sign(l: &Look) -> [Color; 2] {
+    [l.accent, if is_dark(l) { l.glow } else { mix(l.accent, l.line, 120) }]
+}
+
 /// The same look by day or by night: its own hues, the other way round.
 pub fn in_mode(l: &Look, dark: bool) -> Look {
     if is_dark(l) == dark {

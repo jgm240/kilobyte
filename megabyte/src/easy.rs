@@ -153,6 +153,7 @@ pub const TOPICS: &[Topic] = &[
     topic("Try new versions early, or use noX", "channel test beta nox update branch experimental risk", "Updates in Settings has \"Channel\". Normal is what most people have. noX is the desktop alone, without an X server. Test versions bring the newest things first, and their mistakes: that is at your own risk, so make a backup before.\n\nYou can always go back to normal there. If a version does not start at all, the menu at the start of the computer has \"Undo the last update\".", &[("Updates", "Settings:Update")]),
     topic("Log in with my company or school account", "active directory domain work office windows server join", "Company network in Settings joins a domain (Active Directory). You need its name and the user name and password of somebody who may add computers to it; ask the people who look after the network.\n\nThen everybody from there can log in with their own name and password, and gets a home folder of their own. After the first time that works without a connection, too.", &[("Company network", "Settings:Domain")]),
     topic("Let other computers use my files", "share folder network samba windows mac smb nas server", "In Files, press the right mouse button on a folder and choose \"Share in the network…\", or open Shared Folders.\n\nYou choose who may open it (whoever knows your name and a password, or everybody in your network) and whether they may change something. Then you see what to type on the other computer.\n\nOnly computers in the same network can reach it, not the Internet.\n\nThe other way round, folders of other computers are in Network Folders.", &[("Shared Folders", "Share"), ("Network Folders", "Network")]),
+    topic("Switch between light and dark, or make the picture sharper", "dark light mode night day theme bright pixels full resolution hd sharp blurry wallpaper", "Click the bars near the clock: \"Dark\" and \"Full resolution\" are buttons there.\n\nFull resolution paints the wallpaper in all the dots your screen has; without it, it is made of large pixels.\n\nLooks has both as well: under Colours you can also leave each look as it is, light or dark.", &[("Looks", "mb:looks")]),
     topic("Play a CD or DVD", "music film disc dvd cd drive eject audio", "Put it in. Music on a CD plays in the program Music, films play in a window, and everything else opens in Files.\n\nTo get it out, right-click its picture on the desktop and choose \"Take out\". Many bought films are locked; they need a program that Debian does not include.\n\nSticks and discs in Settings: whether discs play by themselves.", &[("Sticks and discs", "Settings:Plugged")]),
     topic("Sounds to relax or fall asleep by", "calm rain sea fire noise sleep relax white noise nature", "The program Calm mixes rain, the sea, a fire, a brook, birds and more. Move the sliders, or take a ready mixture. It can stop by itself after a while.", &[("Calm", "mb:calm")]),
     topic("Show the clock with am and pm", "time 12 24 hours format week sunday", "Clock and calendar has 12 or 24 hours, seconds, and on which day your week begins.", &[("Clock and calendar", "Settings:Clock")]),
@@ -188,7 +189,7 @@ pub const CHAPTERS: &[(&str, &[&str])] = &[
     ("Writing and paper", &["Write a letter", "Print something", "Scan a letter", "Fill in a PDF or read one", "Open a file from Word or Excel", "Type letters that are not on my keyboard"]),
     ("Every day", &["Make a list of things to do", "Put a note on the desktop", "Keep a diary", "Remember appointments and birthdays", "See what the weather will be", "Know what time it is far away", "Turn cups into litres, or miles into kilometres", "Learn words with cards"]),
     ("Pictures, music and fun", &["Look at my photos", "Listen to music", "Watch a video", "Draw a picture", "Record my voice", "Play the piano", "Play games", "Make a game of my own", "Take a picture of the screen", "Calm down for a minute", "Sounds to relax or fall asleep by"]),
-    ("Make it yours", &["Change the colours and wallpaper", "Put my photo on the desktop", "Change my picture", "Have an animal on the desktop", "Let my pet visit somebody", "Have a wallpaper that follows the weather", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Other sounds, or none", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Change how the page scrolls", "Get more programs"]),
+    ("Make it yours", &["Change the colours and wallpaper", "Switch between light and dark, or make the picture sharper", "Put my photo on the desktop", "Change my picture", "Have an animal on the desktop", "Let my pet visit somebody", "Have a wallpaper that follows the weather", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Other sounds, or none", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Change how the page scrolls", "Get more programs"]),
     ("The computer itself", &["Keep Megabyte up to date", "Try new versions early, or use noX", "Connect headphones, a mouse or a keyboard", "Share the computer with somebody", "Log in with my company or school account", "Change my password", "Save the battery", "Stop a program that hangs", "See what a program is doing", "Start afresh with the settings", "What is the Terminal?"]),
 ];
 
@@ -758,7 +759,7 @@ impl Native for Welcome {
             1 => {
                 head(c, "How should it look?", "Click one: it changes at once.");
                 if self.thumbs.is_empty() {
-                    self.thumbs = LOOKS.iter().map(|k| wallpaper("hills", k, 132, 66)).collect();
+                    self.thumbs = LOOKS.iter().map(|k| wallpaper("hills", &crate::look::shown(k, ""), 132, 66)).collect();
                 }
                 for (i, k) in LOOKS.iter().enumerate() {
                     let q = Welcome::thumb(i as i32).shift(r.x, r.y);
@@ -814,7 +815,7 @@ impl Native for Welcome {
                 for (i, (icon, t, more)) in HINTS.iter().enumerate() {
                     let q = Rect::new(r.x + 26, r.y + 88 + 72 * i as i32, r.w - 52, 64);
                     well(c, q, l);
-                    if i == 0 { icons::logo(c, q.x + 14, q.y + 14, 5, [l.accent, l.glow]) } else { icons::draw(c, q.x + 16, q.y + 16, 2, icon, "", "") }
+                    if i == 0 { icons::logo(c, q.x + 14, q.y + 14, 5, crate::look::sign(l)) } else { icons::draw(c, q.x + 16, q.y + 16, 2, icon, "", "") }
                     c.text(q.x + 66, q.y + 8, t, l.accent);
                     for (n, s) in wrap(more, q.w - 78).iter().take(2).enumerate() {
                         c.text(q.x + 66, q.y + 26 + 17 * n as i32, s, l.text);

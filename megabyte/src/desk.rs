@@ -94,6 +94,8 @@ enum Job {
     /// What kind it is and where it is open, or why not.
     Opened(Drive, Result<(String, String), String>),
     Ejected(Drive, Result<(), String>),
+    /// The living valley in full resolution, for a screen of that size.
+    Valley(Canvas),
 }
 
 /// What a click on the rail means.
@@ -1329,7 +1331,7 @@ impl Desk {
                     self.fit_windows();
                 }
                 self.at_start();
-                if matches!(k, "look" | "accent" | "wallpaper" | "picture" | "detail") {
+                if matches!(k, "look" | "mode" | "accent" | "wallpaper" | "picture" | "detail") {
                     self.make_wall();
                 }
                 self.hurt_all();
@@ -1366,18 +1368,21 @@ impl Desk {
     }
 
     // --- wallpaper, programs, status: found out beside -------------------------------------
+    /// The desktop's own pixels of a wallpaper that has all of the screen's.
+    fn smaller(fine: &Canvas, w: i32, h: i32, n: i32) -> Canvas {
+        let mut c = Canvas::new(w, h);
+        for (i, p) in c.px.iter_mut().enumerate() {
+            let (x, y) = (i as i32 % w * n + n / 2, i as i32 / w * n + n / 2);
+            *p = fine.px[(y * fine.w + x) as usize] & 0xffffff | WALL;
+        }
+        c
+    }
+
     fn make_wall(&mut self) {
         let (w, h) = (self.size.0, self.size.1);
         let n = self.scale;
         // the whole picture for the screen, and one for the desktop to draw on
-        let show = |fine: Canvas| {
-            let mut c = Canvas::new(w, h);
-            for (i, p) in c.px.iter_mut().enumerate() {
-                let (x, y) = (i as i32 % w * n + n / 2, i as i32 / w * n + n / 2);
-                *p = fine.px[(y * fine.w + x) as usize] & 0xffffff | WALL;
-            }
-            (c, fine)
-        };
+        let show = |fine: Canvas| (Desk::smaller(&fine, w, h, n), fine);
         self.fine_wall = Some(None);
         let name = self.settings.get("wallpaper", "hills");
         if name == "living" {
@@ -1711,7 +1716,7 @@ impl Desk {
             "clip" => self.set_clip(j.get("text").text()),
             "set" => {
                 let (k, v) = (j.get("key").text(), j.get("value").text());
-                if !["look", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_climb", "pet_sound", "pet_visits", "living_sky", "rewind", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
+                if !["look", "mode", "accent", "wallpaper", "detail", "scale", "pointer", "speed", "dock", "corners", "night", "cat", "pet_kind", "pet_coat", "pet_name", "pet_size", "pet_temper", "pet_talk", "pet_friends", "pet_follow", "pet_climb", "pet_sound", "pet_visits", "living_sky", "rewind", "desk_icons", "saver", "saver_minutes", "saver_lock"].contains(&k.as_str()) {
                     return Some("1".into());
                 }
                 self.change(&k, &v);
@@ -1984,6 +1989,7 @@ impl Desk {
                     self.hurt_all();
                 }
                 Job::Wall(..) => {}
+                Job::Valley(c) => self.fine_valley(c),
                 Job::Drives(sign, v) => self.new_drives(sign, v),
                 Job::Opened(d, r) => self.drive_opened(d, r),
                 Job::Ejected(d, r) => self.drive_ejected(d, r),

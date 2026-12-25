@@ -39,7 +39,17 @@ impl Desk {
         let m = living::Moment::now();
         let air = living::Air::now(&m, &own);
         let (w, h) = self.size;
-        self.wall = living::paint(w, h, &m, &air);
+        if self.settings.get("detail", "pixels") == "fine" {
+            // (that takes a moment: aside, and the one of pixels until then)
+            if self.valley.is_none() || (self.wall.w, self.wall.h) != (w, h) {
+                self.wall = living::paint(w, h, &m, &air);
+            }
+            let (tx, n) = (self.jobs.0.clone(), self.scale);
+            std::thread::spawn(move || tx.send(Job::Valley(crate::valley::paint(w * n, h * n, &m, &air))));
+        } else {
+            self.wall = living::paint(w, h, &m, &air);
+            self.fine_wall = Some(None);
+        }
         let now = Instant::now();
         let falling = |a: &living::Air| living::Falling::new(a.sky, w, h);
         match &mut self.valley {
@@ -51,6 +61,17 @@ impl Desk {
             }
             None => self.valley = Some(Valley { painted: now, air, falling: falling(&air), next: now, asked: None, snow: HashMap::new(), prints: VecDeque::new() }),
         }
+    }
+    /// It is painted.
+    fn fine_valley(&mut self, fine: Canvas) {
+        let (n, w, h) = (self.scale, self.size.0, self.size.1);
+        // (something else may have been chosen, or the screen changed)
+        if self.valley.is_none() || self.settings.get("detail", "pixels") != "fine" || (fine.w, fine.h) != (w * n, h * n) {
+            return;
+        }
+        self.wall = Desk::smaller(&fine, w, h, n);
+        self.fine_wall = Some(Some(fine));
+        self.hurt_all();
     }
     fn valley_tick(&mut self) {
         let now = Instant::now();
