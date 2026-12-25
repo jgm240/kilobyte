@@ -14,6 +14,10 @@ use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// One more with every change that people should get: the start-up files, which
+/// have a copy of this program, are only made again when this is another one.
+pub const VERSION: u32 = 2;
+
 const DIR: &str = "/run/megabyte-splash";
 const KDSETMODE: u64 = 0x4B3A;
 /// Longer than this, and whoever sits there should see what is wrong.

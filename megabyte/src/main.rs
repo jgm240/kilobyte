@@ -88,7 +88,7 @@ fn main() {
             on_x(how)
         }
         Some("--version") => {
-            println!("Megabyte Desktop {}", env!("CARGO_PKG_VERSION"));
+            println!("Megabyte Desktop {}\nStart animation {}", env!("CARGO_PKG_VERSION"), splash::VERSION);
             0
         }
         Some("--restore-console") => match Console::open() {

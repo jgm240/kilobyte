@@ -360,6 +360,11 @@ install_tree() {
     if [ ! -d /run/live/medium ] && command -v update-grub >/dev/null; then
         update-grub >/dev/null 2>&1 || true
     fi
+    # (the first part of the boot animation runs from the start-up files)
+    if [ "$variant" = megabyte ] && [ ! -e /etc/kilobyte/boot-text ] && [ -x /usr/bin/megabyte ] &&
+        [ "$(/usr/bin/megabyte --version | sed -n 's/^Start animation //p')" != "$(cat /var/lib/kilobyte/start-animation 2>/dev/null)" ]; then
+        initramfs_changed=1
+    fi
     if [ -n "$initramfs_changed" ] && [ ! -d /run/live/medium ]; then
         echo "Updating the start-up files ..."
         update-initramfs -u -k all >/dev/null 2>&1 || true

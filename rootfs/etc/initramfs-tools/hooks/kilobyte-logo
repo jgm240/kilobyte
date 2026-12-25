@@ -14,5 +14,8 @@ mkdir -p "$DESTDIR/etc/kilobyte"
 [ ! -e /etc/kilobyte/variant ] || cp /etc/kilobyte/variant "$DESTDIR/etc/kilobyte/"
 if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && [ ! -e /etc/kilobyte/boot-text ] && [ -x /usr/bin/megabyte ]; then
     copy_exec /usr/bin/megabyte /usr/bin/megabyte
+    # (kb-update makes the start-up files again when the animation is a newer one)
+    mkdir -p /var/lib/kilobyte
+    /usr/bin/megabyte --version | sed -n 's/^Start animation //p' > /var/lib/kilobyte/start-animation || true
 fi
 exit 0
