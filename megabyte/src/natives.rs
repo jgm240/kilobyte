@@ -883,16 +883,32 @@ pub type Picture = (i32, i32, Vec<Color>);
 
 /// Read any picture with ffmpeg, at most `w` x `h` large.
 pub fn decode(path: &Path, w: i32, h: i32) -> Option<Picture> {
-    let scale = format!("scale='min({},iw)':'min({},ih)':force_original_aspect_ratio=decrease:flags=area", w, h);
+    // (see-through parts lie on light paper: on black, dark drawings vanish)
+    let scale = format!("format=rgba,scale='min({},iw)':'min({},ih)':force_original_aspect_ratio=decrease:flags=area", w, h);
     let out = Command::new("ffmpeg")
         .args(["-loglevel", "error", "-nostdin", "-i"])
         .arg(path)
-        .args(["-vf", &scale, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "ppm", "-"])
+        .args(["-vf", &scale, "-frames:v", "1", "-pix_fmt", "rgba", "-f", "image2pipe", "-vcodec", "pam", "-"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    ppm(&out.stdout)
+    pam(&out.stdout)
+}
+
+const PAPER: Color = 0xe6e2ee;
+/// A PAM picture with four bytes a pixel.
+fn pam(d: &[u8]) -> Option<Picture> {
+    let end = b"ENDHDR\n";
+    let at = d.windows(end.len()).take(400).position(|w| w == end)? + end.len();
+    let head = String::from_utf8_lossy(&d[..at]).into_owned();
+    let n = |k: &str| head.lines().find_map(|l| l.strip_prefix(k)?.trim().parse::<i32>().ok());
+    let (w, h) = (n("WIDTH ")?, n("HEIGHT ")?);
+    let px = d[at..].get(..(w as usize).checked_mul(h as usize)?.checked_mul(4)?)?;
+    Some((w, h, px.chunks_exact(4).map(|p| {
+        let c = (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32;
+        if p[3] == 255 { c } else { mix(PAPER, c, p[3] as u32 * 256 / 255) }
+    }).collect()))
 }
 
 pub fn ppm(d: &[u8]) -> Option<Picture> {
@@ -1533,7 +1549,7 @@ impl Looks {
         Rect::new(150 + i * 152, 414, 146, 28)
     }
     fn saver(i: i32) -> Rect {
-        Rect::new(16 + i / 11 * 130, 56 + i % 11 * 33, 126, 29)
+        Rect::new(16 + i / 14 * 130, 56 + i % 14 * 29, 126, 26)
     }
     fn minute(i: i32) -> Rect {
         Rect::new(292 + i * 56, 330, 52, 28)

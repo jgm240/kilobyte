@@ -107,6 +107,8 @@ unfollow() {
 episode_menu() {
     local podcast=$1 feed=$2 url=$3 day=$4 mins=$5 title=$6 file sel
     file=$(episode_file "$podcast" "$day" "$title" "$url")
+    # (a video of YouTube is looked up now, so that it starts at once)
+    [ -s "$file" ] || python3 "$KB_LIB/py/ytfast.py" ahead sound "$url"
     while true; do
         local items=(Play "Listen to it$([ -s "$file" ] || echo " now, from the Internet")")
         [ -s "$file" ] || items+=(Download "Download it, for later or without the Internet")

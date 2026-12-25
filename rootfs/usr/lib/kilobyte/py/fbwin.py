@@ -49,11 +49,11 @@ def megabyte():
     return bool(os.environ.get("KB_MEGABYTE") and os.environ.get("KB_DESK_SOCK") and os.environ.get("KB_WIN"))
 
 
-def ask_desk(request, sock=None):
+def ask_desk(request, sock=None, wait=0.3):
     """Send the desktop a request; its answer (text), or None."""
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(0.3)                          # (busy with the screen saver: nothing to draw)
+        s.settimeout(wait)                         # (busy with the screen saver: nothing to draw)
         s.connect(sock or os.environ["KB_DESK_SOCK"])
         s.sendall(json.dumps(request).encode() + b"\n")
         data = b""
@@ -138,7 +138,7 @@ class SharedPixels:
     def __init__(self):
         self.win = int(os.environ["KB_WIN"])
         try:
-            info = json.loads(ask_desk({"run": "where", "win": self.win}) or "{}")
+            info = json.loads(ask_desk({"run": "where", "win": self.win}, wait=10) or "{}")
         except ValueError:
             info = {}
         if not info.get("ok") or not info.get("most"):
@@ -153,7 +153,7 @@ class SharedPixels:
             os.ftruncate(fd, size)
             self.mm = mmap.mmap(fd, size)
             self.mm[:self.HEAD] = struct.pack("<16I", 0x5850424D, 0, 0, 0, 0, 0, self.xres, self.yres, *[0] * 8)
-            if (ask_desk({"run": "pixels", "win": self.win, "path": path, "pid": os.getpid()}) or "").strip() != "0":
+            if (ask_desk({"run": "pixels", "win": self.win, "path": path, "pid": os.getpid()}, wait=10) or "").strip() != "0":
                 raise OSError("the desktop does not take the pixels")
         finally:
             os.close(fd)
@@ -259,7 +259,8 @@ def check():
     """Why the real picture cannot be shown in this window, or None."""
     if megabyte():
         try:
-            ok = json.loads(ask_desk({"run": "where", "win": os.environ["KB_WIN"]}) or "{}").get("ok")
+            # (it may be busy for a moment, painting a wallpaper on a slow computer)
+            ok = json.loads(ask_desk({"run": "where", "win": os.environ["KB_WIN"]}, wait=10) or "{}").get("ok")
         except ValueError:
             ok = False
         return None if ok else "The desktop cannot be asked where the window is."
@@ -396,7 +397,7 @@ def play(s, src, args):
     place = Place(fb)
     player = Mpv(mpv_options(args))
     player.command("loadfile", src)
-    name = os.path.basename(src.rstrip("/")) or src
+    name = os.environ.get("KB_PLAY_TITLE") or os.path.basename(src.rstrip("/")) or src
     s.scr.nodelay(True)
     last, drawn, frame, status_at = None, None, None, 0
     try:

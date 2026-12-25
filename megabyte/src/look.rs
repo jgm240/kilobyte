@@ -85,12 +85,95 @@ pub fn look(id: &str) -> Look {
     *LOOKS.iter().find(|l| l.id == id).unwrap_or(&LOOKS[0])
 }
 
+/// Hue 0 to 360, saturation and lightness 0 to 1.
+fn hsl(h: f32, s: f32, l: f32) -> Color {
+    let (s, l) = (s.clamp(0.0, 1.0), l.clamp(0.0, 1.0));
+    let a = s * l.min(1.0 - l);
+    let f = |n: f32| {
+        let k = (n + h.rem_euclid(360.0) / 30.0) % 12.0;
+        ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0 + 0.5) as u32
+    };
+    f(0.0) << 16 | f(8.0) << 8 | f(4.0)
+}
+fn to_hsl(c: Color) -> (f32, f32, f32) {
+    let v = [c >> 16 & 255, c >> 8 & 255, c & 255].map(|v| v as f32 / 255.0);
+    let (hi, lo) = (v[0].max(v[1]).max(v[2]), v[0].min(v[1]).min(v[2]));
+    let (l, d) = ((hi + lo) / 2.0, hi - lo);
+    if d < 0.002 {
+        return (0.0, 0.0, l);
+    }
+    let h = if hi == v[0] { (v[1] - v[2]) / d } else if hi == v[1] { (v[2] - v[0]) / d + 2.0 } else { (v[0] - v[1]) / d + 4.0 };
+    ((h * 60.0).rem_euclid(360.0), d / (1.0 - (2.0 * l - 1.0).abs()).max(0.01), l)
+}
+
+/// Dark windows with light writing?
+pub fn is_dark(l: &Look) -> bool {
+    luma(l.panel) < 128
+}
+
+/// The same look by day or by night: its own hues, the other way round.
+pub fn in_mode(l: &Look, dark: bool) -> Look {
+    if is_dark(l) == dark {
+        return *l;
+    }
+    let mut n = *l;
+    if l.id == "contrast" {
+        // (only dark by itself)
+        (n.panel, n.well, n.text, n.dim, n.edge, n.idle) = (0xffffff, 0xffffff, 0x000000, 0x2c2c2c, 0x000000, 0xd0d0d0);
+        (n.accent, n.on_accent) = (0x0000b0, 0xffffff);
+        return n;
+    }
+    let (h, s, _) = to_hsl(l.panel);
+    let (ah, a_s, al) = to_hsl(l.accent);
+    if dark {
+        let s = s.min(0.45) * 0.6 + 0.04;
+        (n.panel, n.well, n.line, n.edge) = (hsl(h, s, 0.19), hsl(h, s, 0.13), hsl(h, s, 0.05), hsl(h, s, 0.34));
+        (n.text, n.dim, n.idle) = (hsl(h, 0.35, 0.94), hsl(h, 0.2, 0.71), hsl(h, s, 0.29));
+        n.accent = hsl(ah, a_s, al.max(0.64));
+    } else {
+        let s = s.min(0.6) * 0.8 + 0.08;
+        (n.panel, n.well, n.line, n.edge) = (hsl(h, s, 0.91), hsl(h, s, 0.98), hsl(h, 0.28, 0.2), 0xffffff);
+        (n.text, n.dim, n.idle) = (hsl(h, 0.35, 0.14), hsl(h, 0.16, 0.45), hsl(h, s * 0.7, 0.8));
+        n.accent = hsl(ah, a_s, al.min(0.42));
+    }
+    n.on_accent = if luma(n.accent) > 115 { 0x1b1726 } else { 0xffffff };
+    n
+}
+
+/// The colours of the wallpapers come from the accent colour, lighter in a
+/// light look.
+pub fn painted(l: &Look) -> Look {
+    let (h, s, _) = to_hsl(l.accent);
+    let c = |d: f32, k: f32, v: f32| hsl(h + d, s * k, v);
+    let mut n = *l;
+    if is_dark(l) {
+        n.sky = [c(-22.0, 0.55, 0.09), c(-15.0, 0.55, 0.19), c(-8.0, 0.58, 0.34), c(5.0, 0.75, 0.55), c(22.0, 0.9, 0.78)];
+        n.hills = [c(-20.0, 0.45, 0.27), c(-24.0, 0.45, 0.17), c(-28.0, 0.45, 0.085)];
+        n.glow = c(28.0, 1.0, 0.89);
+    } else {
+        n.sky = [c(-14.0, 0.62, 0.62), c(-9.0, 0.6, 0.71), c(-3.0, 0.6, 0.8), c(8.0, 0.65, 0.88), c(20.0, 0.75, 0.94)];
+        n.hills = [c(-10.0, 0.4, 0.68), c(-14.0, 0.4, 0.53), c(-18.0, 0.42, 0.37)];
+        n.glow = c(24.0, 0.8, 0.97);
+    }
+    n
+}
+
+/// One of the looks as it is shown now: by day or night if that was chosen.
+pub fn shown(l: &Look, mode: &str) -> Look {
+    painted(&match mode {
+        "dark" => in_mode(l, true),
+        "light" => in_mode(l, false),
+        _ => *l,
+    })
+}
+
 /// The look of the settings, with an accent colour of one's own.
 pub fn chosen(s: &Settings) -> Look {
-    let mut l = look(&s.get("look", "dusk"));
+    let mut l = shown(&look(&s.get("look", "dusk")), &s.get("mode", ""));
     if let Ok(c) = u32::from_str_radix(&s.get("accent", ""), 16) {
         l.accent = c & 0xffffff;
         l.on_accent = if luma(l.accent) > 115 { 0x1b1726 } else { 0xffffff };
+        l = painted(&l);
     }
     l
 }
@@ -129,12 +212,17 @@ pub fn category_colour(cat: &str) -> Color {
     }
 }
 
-pub const WALLPAPERS: [(&str, &str); 25] = [
+pub const WALLPAPERS: [(&str, &str); 50] = [
     ("living", "Living valley"),
         ("hills", "Hills"), ("mountains", "Mountains"), ("beach", "Beach"), ("forest", "Forest"), ("meadow", "Meadow"), ("desert", "Desert"),
     ("balloons", "Balloons"), ("sky", "Sky"), ("aurora", "Northern lights"), ("underwater", "Under water"), ("space", "Space"), ("city", "City at night"),
     ("gadgets", "Everything flies"), ("floppies", "Floppy disks"), ("sticks", "Flash drives"), ("drives", "Hard drives"), ("ssds", "SSDs"), ("discs", "Discs"),
-    ("cassettes", "Cassettes"), ("circuit", "Circuit"), ("grid", "Neon grid"), ("blocks", "Blocks"), ("weave", "Weave"), ("plain", "Plain"),
+    ("cassettes", "Cassettes"), ("circuit", "Circuit"), ("grid", "Neon grid"), ("blocks", "Blocks"), ("weave", "Weave"),
+    ("lake", "Mountain lake"), ("canyon", "Canyon"), ("lavender", "Lavender"), ("volcano", "Volcano"), ("islands", "Islands"), ("lighthouse", "Lighthouse"),
+    ("planet", "Planet"), ("galaxy", "Galaxy"), ("window", "Rain on the window"), ("lights", "Lights"), ("contours", "Contours"), ("hexagons", "Hexagons"),
+    ("tools", "Tools"), ("toolroll", "Tool roll"), ("balls", "Sports balls"), ("soccer", "Soccer field"), ("gridiron", "Football field"), ("basketball", "Basketball court"),
+    ("tennis", "Tennis court"), ("rink", "Ice rink"), ("swimming", "Swimming pool"), ("athletics", "Running track"), ("tabletennis", "Table tennis"),
+    ("folds", "Folds"), ("terrazzo", "Terrazzo"), ("plain", "Plain"),
 ];
 
 pub struct Settings {
@@ -399,12 +487,27 @@ mod tests {
 
     #[test]
     fn text_can_be_read_in_every_look() {
-        for l in LOOKS {
+        for l in LOOKS.into_iter().chain(LOOKS.map(|l| shown(&l, "dark"))).chain(LOOKS.map(|l| shown(&l, "light"))) {
             for (a, b) in [(l.text, l.panel), (l.text, l.well), (l.on_accent, l.accent)] {
                 assert!(luma(a).abs_diff(luma(b)) > 90, "{}", l.name);
             }
             assert!(luma(l.dim).abs_diff(luma(l.panel)) > 55, "{}", l.name);
         }
+    }
+
+    #[test]
+    fn colours_there_and_back() {
+        for c in [0xff7a59, 0x000000, 0xffffff, 0x123456, 0x40e0a0, 0x808080] {
+            let (h, s, l) = to_hsl(c);
+            let d = hsl(h, s, l);
+            assert!([16, 8, 0].iter().all(|k| (c >> k & 255).abs_diff(d >> k & 255) < 3), "{:x} {:x}", c, d);
+        }
+        for l in LOOKS {
+            assert!(is_dark(&in_mode(&l, true)) && !is_dark(&in_mode(&l, false)), "{}", l.id);
+        }
+        // another accent: other skies, whatever the look is
+        let (a, b) = (painted(&LOOKS[0]), painted(&Look { accent: 0x3fd0e0, ..LOOKS[0] }));
+        assert!(a.sky[3] != b.sky[3] && a.panel == b.panel);
     }
 
     #[test]

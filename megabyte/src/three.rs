@@ -101,6 +101,12 @@ pub struct Scene {
     zoom: f32,
     /// How high the horizon is (0.5 the middle).
     pub level: f32,
+    /// This is only a part of a taller picture: how tall that is, and where
+    /// this part begins.
+    whole: i32,
+    off: i32,
+    /// Large textures without steps.
+    smooth: bool,
 }
 
 const NEAR: f32 = 0.12;
@@ -109,18 +115,18 @@ const LIGHT: V = V(-0.45, -0.62, -0.64);
 impl Scene {
     pub fn new(w: i32, h: i32) -> Scene {
         let (w, h) = (w.max(1), h.max(1));
-        Scene { w, h, px: vec![0; (w * h) as usize], depth: vec![0.0; (w * h) as usize], fog: (0, 1e6, 2e6), zoom: h.max(w * 5 / 8) as f32, level: 0.5 }
+        Scene { w, h, px: vec![0; (w * h) as usize], depth: vec![0.0; (w * h) as usize], fog: (0, 1e6, 2e6), zoom: h.max(w * 5 / 8) as f32, level: 0.5, whole: h, off: 0, smooth: false }
     }
     pub fn clear(&mut self, back: impl Fn(i32, i32) -> Color) {
         self.depth.fill(0.0);
         for y in 0..self.h {
             for x in 0..self.w {
-                self.px[(y * self.w + x) as usize] = back(x, y);
+                self.px[(y * self.w + x) as usize] = back(x, y + self.off);
             }
         }
     }
     fn seen(&self, v: V) -> (f32, f32) {
-        (self.w as f32 / 2.0 + v.0 * self.zoom / v.2, self.h as f32 * self.level + v.1 * self.zoom / v.2)
+        (self.w as f32 / 2.0 + v.0 * self.zoom / v.2, self.whole as f32 * self.level + v.1 * self.zoom / v.2 - self.off as f32)
     }
     pub fn dot(&mut self, v: V, size: f32, c: Color) {
         if v.2 > NEAR {
@@ -213,7 +219,18 @@ impl Scene {
                 }
                 let u = (a * inv[0] * t[0].1 + b * inv[1] * t[1].1 + c * inv[2] * t[2].1) / z;
                 let v = (a * inv[0] * t[0].2 + b * inv[1] * t[1].2 + c * inv[2] * t[2].2) / z;
-                let col = px[(((v * *th as f32) as i32).clamp(0, th - 1) * tw + ((u * *tw as f32) as i32).clamp(0, tw - 1)) as usize];
+                let mut col = px[(((v * *th as f32) as i32).clamp(0, th - 1) * tw + ((u * *tw as f32) as i32).clamp(0, tw - 1)) as usize];
+                if self.smooth && *tw > 1 && col != HOLE {
+                    // between the four points around it
+                    let (fu, fv) = (u * *tw as f32 - 0.5, v * *th as f32 - 0.5);
+                    let (iu, iv) = (fu.floor(), fv.floor());
+                    let get = |a: i32, b: i32| {
+                        let q = px[((iv as i32 + b).clamp(0, th - 1) * tw + (iu as i32 + a).clamp(0, tw - 1)) as usize];
+                        if q == HOLE { col } else { q }
+                    };
+                    let (ku, kv) = (((fu - iu) * 256.0) as u32, ((fv - iv) * 256.0) as u32);
+                    col = mix(mix(get(0, 0), get(1, 0), ku), mix(get(0, 1), get(1, 1), ku), kv);
+                }
                 if col == HOLE {
                     continue;
                 }
@@ -259,6 +276,15 @@ pub enum Thing {
     Disc,
     Cassette,
     Cap,
+    Ball,
+    Driver,
+    Pick,
+    Jimmy,
+    Spudger,
+    Tweezers,
+    Opener,
+    Cup,
+    Bit,
 }
 
 struct Skins {
@@ -272,6 +298,7 @@ struct Skins {
     disc: Vec<Skin>,
     cassette: Vec<[Skin; 3]>,
     cap: Vec<[Skin; 3]>,
+    balls: Vec<Skin>,
 }
 
 const BODIES: [Color; 6] = [0x34406e, 0xd9544d, 0x3f9d6b, 0xf0b33c, 0x7a5cc9, 0x3a3a44];
@@ -508,7 +535,20 @@ fn skins() -> &'static Skins {
                 ]
             })
             .collect();
-        Skins { cassette, cap, floppy, stick, plug, drive, ssd, card, chip, disc }
+        // maps of the balls: all around, and from the upper to the lower end
+        let balls = (0..crate::sport::BALLS)
+            .map(|k| {
+                Skin::new(320, 160, |c| {
+                    for j in 0..160 {
+                        for i in 0..320 {
+                            let (a, b) = ((i as f32 + 0.5) / 320.0 * std::f32::consts::TAU, (j as f32 + 0.5) / 160.0 * std::f32::consts::PI);
+                            c.px[(j * 320 + i) as usize] = crate::sport::ball_colour(k, (a.cos() * b.sin(), -b.cos(), a.sin() * b.sin()));
+                        }
+                    }
+                })
+            })
+            .collect();
+        Skins { balls, cassette, cap, floppy, stick, plug, drive, ssd, card, chip, disc }
     })
 }
 
@@ -537,6 +577,11 @@ fn thing(s: &mut Scene, what: Thing, n: u32, p: &Place, bright: f32) {
             s.cuboid(p, V(0.0, 0.0, 0.1), V(0.46, 0.46, 0.14), [&v[2], &v[1], &v[2]], bright);
             s.cuboid(p, V(0.0, 0.0, -0.12), V(0.38, 0.38, 0.09), three(v), bright);
         }
+        Thing::Ball => {
+            let i = pick(k.balls.len());
+            s.globe(p, [0.62, 0.66, 0.4, 0.42, 0.6, 0.68, 0.62, 0.34][i], &k.balls[i], bright);
+        }
+        Thing::Driver | Thing::Pick | Thing::Jimmy | Thing::Spudger | Thing::Tweezers | Thing::Opener | Thing::Cup | Thing::Bit => tool(s, what, n, p, bright),
         Thing::Disc => {
             // two sides a hair apart, and the edge between them
             let r = 0.7;
@@ -548,6 +593,194 @@ fn thing(s: &mut Scene, what: Thing, n: u32, p: &Place, bright: f32) {
             }
         }
     }
+}
+
+/// The handles.
+const GRIPS: [Color; 6] = [0x2f6fd0, 0xe0483c, 0x2f9e68, 0xf0a828, 0x7a52c8, 0x30343e];
+const STEEL: Color = 0xc4cad4;
+
+/// What one opens a telephone or a computer with. They stand upright, the end
+/// that works at the top (y is down).
+fn tool(s: &mut Scene, what: Thing, n: u32, p: &Place, bright: f32) {
+    let grip = GRIPS[n as usize % GRIPS.len()];
+    let dark = mix(grip, 0, 110);
+    match what {
+        Thing::Driver => {
+            // a cap that turns by itself, a ribbed handle, a thin shaft
+            let long = 0.55 + 0.25 * ((n >> 5) % 3) as f32 * 0.5;
+            s.lathe(p, V::default(), &[(-0.18 - long, 0.0, STEEL), (-0.16 - long, 0.022, STEEL), (-0.06 - long, 0.045, STEEL), (-0.2, 0.045, 0x9aa2b0), (-0.2, 0.09, dark), (-0.12, 0.115, grip),
+                (0.02, 0.105, dark), (0.06, 0.125, grip), (0.2, 0.105, dark), (0.24, 0.125, grip), (0.40, 0.105, dark), (0.44, 0.125, grip), (0.62, 0.115, dark), (0.66, 0.08, STEEL), (0.70, 0.13, 0xe8ecf2), (0.78, 0.13, 0xe8ecf2), (0.80, 0.0, 0)], 12, bright);
+        }
+        Thing::Pick => {
+            // three round corners
+            let mut line = vec![];
+            for k in 0..3 {
+                let a = std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / 3.0;
+                let (cx, cy) = (0.30 * a.cos(), 0.30 * a.sin());
+                for i in -3..=3 {
+                    let b = a + i as f32 * 0.33;
+                    line.push((cx + 0.17 * b.cos(), cy + 0.17 * b.sin()));
+                }
+            }
+            let blue = [0x3f8ff0, 0x4fb0f4, 0xf08a3c, 0x54c88a][n as usize % 4];
+            s.plate(p, &line, 0.0, 0.014, blue, mix(blue, 0xffffff, 110), bright * 1.05);
+        }
+        Thing::Jimmy => {
+            // a thin, wide blade in a wrapped handle
+            s.plate(p, &[(-0.13, -0.05), (-0.15, -0.62), (-0.11, -0.80), (0.0, -0.86), (0.11, -0.80), (0.15, -0.62), (0.13, -0.05)], 0.0, 0.010, STEEL, 0xf0f4fa, bright * 1.05);
+            s.cuboid(p, V(0.0, 0.38, 0.0), V(0.12, 0.44, 0.045), [&Skin::plain(0x24272f), &Skin::plain(0x24272f), &Skin::plain(0x343842)], bright);
+            for i in 0..5 {
+                s.cuboid(p, V(0.0, 0.06 + i as f32 * 0.16, 0.0), V(0.128, 0.03, 0.054), [&Skin::plain(grip), &Skin::plain(grip), &Skin::plain(dark)], bright);
+            }
+            s.plate(p, &[(-0.10, 0.80), (-0.09, 0.98), (0.0, 1.04), (0.09, 0.98), (0.10, 0.80)], 0.0, 0.010, STEEL, 0xf0f4fa, bright);
+        }
+        Thing::Spudger => {
+            let (body, rim) = (0x23252c, 0x3c404a);
+            s.cuboid(p, V(0.0, 0.1, 0.0), V(0.062, 0.62, 0.052), [&Skin::plain(body), &Skin::plain(body), &Skin::plain(rim)], bright * 1.15);
+            // a point at one end, a flat hook at the other
+            s.lathe(p, V::default(), &[(-0.96, 0.0, rim), (-0.90, 0.022, body), (-0.52, 0.072, body), (-0.50, 0.0, 0)], 8, bright * 1.15);
+            s.plate(p, &[(-0.062, 0.70), (-0.085, 0.92), (-0.03, 0.96), (-0.02, 0.86), (0.075, 0.90), (0.062, 0.70)], 0.0, 0.018, body, rim, bright * 1.15);
+        }
+        Thing::Tweezers => {
+            for side in [-1.0f32, 1.0] {
+                let q = |x: f32, y: f32| (x * side, y);
+                let (skin, rim) = (0x2b2e38, 0x565c6a);
+                s.plate(p, &[q(0.0, 0.85), q(0.05, 0.85), q(0.15, 0.1), q(0.10, 0.1), q(0.0, 0.70)], 0.0, 0.05, skin, rim, bright * 1.1);
+                s.plate(p, &[q(0.10, 0.1), q(0.15, 0.1), q(0.045, -0.62), q(0.02, -0.62)], 0.0, 0.035, skin, rim, bright * 1.1);
+                s.plate(p, &[q(0.018, -0.62), q(0.045, -0.62), q(0.012, -0.94), q(0.004, -0.94)], 0.0, 0.016, STEEL, 0xf0f4fa, bright);
+            }
+            s.cuboid(p, V(0.0, 0.74, 0.0), V(0.05, 0.1, 0.053), [&Skin::plain(grip), &Skin::plain(grip), &Skin::plain(dark)], bright);
+        }
+        Thing::Opener => {
+            // of plastic: flat at both ends, one of them bent
+            let (body, rim) = ([0x3f8ff0, 0x2fa8c8, 0xf08a3c][n as usize % 3], 0xe8f0fa);
+            s.cuboid(p, V(0.0, 0.0, 0.0), V(0.095, 0.5, 0.05), [&Skin::plain(body), &Skin::plain(body), &Skin::plain(mix(body, 0, 70))], bright);
+            s.plate(p, &[(-0.095, -0.5), (-0.12, -0.80), (0.12, -0.80), (0.095, -0.5)], 0.0, 0.016, body, rim, bright);
+            s.plate(p, &[(-0.095, 0.5), (-0.10, 0.74), (-0.03, 0.80), (0.10, 0.70), (0.095, 0.5)], 0.02, 0.018, mix(body, 0xffffff, 30), rim, bright);
+        }
+        Thing::Cup => {
+            // a sucker with a ring to pull
+            let red = [0xd23c40, 0x30343e, 0x2f6fd0][n as usize % 3];
+            s.lathe(p, V::default(), &[(-0.44, 0.0, mix(red, 0, 90)), (-0.44, 0.40, mix(red, 0, 90)), (-0.36, 0.41, red), (-0.24, 0.24, red), (-0.14, 0.10, red), (0.02, 0.085, red), (0.03, 0.0, 0)], 18, bright);
+            for i in 0..14 {
+                let a = i as f32 / 14.0 * std::f32::consts::TAU;
+                let own = Place::new(V(0.0, 0.0, a), 1.0, V::default());
+                let place = Place { rows: std::array::from_fn(|k| V(p.rows[k].dot(own.turn(V(1.0, 0.0, 0.0))), p.rows[k].dot(own.turn(V(0.0, 1.0, 0.0))), p.rows[k].dot(own.turn(V(0.0, 0.0, 1.0))))), size: p.size, at: p.put(V(0.22 * a.cos(), 0.22 + 0.22 * a.sin(), 0.0)) };
+                s.cuboid(&place, V::default(), V(0.026, 0.055, 0.026), [&Skin::plain(STEEL), &Skin::plain(STEEL), &Skin::plain(0x9aa2b0)], bright);
+            }
+        }
+        _ => {
+            // a bit: six sides, a groove, a small star
+            s.lathe(p, V::default(), &[(-0.36, 0.0, STEEL), (-0.35, 0.05, STEEL), (-0.16, 0.06, 0xaab2c0), (-0.06, 0.13, 0x8a92a0), (0.1, 0.13, grip), (0.16, 0.13, 0x8a92a0), (0.34, 0.13, 0x8a92a0), (0.36, 0.0, 0)], 6, bright);
+        }
+    }
+}
+
+/// What the roll has in its pockets, from the left, and how large.
+const ROLL: [(Thing, u32, f32); 13] = [
+    (Thing::Driver, 0, 0.78), (Thing::Driver, 1 + 32, 0.82), (Thing::Driver, 2 + 64, 0.86), (Thing::Driver, 3 + 32, 0.82), (Thing::Driver, 4, 0.78), (Thing::Spudger, 0, 0.92), (Thing::Jimmy, 5, 0.86),
+    (Thing::Opener, 0, 0.84), (Thing::Opener, 2, 0.84), (Thing::Tweezers, 1, 0.88), (Thing::Pick, 0, 0.78), (Thing::Pick, 2, 0.78), (Thing::Cup, 0, 0.86),
+];
+
+/// A roll of cloth lies open on the bench, with a tool in every pocket. One
+/// after the other comes out, turns around and goes back.
+fn toolroll(s: &mut Scene, t: f32, l: &Look) {
+    // the bench: boards, darker at the edges
+    let bench = mix(mix(l.hills[1], 0x6a4a30, 120), 0x140e0a, 60);
+    let (w, h) = (s.w as f32, s.whole as f32);
+    s.fog = (0, 90.0, 99.0);
+    let unit = h / 900.0;
+    s.clear(|x, y| {
+        let (u, v) = (x as f32 / unit, y as f32 / unit);
+        let board = (v / 150.0).floor();
+        let grain = crate::fine::cloud(u * 0.004 + board * 7.3, v * 0.09, 601, 4);
+        let seam = (v - board * 150.0).min(150.0 - (v - board * 150.0));
+        let p = crate::fine::blend(mix(bench, 0, 80), mix(bench, 0xffe0b0, 46), grain);
+        let p = crate::fine::blend(p, 0, 0.55 * crate::fine::rise(3.0, 0.5, seam));
+        let d = ((x as f32 / w - 0.5).powi(2) + (y as f32 / h - 0.45).powi(2)) * 1.5;
+        crate::fine::blend(p, 0, d.min(0.7))
+    });
+    let sway = V(0.40 + 0.03 * (t * 0.23).sin(), 0.05 * (t * 0.17).sin(), 0.02 * (t * 0.13).sin());
+    // (as far away as it takes to see all of it)
+    let far = 13.6 * s.zoom / s.w as f32;
+    let all = Place::new(sway, 1.0, V(0.0, 0.12, far));
+    let cloth = mix(l.accent, 0x2a2c38, 176);
+    let (light, deep) = (mix(cloth, 0xffffff, 34), mix(cloth, 0, 70));
+    // woven, with a seam around it
+    let weave = |c: &mut Canvas, base: Color| {
+        for y in 0..c.h {
+            for x in 0..c.w {
+                let k = hash(x, y) % 24;
+                let p = if (x + y) & 1 == 0 { mix(base, 0xffffff, 10 + k / 2) } else { mix(base, 0, 18 + k) };
+                c.px[(y * c.w + x) as usize] = p;
+            }
+        }
+    };
+    let seam = |c: &mut Canvas, y: i32| (0..c.w / 9).for_each(|i| c.fill(Rect::new(i * 9 + 2, y, 5, 2), mix(l.glow, cloth, 60)));
+    type Kept = std::cell::RefCell<Option<(Color, [Skin; 3])>>;
+    thread_local!(static CLOTH: Kept = const { std::cell::RefCell::new(None) });
+    CLOTH.with(|k| {
+        let mut k = k.borrow_mut();
+        if k.as_ref().is_none_or(|(c, _)| *c != cloth) {
+            *k = Some((cloth, [
+                Skin::new(1040, 400, |c| {
+                    weave(c, cloth);
+                    seam(c, 8);
+                    seam(c, c.h - 10);
+                }),
+                // the pockets: one large piece, sewn on between the tools
+                Skin::new(80, 150, |c| {
+                    weave(c, light);
+                    c.fill(Rect::new(0, 0, c.w, 9), l.accent);
+                    c.fill(Rect::new(0, 9, c.w, 3), deep);
+                    for x in [0, 77] {
+                        c.fill(Rect::new(x, 12, 3, c.h), deep);
+                    }
+                    (0..c.h / 9).for_each(|j| c.fill(Rect::new(4, 14 + j * 9, 1, 5), l.glow));
+                    seam(c, c.h - 8);
+                }),
+                Skin::plain(deep),
+            ]));
+        }
+        let Some((_, skins)) = &*k else { return };
+        let half = 5.6;
+        // its shadow, the cloth, the rolled ends
+        s.cuboid(&all, V(0.10, 0.12, 0.20), V(half + 0.35, 1.95, 0.02), [&Skin::plain(mix(bench, 0, 170)), &Skin::plain(0), &Skin::plain(0)], 0.9);
+        s.cuboid(&all, V(0.0, 0.0, 0.12), V(half, 1.85, 0.05), [&skins[0], &skins[2], &skins[2]], 1.02);
+        for side in [-1.0f32, 1.0] {
+            s.lathe(&all, V(side * (half + 0.12), 0.0, 0.0), &[(-1.86, 0.0, deep), (-1.86, 0.24, light), (-0.35, 0.24, 0x3a2a20), (-0.15, 0.255, light), (0.95, 0.24, 0x3a2a20), (1.15, 0.255, light), (1.86, 0.24, deep), (1.87, 0.0, 0)], 16, 1.0);
+        }
+        // which one is out
+        const EACH: f32 = 5.0;
+        let turn = (t / EACH) as usize;
+        let out = turn * 5 % ROLL.len();
+        let f = (t / EACH).fract();
+        let up = if t <= 0.0 { 0.0 } else { crate::fine::soft((f * 4.5).min((1.0 - f) * 4.5).clamp(0.0, 1.0)) };
+        for (i, (what, n, size)) in ROLL.iter().enumerate() {
+            let x = (i as f32 + 0.5) / ROLL.len() as f32 * 2.0 * half - half;
+            let lift = if i == out { up } else { 0.0 };
+            // (picks and the sucker sit higher, or nobody would see them)
+            let y = match what { Thing::Pick => 0.12, Thing::Cup => 0.16, _ => 0.42 };
+            let spin = if i == out { crate::fine::soft(((f - 0.2) / 0.6).clamp(0.0, 1.0)) * std::f32::consts::TAU * 2.0 } else { 0.0 };
+            let own = Place::new(V(0.0, spin, 0.06 * (part(i as u32, 611) - 0.5) + lift * 0.35), 1.0, V::default());
+            let p = Place {
+                rows: std::array::from_fn(|k| V(all.rows[k].dot(own.turn(V(1.0, 0.0, 0.0))), all.rows[k].dot(own.turn(V(0.0, 1.0, 0.0))), all.rows[k].dot(own.turn(V(0.0, 0.0, 1.0))))),
+                size: size * 1.45 * (1.0 + 0.12 * lift),
+                // (those at the ends come towards the middle, or one would not see all of them)
+                at: all.put(V(x * (1.0 - 0.3 * lift), y - 1.75 * lift, -0.10 - 1.5 * lift)),
+            };
+            thing(s, *what, *n, &p, 1.08);
+        }
+        // the pockets lie over their lower ends
+        // (one by one: a long one's picture would lean)
+        for i in 0..13 {
+            let wide = half / 13.0;
+            s.cuboid(&all, V(wide * (2 * i + 1) as f32 - half, 1.08, -0.34), V(wide, 0.77, 0.03), [&skins[1], &skins[2], &skins[2]], 1.04);
+        }
+        // a strap with a buckle
+        s.cuboid(&all, V(half - 0.55, -1.45, 0.02), V(0.75, 0.10, 0.03), [&Skin::plain(0x5a3c28), &Skin::plain(0), &Skin::plain(0x3a2618)], 1.0);
+        s.cuboid(&all, V(half - 1.15, -1.45, -0.02), V(0.13, 0.17, 0.02), [&Skin::plain(STEEL), &Skin::plain(0), &Skin::plain(0x8a92a0)], 1.1);
+    });
 }
 
 fn part(i: u32, seed: i32) -> f32 {
@@ -565,6 +798,8 @@ fn kinds(name: &str) -> Option<&'static [Thing]> {
         "discs" => &[Disc],
         "cassettes" => &[Cassette],
         "keys" => &[Cap],
+        "balls" => &[Ball],
+        "tools" => &[Driver, Spudger, Pick, Jimmy, Driver, Tweezers, Opener, Cup, Driver, Bit, Pick],
         "gadgets" => &[Floppy, Stick, Drive, Ssd, Disc, Cassette],
         _ => return None,
     })
@@ -574,34 +809,73 @@ fn kinds(name: &str) -> Option<&'static [Thing]> {
 /// ones are drawn twice as large and made smaller, for smooth edges.
 pub fn still(name: &str, back: &Canvas, l: &Look, smooth: bool) -> Option<Canvas> {
     let what = kinds(name)?;
-    let k = if smooth { 2 } else { 1 };
-    let mut s = Scene::new(back.w * k, back.h * k);
+    if smooth {
+        return Some(crisp(back.w, back.h, &|s| spread(s, what, l, &|x, y| back.px[(y / 2 * back.w + x / 2) as usize])));
+    }
+    let mut s = Scene::new(back.w, back.h);
+    spread(&mut s, what, l, &|x, y| back.px[(y * back.w + x) as usize]);
+    let mut out = Canvas::new(back.w, back.h);
+    out.px = s.px;
+    Some(out)
+}
+
+/// A picture with smooth edges: drawn twice as large, in strips (all of a
+/// large screen at once would take too much memory), and made smaller.
+fn crisp(w: i32, h: i32, draw: &dyn Fn(&mut Scene)) -> Canvas {
+    let mut out = Canvas::new(w, h);
+    let strip = 320;
+    for y0 in (0..h).step_by(strip as usize) {
+        let n = strip.min(h - y0);
+        let mut s = Scene::new(w * 2, n * 2);
+        (s.whole, s.off, s.smooth) = (h * 2, y0 * 2, true);
+        s.zoom = (h * 2).max(w * 2 * 5 / 8) as f32;
+        draw(&mut s);
+        for y in 0..n {
+            for x in 0..w {
+                let at = |a: i32, b: i32| s.px[((y * 2 + b) * s.w + x * 2 + a) as usize];
+                out.px[((y0 + y) * w + x) as usize] = mix(mix(at(0, 0), at(1, 0), 128), mix(at(0, 1), at(1, 1), 128), 128);
+            }
+        }
+    }
+    out
+}
+
+/// One moment of a saver as a wallpaper.
+pub fn moment(name: &str, l: &Look, w: i32, h: i32) -> Option<Canvas> {
+    Some(match name {
+        "toolroll" => crisp(w, h, &|s| toolroll(s, 0.0, l)),
+        _ => {
+            let what = kinds(name)?;
+            let (a, b, h2) = (l.sky[0], l.sky[2], h * 2);
+            crisp(w, h, &|s| spread(s, what, l, &|_, y| mix(a, b, (y * 256 / h2.max(1)) as u32)))
+        }
+    })
+}
+
+fn spread(s: &mut Scene, what: &[Thing], l: &Look, back: &dyn Fn(i32, i32) -> Color) {
     s.fog = (mix(l.sky[0], l.sky[1], 128), 5.0, 17.0);
-    s.clear(|x, y| back.px[(y / k * back.w + x / k) as usize]);
+    s.clear(back);
     let (cols, rows) = (6, 4);
-    let half = V(s.w as f32 / s.zoom / 2.0, s.h as f32 / s.zoom / 2.0, 0.0);
+    let half = V(s.w as f32 / s.zoom / 2.0, s.whole as f32 / s.zoom / 2.0, 0.0);
     for i in 0..cols * rows {
         let far = 4.2 + 8.5 * part(i, 61).powi(2);
         let x = ((i % cols) as f32 + 0.15 + 0.7 * part(i, 62)) / cols as f32 * 2.0 - 1.0;
         let y = ((i / cols) as f32 + 0.15 + 0.7 * part(i, 63)) / rows as f32 * 2.0 - 1.0;
         let turn = V(-0.7 + 1.4 * part(i, 64), -0.8 + 1.6 * part(i, 65), -0.9 + 1.8 * part(i, 66));
         let p = Place::new(turn, 1.0, V(x * half.0 * far, y * half.1 * far, far));
-        thing(&mut s, what[i as usize % what.len()], hash(i as i32, 67), &p, 1.0);
+        thing(s, what[i as usize % what.len()], if what.len() == 1 { i * 3 } else { hash(i as i32, 67) }, &p, 1.0);
     }
-    let mut out = Canvas::new(back.w, back.h);
-    for y in 0..back.h {
-        for x in 0..back.w {
-            let at = |a: i32, b: i32| s.px[((y * k + b) * s.w + x * k + a) as usize];
-            out.px[(y * back.w + x) as usize] = if smooth { mix(mix(at(0, 0), at(1, 0), 128), mix(at(0, 1), at(1, 1), 128), 128) } else { at(0, 0) };
-        }
-    }
-    Some(out)
 }
 
-// --- the screen savers ----------------------------------------------------------------
-pub const SAVERS: [(&str, &str); 20] = [
+pub const SAVERS: [(&str, &str); 26] = [
     ("random", "Surprise me"),
     ("gadgets", "Everything flies"),
+    ("tools", "Tools"),
+    ("toolroll", "Tool roll"),
+    ("balls", "Sports balls"),
+    ("soccer", "Soccer match"),
+    ("tennis", "Tennis match"),
+    ("swimming", "Swimming race"),
     ("floppies", "Floppy disks"),
     ("sticks", "Flash drives"),
     ("drives", "Hard drives"),
@@ -747,7 +1021,7 @@ impl Saver {
 
 fn space(s: &mut Scene, t: f32, l: &Look, streaks: bool) {
     let (top, low) = (mix(l.sky[0], 0, 150), mix(l.sky[1], 0, 120));
-    let h = s.h;
+    let h = s.whole;
     s.clear(|_, y| mix(top, low, (y * 256 / h) as u32));
     let speed = if streaks { 7.0 } else { 0.9 };
     for i in 0..if streaks { 900 } else { 260 } {
@@ -789,7 +1063,11 @@ pub fn paint(s: &mut Scene, name: &str, t: f32, l: &Look) {
         }
         return;
     }
+    if crate::sport::play(s, name, t, l) {
+        return;
+    }
     match name {
+        "toolroll" => toolroll(s, t, l),
         "starfield" => space(s, t, l, true),
         "aquarium" => aquarium(s, t, l),
         "balloons" => balloons(s, t, l),
@@ -847,6 +1125,63 @@ pub fn paint(s: &mut Scene, name: &str, t: f32, l: &Look) {
 }
 
 impl Scene {
+    /// A ball with a map around it.
+    fn globe(&mut self, p: &Place, r: f32, skin: &Skin, bright: f32) {
+        let (n, rows) = if self.smooth { (64, 32) } else { (22, 11) };
+        let at = |i: i32, j: i32| -> Corner {
+            let (u, v) = (i as f32 / n as f32, j as f32 / rows as f32);
+            let (a, b) = (u * std::f32::consts::TAU, v * std::f32::consts::PI);
+            (p.put(V(a.cos() * b.sin() * r, -b.cos() * r, a.sin() * b.sin() * r)), u, v)
+        };
+        for j in 0..rows {
+            for i in 0..n {
+                let q = [at(i + 1, j), at(i, j), at(i, j + 1), at(i + 1, j + 1)];
+                let q = if j == 0 { vec![q[1], q[2], q[3]] } else if j == rows - 1 { vec![q[0], q[1], q[2]] } else { q.to_vec() };
+                let mid = q.iter().fold(V::default(), |a, b| a.add(b.0)).times(1.0 / q.len() as f32);
+                if mid.sub(p.at).dot(mid) < 0.0 {
+                    self.face(&q, skin, true, bright);
+                }
+            }
+        }
+    }
+
+    /// Something turned on a lathe, along y: (where, how thick, colour of the
+    /// part that begins there).
+    fn lathe(&mut self, p: &Place, mid: V, steps: &[(f32, f32, Color)], n: i32, bright: f32) {
+        let at = |i: i32, y: f32, r: f32| {
+            let a = i as f32 / n as f32 * std::f32::consts::TAU;
+            (p.put(mid.add(V(a.cos() * r, y, a.sin() * r))), 0.0, 0.0)
+        };
+        for w in steps.windows(2) {
+            let skin = Skin::plain(w[0].2);
+            for i in 0..n {
+                let q = [at(i, w[0].0, w[0].1), at(i + 1, w[0].0, w[0].1), at(i + 1, w[1].0, w[1].1), at(i, w[1].0, w[1].1)];
+                let q = if w[0].1 < 0.001 { vec![q[0], q[2], q[3]] } else if w[1].1 < 0.001 { vec![q[0], q[1], q[2]] } else { q.to_vec() };
+                let m = q.iter().fold(V::default(), |a, b| a.add(b.0)).times(1.0 / q.len() as f32);
+                // (outwards from the axis at this height)
+                let axis = p.put(mid.add(V(0.0, (w[0].0 + w[1].0) / 2.0, 0.0)));
+                let flat = (w[0].0 - w[1].0).abs() < 0.001;
+                if flat || m.sub(axis).dot(m) < 0.0 {
+                    self.face(&q, &skin, true, bright);
+                }
+            }
+        }
+    }
+
+    /// A flat piece `thick` thick: its outline goes round without going back on itself.
+    fn plate(&mut self, p: &Place, line: &[(f32, f32)], z: f32, thick: f32, face: Color, rim: Color, bright: f32) {
+        let (front, edge) = (Skin::plain(face), Skin::plain(rim));
+        let at = |q: (f32, f32), z: f32| (p.put(V(q.0, q.1, z)), 0.0, 0.0);
+        for d in [z - thick, z + thick] {
+            let q: Vec<Corner> = line.iter().map(|v| at(*v, d)).collect();
+            self.face(&q, &front, true, bright);
+        }
+        for i in 0..line.len() {
+            let (a, b) = (line[i], line[(i + 1) % line.len()]);
+            self.face(&[at(a, z - thick), at(b, z - thick), at(b, z + thick), at(a, z + thick)], &edge, true, bright);
+        }
+    }
+
     /// A ball of flat faces, `n` around; its colour by the angles.
     fn ball(&mut self, p: &Place, squash: V, n: usize, paint: &dyn Fn(usize, usize) -> Color, bright: f32) {
         let rows = n / 2;

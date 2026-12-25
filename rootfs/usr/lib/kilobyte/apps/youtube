@@ -95,6 +95,8 @@ read_text() {
 # item_menu URL TITLE: what to do with one video.
 item_menu() {
     local url=$1 title=$2 sel q
+    # (looked up now, so that it starts at once)
+    python3 "$KB_LIB/py/ytfast.py" ahead watch "$url" "$(cat "$KB_CONF/stream-height" 2>/dev/null || echo 720)"
     while true; do
         sel=$(kb_dialog --title " $title " --ok-label "Select" --cancel-label "Back" --menu \
             "What do you want to do?" 15 72 6 \
@@ -145,12 +147,17 @@ search() {
     done
 }
 
+title_of() { # title_of URL LOG: a video's title (YouTube tells it quickly, others through yt-dlp)
+    python3 "$KB_LIB/py/ytfast.py" title "$1" 2>/dev/null ||
+        yt-dlp --no-playlist --no-warnings --skip-download --print '%(title)s' "$1" 2>"$2" | head -n 1
+}
+
 paste_link() {
     local url title log="$TMP/link.log"
     url=$(kb_input "Video Link" "Paste or type the address of a video:") || return
     [ -n "$url" ] && online || return
     kb_info "Looking up the video..."
-    title=$(yt-dlp --no-playlist --no-warnings --skip-download --print '%(title)s' "$url" 2>"$log" | head -n 1)
+    title=$(title_of "$url" "$log")
     if [ -z "$title" ]; then
         show_error "That address does not lead to a video." "$log"
         return
@@ -167,7 +174,7 @@ update() {
 if [ -n "${1:-}" ]; then
     online || exit 0
     kb_info "Looking up the video..."
-    title=$(yt-dlp --no-playlist --no-warnings --skip-download --print '%(title)s' "$1" 2>"$TMP/link.log" | head -n 1)
+    title=$(title_of "$1" "$TMP/link.log")
     [ -n "$title" ] || { show_error "That address does not lead to a video." "$TMP/link.log"; exit 0; }
     item_menu "$1" "${title:0:60}"
     exit 0

@@ -19,6 +19,9 @@ const KDSETMODE: u64 = 0x4B3A;
 /// Longer than this, and whoever sits there should see what is wrong.
 const PATIENCE: Duration = Duration::from_secs(100);
 
+/// If a graphics card has no driver by then (seconds), none comes.
+const DRIVER: f32 = 25.0;
+
 /// At least this many seconds of it are shown: until its name is there.
 const SHOWN: f32 = 4.2;
 
@@ -163,7 +166,8 @@ pub fn run() -> i32 {
     let Ok(signals) = sys::catch(&[sys::SIGTERM, sys::SIGINT, sys::SIGHUP]) else { return 1 };
     let _ = std::fs::remove_file(dir.join("again"));
     let _ = std::fs::write(&on, format!("{}\n", std::process::id()));
-    let start = began();
+    // (it begins when it can be seen)
+    let mut start = 0.0;
     let since = Instant::now();
     let mut screen: Option<Screen> = None;
     let mut seen = String::new();
@@ -178,7 +182,10 @@ pub fn run() -> i32 {
             // all of the picture again now and then, not only what is new)
             old.clear();
             let now = which();
-            if screen.is_none() || now != seen {
+            if uptime() < DRIVER && crate::console::changes_hands() {
+                // (not a pixel before the graphics driver has the screen)
+                screen = None;
+            } else if screen.is_none() || now != seen {
                 drop(screen.take());
                 seen = now;
                 screen = Screen::open().ok();
@@ -192,6 +199,10 @@ pub fn run() -> i32 {
             if (small.w, small.h) != (w, h) {
                 small = Canvas::new(w, h);
                 old.clear();
+            }
+            if start == 0.0 {
+                start = began();
+                let _ = std::fs::write(dir.join("seen"), "");
             }
             frame(&mut small, uptime() - start);
             // only the lines that are new
@@ -231,7 +242,8 @@ pub fn end() {
     if dir.join("on").exists() {
         // (on a fast computer it would be gone before the sign is complete)
         let began: f32 = std::fs::read_to_string(dir.join("began")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0.0);
-        let left = SHOWN - (uptime() - began);
+        // (nor is there anything to wait for if it never had the screen)
+        let left = if dir.join("seen").exists() { SHOWN - (uptime() - began) } else { 0.0 };
         if left > 0.0 {
             std::thread::sleep(Duration::from_secs_f32(left.min(SHOWN)));
         }

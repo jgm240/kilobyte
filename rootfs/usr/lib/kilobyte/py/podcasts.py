@@ -211,11 +211,8 @@ def stream(url):
     """Where the sound of an episode comes from."""
     if not is_video(url):
         return url
-    p = ytdlp(["-f", "ba[ext=m4a]/ba/b", "-g", "--", url])
-    out = p.communicate()[0].split()
-    if p.returncode or not out:
-        sys.exit("YouTube does not give this video's sound.")
-    return out[0]
+    import ytfast
+    return ytfast.find(url, "sound")["urls"][-1]
 
 
 def download_video(url, path):

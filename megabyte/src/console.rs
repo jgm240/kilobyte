@@ -15,6 +15,9 @@ const VT_SETMODE: u64 = 0x5602;
 const VT_RELDISP: u64 = 0x5605;
 const VT_ACTIVATE: u64 = 0x5606;
 const FBIOGET_VSCREENINFO: u64 = 0x4600;
+const FBIOPUT_VSCREENINFO: u64 = 0x4601;
+const FBIOBLANK: u64 = 0x4611;
+const FB_ACTIVATE_FORCE: u32 = 128;
 
 /// What the hardware did.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,6 +72,27 @@ pub struct Screen {
     card: Option<crate::drm::Card>,
 }
 
+/// The driver of the screen: "i915drmfb", or "EFI VGA" for the firmware's.
+fn fb_name() -> String {
+    std::fs::read_to_string("/sys/class/graphics/fb0/name").unwrap_or_default().trim().to_string()
+}
+
+/// The screen is still the one the firmware left, and a graphics card is there
+/// whose driver will take it over. Nobody may draw into it then: with some
+/// Intel graphics the computer stands still when that happens in the middle of
+/// the change.
+pub fn changes_hands() -> bool {
+    let cards = std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).filter_map(|d| {
+        let f = |n: &str| std::fs::read_to_string(d.join(n)).unwrap_or_default().trim().to_string();
+        f("class").starts_with("0x03").then(|| f("vendor"))
+    });
+    taken_over(&fb_name(), &cards.collect::<Vec<_>>())
+}
+fn taken_over(fb: &str, cards: &[String]) -> bool {
+    let firmware = !fb.contains("drm") || fb.contains("simpledrm");
+    firmware && cards.iter().any(|v| ["0x8086", "0x1002", "0x10de"].contains(&v.as_str()))
+}
+
 impl Screen {
     pub fn open() -> io::Result<Screen> {
         Screen::framebuffer().or_else(|e| {
@@ -88,6 +112,15 @@ impl Screen {
             return Err(io::Error::other(format!("the screen has {} bits a pixel", bpp)));
         }
         let stride = num("stride").unwrap_or(v[2] as usize * bpp / 8);
+        // A graphics driver shows its picture only when somebody sets the mode:
+        // usually the text console with its first line. In a quiet start there
+        // is none, and the screen would stay as the firmware left it.
+        if fb_name().contains("drm") {
+            let mut set = v;
+            set[21] = FB_ACTIVATE_FORCE;
+            let _ = sys::ioctl_ref(fd.as_raw_fd(), FBIOPUT_VSCREENINFO, &mut set);
+            let _ = sys::ioctl_int(fd.as_raw_fd(), FBIOBLANK, 0);
+        }
         let map = Map::new(fd.as_raw_fd(), stride * v[3].max(v[1]) as usize, true)?;
         let start = v[5] as usize * stride + v[4] as usize * bpp / 8;
         Ok(Screen { map: Target::Map(map), _fd: Some(fd), xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], wall: None, warm: 0, card: None })
@@ -659,6 +692,17 @@ impl Device {
 mod tests {
     use super::*;
     use crate::keys::Keymap;
+
+    #[test]
+    fn nobody_draws_while_the_screen_changes_hands() {
+        let v = |s: &str| vec![s.to_string()];
+        for fb in ["EFI VGA", "VESA VGA", "simpledrmdrmfb", ""] {
+            assert!(taken_over(fb, &v("0x8086")) && taken_over(fb, &v("0x10de")), "{}", fb);
+            // (an emulator's, or none at all: nobody comes)
+            assert!(!taken_over(fb, &v("0x1234")) && !taken_over(fb, &[]), "{}", fb);
+        }
+        assert!(!taken_over("i915drmfb", &v("0x8086")) && !taken_over("radeondrmfb", &v("0x1002")));
+    }
 
     fn dev(kind: Kind) -> Device {
         Device { fd: sys::open_ro("/dev/null").unwrap(), kind, points: true, range: [(0, 1000), (0, 1000)], pad: Pad::default(), wheel_fine: true }

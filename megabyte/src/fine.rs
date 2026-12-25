@@ -7,7 +7,7 @@ use crate::three;
 
 /// Every pixel from its place (0 to 1 down, and as far across as it is wide),
 /// on as many processors as there are.
-fn each(c: &mut Canvas, f: impl Fn(f32, f32, i32, i32) -> Color + Sync) {
+pub fn each(c: &mut Canvas, f: impl Fn(f32, f32, i32, i32) -> Color + Sync) {
     let (w, h) = (c.w as usize, c.h);
     let n = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
     let rows = (h as usize).div_ceil(n).max(1);
@@ -24,21 +24,21 @@ fn each(c: &mut Canvas, f: impl Fn(f32, f32, i32, i32) -> Color + Sync) {
     });
 }
 
-fn unit(x: i32, y: i32) -> f32 {
+pub fn unit(x: i32, y: i32) -> f32 {
     (hash(x, y) & 0xffff) as f32 / 65535.0
 }
-fn soft(t: f32) -> f32 {
+pub fn soft(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 /// 0 below `a`, 1 above `b`.
-fn rise(a: f32, b: f32, v: f32) -> f32 {
+pub fn rise(a: f32, b: f32, v: f32) -> f32 {
     soft((v - a) / (b - a))
 }
-fn blend(a: Color, b: Color, t: f32) -> Color {
+pub fn blend(a: Color, b: Color, t: f32) -> Color {
     mix(a, b, (t.clamp(0.0, 1.0) * 256.0) as u32)
 }
-fn noise(x: f32, y: f32, seed: i32) -> f32 {
+pub fn noise(x: f32, y: f32, seed: i32) -> f32 {
     let (i, j) = (x.floor(), y.floor());
     let (u, v) = (soft(x - i), soft(y - j));
     let (i, j) = (i as i32, j as i32);
@@ -47,7 +47,7 @@ fn noise(x: f32, y: f32, seed: i32) -> f32 {
     p + (q - p) * v
 }
 /// Noise of several sizes, 0 to 1.
-fn cloud(x: f32, y: f32, seed: i32, deep: i32) -> f32 {
+pub fn cloud(x: f32, y: f32, seed: i32, deep: i32) -> f32 {
     let (mut sum, mut part, mut all, mut k) = (0.0, 0.5, 0.0, 1.0);
     for o in 0..deep {
         sum += part * noise(x * k, y * k, seed + o);
@@ -59,12 +59,12 @@ fn cloud(x: f32, y: f32, seed: i32, deep: i32) -> f32 {
 }
 
 /// The sky from the top (0) down to the horizon (1); a grain keeps it smooth.
-fn sky(l: &Look, t: f32, x: i32, y: i32) -> Color {
+pub fn sky(l: &Look, t: f32, x: i32, y: i32) -> Color {
     let n = l.sky.len() as f32 - 1.0;
     let t = (t.clamp(0.0, 0.9999) + (unit(x, y) - 0.5) * 0.006).clamp(0.0, 0.9999) * n;
     blend(l.sky[t as usize], l.sky[t as usize + 1], t.fract())
 }
-fn star(x: f32, y: f32, size: f32, seed: i32) -> f32 {
+pub fn star(x: f32, y: f32, size: f32, seed: i32) -> f32 {
     let (i, j) = ((x / size).floor(), (y / size).floor());
     let (a, b) = (i as i32, j as i32);
     let r = unit(a + seed, b);
@@ -76,7 +76,7 @@ fn star(x: f32, y: f32, size: f32, seed: i32) -> f32 {
     let k = 0.05 + 0.07 * unit(b, a);
     (1.0 - d / k).clamp(0.0, 1.0) * (0.35 + 4.6 * (r - 0.86))
 }
-fn ridge(x: f32, seed: i32) -> f32 {
+pub fn ridge(x: f32, seed: i32) -> f32 {
     cloud(x, 0.5, seed, 7)
 }
 
@@ -689,9 +689,9 @@ pub fn paint(name: &str, l: &Look, w: i32, h: i32) -> Option<Canvas> {
                 blend(p, l.sky[2], rise(0.5, 0.9, cloud(x * 1.7, y * 2.4, 160, 5)) * 0.55)
             });
             // (too large to be drawn twice as large: the edges are fine enough)
-            return three::still(name, &c, l, h <= 1700 && w > 400);
+            return three::still(name, &c, l, w > 400);
         }
-        _ => return None,
+        _ => return crate::scenes::paint(name, l, w, h),
     }
     Some(c)
 }

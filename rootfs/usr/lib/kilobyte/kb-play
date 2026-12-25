@@ -27,6 +27,21 @@ height=$(cat "$KB_CONF/stream-height" 2>/dev/null)
 opts=(--really-quiet --input-terminal=yes --keep-open=no
       "--ytdl-format=bv*[height<=$height]+ba/b[height<=$height]/b")
 
+# YouTube: looked up in a quicker way (py/ytfast.py); else mpv asks yt-dlp.
+case $src in
+    https://www.youtube.com/* | https://youtube.com/* | https://m.youtube.com/* | https://youtu.be/*)
+        [ "$mode" = audio ] && how=(sound "$src") || how=(watch "$src" "$height")
+        if mapfile -t found < <(python3 "$KB_LIB/py/ytfast.py" "${how[@]}" 2>/dev/null) && [ ${#found[@]} -gt 0 ]; then
+            if [ "$mode" = audio ]; then
+                src=${found[0]}
+            elif [ -n "${found[1]:-}" ]; then
+                export KB_PLAY_TITLE=${KB_PLAY_TITLE:-${found[0]}}
+                src=${found[1]}
+                [ -z "${found[2]:-}" ] || opts+=("--audio-file=${found[2]}")
+            fi
+        fi ;;
+esac
+
 # In Kilobyte Desktop the real picture plays inside the window: drawn into the
 # screen where the window is (on a computer's own screen; not over SSH). A
 # window cannot switch the console to a tiny pixel font: for those modes (and
@@ -38,6 +53,17 @@ if [ -n "${KILOBYTE_DESK:-}" ] && [ -S "${KB_DESK_SOCK:-}" ]; then
         printf '\033]R'
         python3 "$KB_LIB/py/fbwin.py" play "$src" "${opts[@]}" "$@"
         rc=$?
+        # Megabyte plays in the window or not at all: never over everything.
+        if [ $rc -eq 125 ] && [ -n "${KB_MEGABYTE:-}" ]; then
+            if python3 -c 'import ctypes; ctypes.CDLL("libmpv.so.2")' 2>/dev/null; then
+                kb_msg "Video" "The video could not be shown in this window.\n\nClose it and try again." 8 56
+            elif kb_yesno "Video" "Showing videos in a window needs mpv's library, which is not on this computer yet (about 2 MB).\n\nInstall it now?" 10 60; then
+                clear
+                sudo apt-get install -y --no-install-recommends libmpv2 && exec "$0" "$mode" "$src" "$@"
+                read -r -n 1 -s -p "Press any key." || true
+            fi
+            rc=0
+        fi
         if [ $rc -ne 125 ]; then
             clear
             kb_load_theme
