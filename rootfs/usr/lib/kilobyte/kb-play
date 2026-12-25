@@ -111,7 +111,7 @@ case $mode in
         ;;
     audio)
         printf '\033[1;37;44m%*s\r  Playing: %s   (Space pause, arrows seek, 9/0 volume, q stops)\033[0m\n\n' \
-            "$(tput cols)" "" "$(basename "$src")"
+            "$(tput cols)" "" "${KB_PLAY_TITLE:-$(basename "$src")}"
         mpv --no-video --term-osd-bar "$src" "$@"
         ;;
     *) echo "kb-play: unknown mode $mode" >&2; exit 2 ;;
