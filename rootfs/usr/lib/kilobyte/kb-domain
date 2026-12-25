@@ -18,7 +18,7 @@ set -euo pipefail
 CONF=/etc/sssd/sssd.conf
 MARK="# Kilobyte: people of the domain use this computer like its own users"
 GROUPS_LINE="login;*;*;Al0000-2400;users,audio,video,render,input,plugdev,cdrom,netdev,bluetooth"
-PACKAGES="adcli sssd-ad sssd-tools libnss-sss libpam-sss krb5-user"
+PACKAGES="adcli sssd-ad sssd-tools libnss-sss libpam-sss krb5-user libsasl2-modules-gssapi-mit"
 
 die() { echo "$*" >&2; exit 1; }
 root() { [ "$(id -u)" -eq 0 ] || die "this needs root"; }
@@ -84,6 +84,7 @@ KRB
     ( umask 077; cat > "$CONF" <<SSSD
 # made by kb-domain
 [sssd]
+services = nss, pam
 domains = $domain
 
 [domain/$domain]
