@@ -217,12 +217,19 @@ pub fn kilobyte_setting(name: &str) -> Option<String> {
     std::fs::read_to_string(config().join("kilobyte").join(name)).ok().map(|s| s.trim().to_string())
 }
 
+/// The noX edition: its desktop is only for the computer's own screen, never on
+/// an X server, and it has the classic style at first. (X programs open in
+/// windows there as well.)
+pub fn no_x() -> bool {
+    std::path::Path::new("/etc/kilobyte/nox").exists()
+}
+
 impl Settings {
     pub fn load() -> Settings {
         let path = config().join("megabyte/settings");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
         let values: BTreeMap<String, String> = text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
-        set_modern(values.get("style").map_or(!cfg!(test), |v| v != "classic"));
+        set_modern(values.get("style").map_or(!cfg!(test) && !no_x(), |v| v != "classic"));
         Settings { values, path }
     }
     fn name(k: &str) -> String {

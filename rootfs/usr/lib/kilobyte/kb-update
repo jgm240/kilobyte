@@ -259,6 +259,9 @@ install_tree() {
              etc/X11/Xwrapper.config etc/X11/xorg.conf.d/10-kilobyte.conf; do
         [ -f "$src/$f" ] && install -D -m 644 "$src/$f" "/$f"
     done
+    # Megabyte as a session of login managers (not its noX edition).
+    f=usr/share/xsessions/megabyte.desktop
+    [ "$variant" != megabyte ] || [ -e /etc/kilobyte/nox ] || [ ! -f "$src/$f" ] || install -D -m 644 "$src/$f" "/$f"
     # The start-up logo in the initramfs.
     local initramfs_changed=
     for f in etc/initramfs-tools/hooks/kilobyte-logo etc/initramfs-tools/hooks/kilobyte-storage etc/initramfs-tools/hooks/zz-kilobyte-slim \

@@ -78,6 +78,8 @@ if [ -n "$MAC" ]; then
 fi
 # Megabyte (MEGA=1): the same system with the desktop of ../megabyte.
 MEGA=${MEGA:-}
+# Its noX edition (NOX=1): the classic desktop, never on an X server.
+NOX=${NOX:-}
 COMPONENTS="main${MAC:+ non-free} non-free-firmware"
 RPI_MIRROR=http://archive.raspberrypi.com/debian
 RPI_KEY=/usr/share/keyrings/raspberrypi-archive-keyring.pgp
@@ -86,7 +88,7 @@ if [ $KIND = kindle ]; then
 elif [ $KIND = wsl ]; then
     NAME="kilobyte-$VERSION-wsl-$ARCH"
 elif [ $KIND = pc ]; then
-    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}${APPLE:+-apple}"
+    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}${APPLE:+-apple}${NOX:+-nox}"
 else
     NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-raspberrypi-$ARCH${LITE:+-lite}"
 fi
@@ -389,6 +391,12 @@ stage_rootfs() {
     else rm -f "$r/etc/kilobyte/variant"; fi
     # (for Kilobyte Update: the package list of the Macs, not the Raspberry Pi's)
     if [ -n "$APPLE" ]; then : > "$r/etc/kilobyte/apple"; fi
+    # (megabyte/src/look.rs, boot-style and Kilobyte Update look for this)
+    if [ -n "$NOX" ]; then
+        : > "$r/etc/kilobyte/nox"
+        echo classic > "$r/etc/kilobyte/splash"
+    fi
+    [ -n "$MEGA" ] && [ -z "$NOX" ] || rm -rf "$r/usr/share/xsessions"
     cp /src/image/customize.sh "$r/tmp/customize.sh"
     # customize.sh runs in the system: it needs /proc, /sys and /dev there,
     # and no service may be started by a package script.
@@ -420,7 +428,7 @@ stage_squash() {
 }
 
 # The theme of the boot menu.
-grub_theme() { echo "/src/rootfs/usr/share/kilobyte/grub${MEGA:+-megabyte}"; }
+grub_theme() { echo "/src/rootfs/usr/share/kilobyte/grub${MEGA:+-megabyte}${NOX:+-classic}"; }
 
 # The boot menu; the Mac version's has more (image/grub-mac.cfg).
 grub_cfg() {

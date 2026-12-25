@@ -1947,6 +1947,12 @@ mod tests {
     #[test]
     fn the_pointer_leaves_no_trace() {
         let (mut d, _one) = desk(800, 600);
+        // (not across a full minute: the clock in the dock would move on)
+        while sys::now().sec > 55 {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        d.hurt_all();
+        d.compose();
         let clean = d.canvas.px.clone();
         let mut screen = Canvas::new(800, 600);
         for (x, y) in [(400, 300), (799, 599), (1, 1), (500, 20)] {

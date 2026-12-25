@@ -331,6 +331,8 @@ no X or Wayland (but can run on X).
   (F11 fills the screen; `--x 1280x800`, `--x full`), or a session of its own where nobody else looks
   after the windows (`/usr/share/xsessions/megabyte.desktop` for login managers). `megabyte` in a
   terminal does the same. X programs keep their own small X server there as well.
+- **The noX edition** (`./build.sh --nox`): the classic style at first, and a desktop that only runs on
+  the computer's own screen, never on an X server. X programs open in its windows all the same.
 - **The icons of installed programs** (`megabyte/src/appicon.rs`): PNG, XPM and SVG (`vector.rs`) from
   the icon folders, and what an X window says about its icon.
 - **Programs with windows of their own:** Files, Editor, Spreadsheet (CSV, SC,

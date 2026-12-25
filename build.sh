@@ -17,6 +17,9 @@
 #                               fan control and boot entries for old Macs
 #   ./build.sh --megabyte ...   Megabyte: Kilobyte with a desktop of real pixels
 #                               (megabyte/), for any of the PCs and Pis above
+#   ./build.sh --nox ...        Megabyte's noX edition: the classic desktop, only on the
+#                               computer's own screen, never on an X server (X programs
+#                               open in its windows all the same)
 #   ./build.sh --apple ...      (arm64, with --megabyte) for Macs with Apple's M1 and
 #                               M2 chips: an ISO that starts from the boot part
 #                               Asahi Linux's installer makes. On Debian testing,
@@ -40,6 +43,7 @@ KINDLE=
 WSL=
 MAC=
 MEGA=
+NOX=
 APPLE=
 FRESH=
 FAST=
@@ -51,12 +55,13 @@ while [ $# -gt 0 ]; do
         --wsl) WSL=1 ;;
         --mac) MAC=1 ;;
         --megabyte) MEGA=1 ;;
+        --nox) MEGA=1 NOX=1 ;;
         --apple) APPLE=1 ARCHES=arm64 ;;
         --fresh) FRESH=1 ;;
         --fast) FAST=1 ;;
         --arch) shift; ARCHES=$1 ;;
         --arch=*) ARCHES=${1#--arch=} ;;
-        *) echo "usage: $0 [--arch amd64|i386|arm64|armhf|armel|all] [--lite] [--cd] [--mac] [--megabyte] [--apple] [--kindle] [--wsl] [--fresh] [--fast]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--arch amd64|i386|arm64|armhf|armel|all] [--lite] [--cd] [--mac] [--megabyte] [--nox] [--apple] [--kindle] [--wsl] [--fresh] [--fast]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -82,7 +87,7 @@ for ARCH in $ARCHES; do
         *) echo "unknown architecture: $ARCH" >&2; exit 2 ;;
     esac
     [ -z "$APPLE" ] || SUITE=forky
-    echo "######## ${MEGA:+Megabyte, }Kilobyte for $ARCH${APPLE:+ (Apple)}"
+    echo "######## ${MEGA:+Megabyte, }${NOX:+noX, }Kilobyte for $ARCH${APPLE:+ (Apple)}"
     # A variant has a work area of its own (its base system differs); the
     # first time, it starts with the downloads and packages of the usual one.
     VOL="kilobyte-work-$ARCH${CD:+-cd}${MAC:+-mac}${MEGA:+-megabyte}${APPLE:+-apple}${KINDLE:+-kindle}${WSL:+-wsl}"
@@ -97,7 +102,7 @@ for ARCH in $ARCHES; do
     stage() { # stage NAME [docker options...]
         name=$1
         shift
-        docker run --rm "$@" -e ARCH="$ARCH" -e LITE="$LITE" -e CD="$CD" -e KINDLE="$KINDLE" -e WSL="$WSL" -e MAC="$MAC" -e MEGA="$MEGA" -e APPLE="$APPLE" -e KB_COMMIT="$KB_COMMIT" \
+        docker run --rm "$@" -e ARCH="$ARCH" -e LITE="$LITE" -e CD="$CD" -e KINDLE="$KINDLE" -e WSL="$WSL" -e MAC="$MAC" -e MEGA="$MEGA" -e APPLE="$APPLE" -e NOX="$NOX" -e KB_COMMIT="$KB_COMMIT" \
             -e FRESH="$FRESH" -e FAST="$FAST" \
             -v "$PWD:/src:ro" -v "$VOL:/work" -v "$PWD/out:/out" \
             "debian:$SUITE" bash /src/image/build-in-container.sh "$name"

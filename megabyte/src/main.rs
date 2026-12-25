@@ -166,6 +166,10 @@ fn session() -> i32 {
 
 /// The desktop as a program of an X server.
 fn on_x(how: How) -> i32 {
+    if look::no_x() {
+        eprintln!("megabyte: this is the noX edition: start it on a text console (Ctrl+Alt+F2), not on an X server");
+        return NOT_HERE;
+    }
     let mut seat = match Seat::open(how) {
         Ok(s) => s,
         Err(e) => {
