@@ -12,7 +12,6 @@ sed -n 's/^KB_VERSION="\(.*\)"/\1/p' /usr/lib/kilobyte/lib.sh > "$DESTDIR/usr/li
 # (which name the logo has)
 mkdir -p "$DESTDIR/etc/kilobyte"
 [ ! -e /etc/kilobyte/variant ] || cp /etc/kilobyte/variant "$DESTDIR/etc/kilobyte/"
-[ ! -e /etc/kilobyte/splash ] || cp /etc/kilobyte/splash "$DESTDIR/etc/kilobyte/"
 if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && [ ! -e /etc/kilobyte/boot-text ] && [ -x /usr/bin/megabyte ]; then
     copy_exec /usr/bin/megabyte /usr/bin/megabyte
 fi

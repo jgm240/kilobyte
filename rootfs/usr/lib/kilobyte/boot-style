@@ -24,7 +24,7 @@ config() {
         cat > /etc/default/grub.d/megabyte.cfg <<CFG
 # Megabyte's boot menu and start (made by /usr/lib/kilobyte/boot-style)
 GRUB_DISTRIBUTOR="Megabyte"
-GRUB_THEME=/usr/share/kilobyte/grub-megabyte$([ ! -e /etc/kilobyte/nox ] || echo -classic)/theme.txt
+GRUB_THEME=/usr/share/kilobyte/grub-megabyte/theme.txt
 GRUB_CMDLINE_LINUX_DEFAULT="\$GRUB_CMDLINE_LINUX_DEFAULT $more"
 CFG
     fi

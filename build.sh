@@ -17,7 +17,7 @@
 #                               fan control and boot entries for old Macs
 #   ./build.sh --megabyte ...   Megabyte: Kilobyte with a desktop of real pixels
 #                               (megabyte/), for any of the PCs and Pis above
-#   ./build.sh --nox ...        Megabyte's noX edition: the classic desktop, only on the
+#   ./build.sh --nox ...        Megabyte's noX edition: the desktop runs only on the
 #                               computer's own screen, never on an X server (X programs
 #                               open in its windows all the same)
 #   ./build.sh --apple ...      (arm64, with --megabyte) for Macs with Apple's M1 and

@@ -2,10 +2,10 @@
 //! I…?", Settings with pictures, programs to get, notes that stick to the
 //! desktop, and a cat.
 use crate::edit::{Area, Field};
-use crate::gfx::{Canvas, corner, fit, luma, mix, modern, Rect, wrap};
+use crate::gfx::{corner, fit, luma, mix, wrap, Canvas, Rect};
 use crate::icons;
 use crate::keys::{Key, Sym};
-use crate::look::{home, wallpaper, Look, Settings, looks, said};
+use crate::look::{home, wallpaper, Look, Settings, LOOKS};
 use crate::natives::{button, scroll_mark, well, Ask, Mouse, Native};
 use crate::sys;
 use crate::tune::{light, TABS};
@@ -348,7 +348,7 @@ impl Native for Help {
             if on {
                 c.chip(q, l.accent);
             }
-            c.text_fit(q.x + 8, q.y + 5, q.w - 12, &said(TOPICS[*i].title), if on { l.on_accent } else { l.text });
+            c.text_fit(q.x + 8, q.y + 5, q.w - 12, TOPICS[*i].title, if on { l.on_accent } else { l.text });
         }
         if v.is_empty() {
             c.text_center(Rect::new(b.x, b.y + 20, b.w, 18), "Nothing about that, sorry", l.dim);
@@ -359,12 +359,12 @@ impl Native for Help {
         let x = r.x + HELP_W + 26;
         let icon = t.go.first().map_or("mb:help", |g| g.1);
         icons::draw(c, x, r.y + 20, 3, icon, "", "");
-        let lines = wrap(&said(t.title), (r.w - HELP_W - 110).max(60) / 2);
+        let lines = wrap(t.title, (r.w - HELP_W - 110).max(60) / 2);
         for (i, s) in lines.iter().take(2).enumerate() {
             c.text_big(x + 62, r.y + if lines.len() > 1 { 12 } else { 28 } + 32 * i as i32, s, l.text, 2);
         }
         c.fill(Rect::new(x, r.y + 82, r.w - HELP_W - 50, 2), l.accent);
-        for (i, s) in wrap(&said(t.text), r.w - HELP_W - 50).iter().enumerate() {
+        for (i, s) in wrap(t.text, r.w - HELP_W - 50).iter().enumerate() {
             let y = r.y + 98 + 18 * i as i32;
             if y < r.bottom() - 60 {
                 c.text(x, y, s, l.text);
@@ -549,20 +549,17 @@ impl Native for Prefs {
         c.fill(r, l.panel);
         // the parts at the left
         let side = Rect::new(r.x, r.y, PARTS_W, r.h);
-        c.fill(side, if modern() { mix(l.panel, l.text, 14) } else { mix(l.panel, l.line, 70) });
+        c.fill(side, mix(l.panel, l.line, 70));
         c.fill(Rect::new(side.right(), r.y, 1, r.h), mix(l.panel, l.text, 50));
         c.text_big(r.x + 18, r.y + 16, "Settings", l.text, 2);
         for (i, (name, icon)) in [("Everything", "Settings")].into_iter().chain(GROUPS.iter().map(|g| (g.0, g.2))).enumerate() {
             let q = Prefs::part_box(i).shift(r.x, r.y);
             let on = i == self.part && self.field.text.is_empty();
-            if on && modern() {
-                c.fill(q, mix(l.panel, l.text, 38));
-                c.fill(Rect::new(q.x, q.y + 6, 3, q.h - 12), l.accent);
-            } else if on {
+            if on {
                 c.chip(q, l.accent);
             }
             icons::draw(c, q.x + 9, q.y + 9, 1, icon, "", "");
-            c.text_fit(q.x + 34, q.y + 9, q.w - 40, name, if on && !modern() { l.on_accent } else { l.text });
+            c.text_fit(q.x + 34, q.y + 9, q.w - 40, name, if on { l.on_accent } else { l.text });
         }
         let b = Rect::new(side.right() + 1, r.y, r.w - PARTS_W - 1, r.h);
         self.field.draw(c, Rect::new(b.x + 16, r.y + 14, b.w - 32, 32), l, true);
@@ -590,7 +587,7 @@ impl Native for Prefs {
                 c.chip(q, if on { l.accent } else { mix(l.panel, l.text, 40) });
                 c.chip_in(q, 1, if on { mix(l.panel, l.accent, 60) } else { mix(l.panel, l.text, 14) });
                 icons::draw(c, q.x + 11, q.y + 11, 2, &format!("Settings:{}", p.id), &fit(&p.title, 20), "system");
-                c.text_fit(q.x + 55, q.y + 10, q.w - 62, &said(p.title.split(": ").next().unwrap_or("")), l.text);
+                c.text_fit(q.x + 55, q.y + 10, q.w - 62, p.title.split(": ").next().unwrap_or(""), l.text);
                 c.text_fit(q.x + 55, q.y + 28, q.w - 62, &p.help, l.dim);
                 self.spots.push((*i, q.shift(-r.x, -r.y)));
             }
@@ -665,8 +662,6 @@ impl Native for Prefs {
 
 // --- the first look around ------------------------------------------------------------------------
 pub struct Welcome {
-    /// The style it was made for.
-    modern: bool,
     page: usize,
     s: HashMap<&'static str, String>,
     thumbs: Vec<Canvas>,
@@ -693,7 +688,7 @@ impl Welcome {
     pub fn new(s: &Settings) -> Welcome {
         let names = [("look", "dusk"), ("accent", ""), ("scale", "0"), ("pointer", "1"), ("dock", "left"), ("cat", "0"), ("pet_kind", "cat"), ("face", "")];
         let name = first_name();
-        Welcome { page: 0, modern: modern(), s: names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect(), thumbs: vec![], name, asks: vec![] }
+        Welcome { page: 0, s: names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect(), thumbs: vec![], name, asks: vec![] }
     }
     fn set(&mut self, k: &'static str, v: &str) {
         self.s.insert(k, v.into());
@@ -714,9 +709,6 @@ impl Welcome {
     fn me(i: i32) -> Rect {
         Rect::new(26 + i % 9 * 63, 90 + i / 9 * 66, 58, 58)
     }
-    fn style(i: i32) -> Rect {
-        Rect::new(400 + i * 100, 26, 96, 30)
-    }
     const MORE: Rect = Rect::new(26, 296, 260, 32);
     const BACK: Rect = Rect::new(26, 388, 100, 32);
     const NEXT: Rect = Rect::new(470, 388, 126, 32);
@@ -731,29 +723,11 @@ impl Native for Welcome {
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
-        if self.modern != modern() {
-            // (the other style has a look of its own)
-            *self = Welcome { page: self.page, asks: std::mem::take(&mut self.asks), ..Welcome::new(&Settings::load()) };
-        }
         let head = |c: &mut Canvas, t: &str, more: &str| {
             c.text_big(r.x + 26, r.y + 20, t, l.text, 2);
             c.text(r.x + 27, r.y + 58, more, l.dim);
         };
         match self.page {
-            0 if modern() => {
-                let q = Rect::new(r.x, r.y, r.w, 170);
-                let w = wallpaper("calm", l, r.w.clamp(1, 900), 170);
-                let old = c.push_clip(q);
-                c.blit(&w.px, w.w, w.h, q.x, q.y);
-                c.set_clip(old);
-                icons::logo(c, r.x + 28, r.y + 55, 10, [0xffffff, 0xffffff]);
-                c.text_big(r.x + 124, r.y + 58, "Megabyte", 0xffffff, 2);
-                c.text(r.x + 125, r.y + 96, &if self.name.is_empty() { "Welcome".to_string() } else { format!("Welcome, {}", self.name) }, 0xffffff);
-                let t = "Take a minute to choose how the desktop looks and how large things are. All of it can be changed later in Settings.\n\nThe taskbar at the lower edge has everything: programs and search at the left, the network, the time and your messages at the right.";
-                for (i, s) in wrap(t, r.w - 60).iter().enumerate() {
-                    c.text(r.x + 28, r.y + 200 + 20 * i as i32, s, l.text);
-                }
-            }
             0 => {
                 let q = Rect::new(r.x, r.y, r.w, 190);
                 let w = wallpaper("hills", l, r.w.clamp(1, 900), 190);
@@ -775,14 +749,11 @@ impl Native for Welcome {
                 }
             }
             1 => {
-                head(c, if modern() { "Appearance" } else { "How should it look?" }, "Click one: it changes at once.");
-                for (i, t) in ["Modern", "Classic"].into_iter().enumerate() {
-                    button(c, Welcome::style(i as i32).shift(r.x, r.y), t, l, modern() == (i == 0));
-                }
+                head(c, "How should it look?", "Click one: it changes at once.");
                 if self.thumbs.is_empty() {
-                    self.thumbs = looks().iter().map(|k| wallpaper("hills", k, 132, 66)).collect();
+                    self.thumbs = LOOKS.iter().map(|k| wallpaper("hills", k, 132, 66)).collect();
                 }
-                for (i, k) in looks().iter().enumerate() {
+                for (i, k) in LOOKS.iter().enumerate() {
                     let q = Welcome::thumb(i as i32).shift(r.x, r.y);
                     let on = k.id == self.s["look"];
                     let ring = if on { l.accent } else { l.line };
@@ -791,13 +762,8 @@ impl Native for Welcome {
                     let q = q.inset(3);
                     c.fill(q, k.panel);
                     c.blit(&self.thumbs[i].px, 132, 66, q.x, q.y);
-                    if modern() {
-                        c.fill(Rect::new(q.x, q.y + 59, q.w, 7), crate::look::bar_colours(k)[0]);
-                        c.fill(Rect::new(q.x + 2, q.y + 61, 4, 3), 0xffffff);
-                    } else {
-                        c.fill(Rect::new(q.x, q.y, 10, 66), k.panel);
-                        c.fill(Rect::new(q.x + 2, q.y + 3, 6, 6), k.accent);
-                    }
+                    c.fill(Rect::new(q.x, q.y, 10, 66), k.panel);
+                    c.fill(Rect::new(q.x + 2, q.y + 3, 6, 6), k.accent);
                     let w = Rect::new(q.x + 32, q.y + 12, 78, 44);
                     c.fill(w.shift(3, 3), k.line);
                     c.fill(w, k.line);
@@ -811,14 +777,14 @@ impl Native for Welcome {
                 }
             }
             2 => {
-                head(c, if modern() { "Size and position" } else { "Is it comfortable?" }, "Make things as large as you like them.");
+                head(c, "Is it comfortable?", "Make things as large as you like them.");
                 for (row, (k, label, v)) in WISHES.iter().enumerate() {
-                    c.text(r.x + 28, r.y + 106 + 56 * row as i32, &said(label), l.text);
+                    c.text(r.x + 28, r.y + 106 + 56 * row as i32, label, l.text);
                     for (i, (id, name)) in v.iter().enumerate() {
                         button(c, Welcome::wish(row as i32, i as i32).shift(r.x, r.y), name, l, *id == self.s[k]);
                     }
                 }
-                for (i, k) in crate::pets::KINDS.iter().enumerate().filter(|_| !modern()) {
+                for (i, k) in crate::pets::KINDS.iter().enumerate() {
                     let on = self.s["cat"] == "1" && self.s["pet_kind"] == k.id;
                     let q = Welcome::pet(i as i32).shift(r.x, r.y);
                     c.chip(q, if on { l.accent } else { mix(l.panel, l.text, 40) });
@@ -827,7 +793,7 @@ impl Native for Welcome {
                 }
             }
             3 => {
-                head(c, if modern() { "Your picture" } else { "This is you" }, "Choose a picture. It is on the lock screen and in Programs.");
+                head(c, "This is you", "Choose a picture. It is on the lock screen and in Programs.");
                 for i in 0..crate::face::count() {
                     let q = Welcome::me(i as i32).shift(r.x, r.y);
                     let on = self.s["face"] == i.to_string();
@@ -837,19 +803,19 @@ impl Native for Welcome {
                 button(c, Welcome::MORE.shift(r.x, r.y), "Draw one, or use a photo…", l, false);
             }
             4 => {
-                head(c, "Good to know", if modern() { "The rest is in Help." } else { "Four things, and you can find the rest yourself." });
+                head(c, "Good to know", "Four things, and you can find the rest yourself.");
                 for (i, (icon, t, more)) in HINTS.iter().enumerate() {
                     let q = Rect::new(r.x + 26, r.y + 88 + 72 * i as i32, r.w - 52, 64);
                     well(c, q, l);
                     if i == 0 { icons::logo(c, q.x + 14, q.y + 14, 5, [l.accent, l.glow]) } else { icons::draw(c, q.x + 16, q.y + 16, 2, icon, "", "") }
                     c.text(q.x + 66, q.y + 8, t, l.accent);
-                    for (n, s) in wrap(&said(more), q.w - 78).iter().take(2).enumerate() {
+                    for (n, s) in wrap(more, q.w - 78).iter().take(2).enumerate() {
                         c.text(q.x + 66, q.y + 26 + 17 * n as i32, s, l.text);
                     }
                 }
             }
             _ => {
-                head(c, if modern() { "Where to begin" } else { "What first?" }, "This page is in Programs, too: Welcome.");
+                head(c, "What first?", "This page is in Programs, too: Welcome.");
                 for (i, (id, t)) in FIRST.iter().enumerate() {
                     let q = Welcome::first(i as i32).shift(r.x, r.y);
                     button(c, q, "", l, false);
@@ -864,7 +830,7 @@ impl Native for Welcome {
         if self.page > 0 {
             button(c, Welcome::BACK.shift(r.x, r.y), "Back", l, false);
         }
-        button(c, Welcome::NEXT.shift(r.x, r.y), [if modern() { "Next" } else { "Let's go" }, "Next", "Next", "Next", "Next", "Done"][self.page], l, true);
+        button(c, Welcome::NEXT.shift(r.x, r.y), ["Let's go", "Next", "Next", "Next", "Next", "Done"][self.page], l, true);
     }
     fn key(&mut self, k: &Key) -> bool {
         match k.sym {
@@ -889,12 +855,9 @@ impl Native for Welcome {
         }
         match self.page {
             1 => {
-                if let Some(i) = (0..2).find(|i| Welcome::style(*i).contains(x, y)) {
-                    self.asks.push(Ask::Set("style", ["modern", "classic"][i as usize].into()));
-                }
-                if let Some(i) = (0..looks().len()).find(|i| Welcome::thumb(*i as i32).contains(x, y)) {
+                if let Some(i) = (0..LOOKS.len()).find(|i| Welcome::thumb(*i as i32).contains(x, y)) {
                     self.set("accent", "");
-                    self.set("look", looks()[i].id);
+                    self.set("look", LOOKS[i].id);
                 }
             }
             2 => {
@@ -903,7 +866,7 @@ impl Native for Welcome {
                         self.set(k, v[i].0);
                     }
                 }
-                if let Some(i) = (0..crate::pets::KINDS.len()).find(|i| !modern() && Welcome::pet(*i as i32).contains(x, y)) {
+                if let Some(i) = (0..crate::pets::KINDS.len()).find(|i| Welcome::pet(*i as i32).contains(x, y)) {
                     self.set("pet_kind", crate::pets::KINDS[i].id);
                     self.set("cat", "1");
                 }
@@ -1028,25 +991,6 @@ impl Shop {
     }
 }
 
-/// Until a program is there with its own picture: one for its kind (modern style).
-fn shop_picture(cat: &str) -> &'static str {
-    if !modern() {
-        return "";
-    }
-    match cat {
-        "Office" => "Editor",
-        "Pictures" => "mb:paint",
-        "Music and film" => "mb:music",
-        "Learning" => "Dictionary",
-        "Games" => "games",
-        "Internet" => "Web",
-        "Tools" => "mb:settings",
-        "Programming" => "Terminal",
-        "Science and maps" => "mb:world",
-        _ => "mb:shop",
-    }
-}
-
 impl Native for Shop {
     fn title(&self) -> String {
         "Get Programs".into()
@@ -1080,7 +1024,7 @@ impl Native for Shop {
             let kind = match w.cat.as_str() { "Office" => "main", "Pictures" => "media", "Music and film" => "internet", "Learning" => "accessories", "Games" => "games", _ => "native" };
             let sign: String = w.name.chars().filter(|c| c.is_alphanumeric()).take(2).collect();
             let own = format!("Apt:{}", w.desktop);
-            if crate::appicon::of(&own, 32).is_some() { icons::draw(c, q.x + 11, q.y + 10, 2, &own, "", "") } else { icons::draw(c, q.x + 11, q.y + 10, 2, shop_picture(&w.cat), &sign, kind) }
+            if crate::appicon::of(&own, 32).is_some() { icons::draw(c, q.x + 11, q.y + 10, 2, &own, "", "") } else { icons::draw(c, q.x + 11, q.y + 10, 2, "", &sign, kind) }
             let wide = q.w - 56 - if w.there { 170 } else { 90 };
             let x = c.text_fit(q.x + 54, q.y + 8, wide, &w.name, l.text);
             if !w.there {

@@ -5,8 +5,6 @@ use crate::natives::MONTHS;
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const TILE: (i32, i32) = (92, 78);
 const ROW: i32 = 24;
-/// The time over the calendar, in the modern style.
-const CLOCK_H: i32 = 84;
 const POWER: [(&str, Do); 4] = [("Lock", Do::Lock), ("Log out", Do::Logout), ("Restart", Do::Nothing), ("Shut down", Do::Nothing)];
 
 /// Pointer shapes: '#' the outline, '+' the inside.
@@ -107,8 +105,7 @@ impl Desk {
                 v.push(w.app.clone());
             }
         }
-        let (start, end) = self.m_room();
-        let most = (if modern() { (if self.upright() { self.size.1 } else { self.size.0 } - start - end) * PIN / if self.upright() { 44 } else { 48 } } else if self.upright() { self.size.1 - 168 - 54 } else { self.size.0 - 220 - 60 } / PIN).max(1) as usize;
+        let most = (if self.upright() { self.size.1 - 168 - 54 } else { self.size.0 - 220 - 60 } / PIN).max(1) as usize;
         while v.len() > most {
             // No room: pinned programs that do not run go first.
             let i = v.iter().rposition(|a| !self.windows.iter().any(|w| w.app == *a)).unwrap_or(v.len() - 1);
@@ -118,9 +115,6 @@ impl Desk {
     }
 
     fn rail(&self) -> Vec<(Rect, Hit)> {
-        if modern() {
-            return self.m_rail();
-        }
         let b = self.rail_box();
         let mut v = vec![];
         if self.upright() {
@@ -153,10 +147,7 @@ impl Desk {
         let (x, y) = self.pointer;
         let Some((r, hit)) = self.rail().into_iter().find(|(r, _)| r.contains(x, y)) else { return };
         match hit {
-            Hit::Programs | Hit::Search => self.toggle_launcher(),
-            Hit::Tasks => self.toggle_overview(),
-            Hit::Messages => self.show_pop(Pop::Quick),
-            Hit::Desktop => self.show_desktop(),
+            Hit::Programs => self.toggle_launcher(),
             Hit::Space(n) => self.go_space(n),
             Hit::Status => self.show_pop(Pop::Quick),
             Hit::Clock => self.show_pop(Pop::Calendar(0)),
@@ -167,9 +158,9 @@ impl Desk {
                         let mut v: Vec<(String, Do)> = runs.iter().map(|(id, t)| (t.clone(), Do::Focus(*id))).collect();
                         if self.app(&a).is_some() {
                             v.push(("New window".into(), Do::Start(a.clone())));
-                            v.push(if self.pins.contains(&a) { (self.word("Take out of the dock", "Take off the taskbar"), Do::Unpin(a.clone())) } else { (self.word("Keep in the dock", "Keep on the taskbar"), Do::Pin(a.clone())) });
+                            v.push(if self.pins.contains(&a) { ("Take out of the dock".into(), Do::Unpin(a.clone())) } else { ("Keep in the dock".into(), Do::Pin(a.clone())) });
                         } else if self.pins.contains(&a) {
-                            v.push((self.word("Take out of the dock", "Take off the taskbar"), Do::Unpin(a.clone())));
+                            v.push(("Take out of the dock".into(), Do::Unpin(a.clone())));
                         }
                         if !runs.is_empty() {
                             v.push(("Close".into(), Do::CloseAll(a)));
@@ -184,17 +175,9 @@ impl Desk {
         }
     }
 
-    /// The dock is a taskbar in the modern style.
-    fn word(&self, old: &str, new: &str) -> String {
-        if modern() { new } else { old }.to_string()
-    }
-
     // --- opening and closing them ---------------------------------------------------------
     fn show_pop(&mut self, p: Pop) {
         self.end_pop();
-        if matches!(p, Pop::Quick) {
-            self.news = 0;
-        }
         self.pop = Some(p);
         self.hover(self.pointer.0, self.pointer.1);
         self.hurt_pop();
@@ -207,28 +190,13 @@ impl Desk {
 
     fn hurt_pop(&mut self) {
         if let Some(r) = self.pop_rect() {
-            self.hurt(shadow_box(r, SHADOW));
-            if modern() {
-                self.hurt_rail(); // (what is open is lit there)
-            }
-        }
-    }
-
-    /// As if that part of the bar had been clicked.
-    fn rail_do(&mut self, hit: Hit) {
-        match hit {
-            Hit::Messages if matches!(self.pop, Some(Pop::Quick)) => self.end_pop(),
-            Hit::Messages => self.show_pop(Pop::Quick),
-            _ => self.toggle_launcher(),
+            self.hurt(Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW));
         }
     }
 
     fn pop_rect(&self) -> Option<Rect> {
         let (w, h) = self.size;
         Some(match self.pop.as_ref()? {
-            Pop::Launcher(_) if modern() => self.m_start_rect(),
-            Pop::Overview(_) => self.work(),
-            Pop::Calendar(_) if modern() => self.flush(self.rail_place(&Hit::Clock), 262, 252 + CLOCK_H, true),
             Pop::Launcher(_) => self.beside(self.rail_place(&Hit::Programs), 640.min(self.work().w - 18), 520.min(self.work().h - 18)),
             Pop::Menu(m) => m.rect,
             Pop::Quick => self.quick_rect(),
@@ -245,10 +213,6 @@ impl Desk {
     }
 
     fn quick_rect(&self) -> Rect {
-        if modern() {
-            let a = self.work();
-            return self.flush(self.rail_place(&Hit::Messages), 344, a.h, true);
-        }
         self.beside(self.rail_place(&Hit::Status), 320, 300)
     }
 
@@ -332,8 +296,7 @@ impl Desk {
         if matches!(self.pop, Some(Pop::Launcher(_))) {
             return self.end_pop();
         }
-        let cat = if modern() { 1 } else { self.first_page() };
-        self.show_pop(Pop::Launcher(Launcher { cat, query: String::new(), sel: 0, top: 0, moved: false }));
+        self.show_pop(Pop::Launcher(Launcher { cat: self.first_page(), query: String::new(), sel: 0, top: 0 }));
         if self.apps_read.is_none_or(|t| t.elapsed() > Duration::from_secs(20)) {
             self.read_apps();
         }
@@ -348,11 +311,6 @@ impl Desk {
     /// The programs to show for what is typed or the chosen category.
     fn found(&self, l: &Launcher) -> Vec<&App> {
         let q = l.query.trim().to_lowercase();
-        if q.is_empty() && modern() {
-            let mut v: Vec<&App> = self.apps.iter().enumerate().filter(|(i, a)| self.first(*i) && !a.id.is_empty()).map(|(_, a)| a).collect();
-            v.sort_by_cached_key(|a| (!a.name.starts_with(char::is_alphabetic), a.name.to_lowercase()));
-            return v;
-        }
         if q.is_empty() {
             let cat = CATEGORIES[l.cat].0;
             if cat == "start" {
@@ -415,9 +373,6 @@ impl Desk {
     }
 
     fn launcher_scroll(&mut self, n: i32) {
-        if modern() {
-            return self.m_scroll(n);
-        }
         let (_, cols, rows) = self.launcher_grid();
         let Some(Pop::Launcher(l)) = &self.pop else { return };
         let all = self.found(l).len().div_ceil(cols);
@@ -429,9 +384,6 @@ impl Desk {
     }
 
     fn launcher_sel(&mut self, to: i32) {
-        if modern() {
-            return self.m_sel(to);
-        }
         let (_, cols, rows) = self.launcher_grid();
         let Some(Pop::Launcher(l)) = &self.pop else { return };
         let n = self.found(l).len();
@@ -461,25 +413,12 @@ impl Desk {
         std::array::from_fn(|i| Rect::new(r.x + 12 + i as i32 * (w + 6), r.bottom() - 36, w, 26))
     }
 
-    /// Where the loudness is set.
-    fn volume_bar(&self, r: Rect) -> Rect {
-        if modern() { Rect::new(r.x + 46, self.quick_buttons(r)[0].0.y - 32, r.w - 92, 4) } else { Rect::new(r.x + 12, r.y + 120, r.w - 24, 22) }
-    }
-
-    fn quick_buttons(&self, r: Rect) -> Vec<(Rect, &'static str)> {
-        if modern() {
-            let w = (r.w - 24 - 18) / 4;
-            return ["Wi-Fi", "Night light", "Quiet", "Mute", "Screenshot", "Looks", "Lock", "Settings"].into_iter().enumerate()
-                .map(|(i, t)| (Rect::new(r.x + 12 + i as i32 % 4 * (w + 6), r.bottom() - 146 + i as i32 / 4 * 68, w, 62), t)).collect();
-        }
+    fn quick_buttons(r: Rect) -> [(Rect, &'static str); 6] {
         let w = (r.w - 24 - 12) / 3;
-        (0..6).map(|i: usize| (Rect::new(r.x + 12 + i as i32 % 3 * (w + 6), r.bottom() - 134 + i as i32 / 3 * 34, w, 28), ["Mute", "Night light", "Screenshot", "Wi-Fi", "Looks", "Settings"][i])).collect()
+        std::array::from_fn(|i| (Rect::new(r.x + 12 + i as i32 % 3 * (w + 6), r.bottom() - 134 + i as i32 / 3 * 34, w, 28), ["Mute", "Night light", "Screenshot", "Wi-Fi", "Looks", "Settings"][i]))
     }
 
     fn pop_moved(&mut self, x: i32, y: i32) {
-        if modern() && matches!(self.pop, Some(Pop::Launcher(_) | Pop::Overview(_) | Pop::Quick)) {
-            return self.hurt_pop();
-        }
         let (grid, tile) = (self.launcher_grid(), self.tile());
         let n = if let Some(Pop::Launcher(l)) = &self.pop { self.found(l).len() } else { 0 };
         let again = match &mut self.pop {
@@ -513,29 +452,10 @@ impl Desk {
             }
             let hit = self.rail().into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h);
             // A second click on what opened it only closes it.
-            let same = matches!((&self.pop, hit), (Some(Pop::Launcher(_)), Some(Hit::Programs | Hit::Search)) | (Some(Pop::Overview(_)), Some(Hit::Tasks)) | (Some(Pop::Quick), Some(Hit::Messages)) | (Some(Pop::Quick), Some(Hit::Status)) | (Some(Pop::Calendar(_)), Some(Hit::Clock)));
+            let same = matches!((&self.pop, hit), (Some(Pop::Launcher(_)), Some(Hit::Programs)) | (Some(Pop::Quick), Some(Hit::Status)) | (Some(Pop::Calendar(_)), Some(Hit::Clock)));
             self.end_pop();
             return same;
         }
-        if modern() {
-            match &self.pop {
-                Some(Pop::Launcher(_)) => {
-                    self.m_start_pressed(x, y, b);
-                    return true;
-                }
-                Some(Pop::Overview(_)) => {
-                    self.m_view_pressed(x, y);
-                    return true;
-                }
-                Some(Pop::Quick) if Desk::m_clear(r).contains(x, y) => {
-                    self.past.clear();
-                    self.hurt_pop();
-                    return true;
-                }
-                _ => {}
-            }
-        }
-        let (buttons, bar) = (self.quick_buttons(r), self.volume_bar(r));
         if matches!(self.pop, Some(Pop::Launcher(_))) && r.bottom() - 64 - self.me_box().y > 92 && self.me_box().contains(x, y) {
             self.end_pop();
             self.start("Settings:Face");
@@ -552,7 +472,7 @@ impl Desk {
                 if x < g.x {
                     let i = (y - r.y - 46).div_euclid(30);
                     if (0..CATEGORIES.len() as i32).contains(&i) {
-                        *l = Launcher { cat: i as usize, query: String::new(), sel: 0, top: 0, moved: false };
+                        *l = Launcher { cat: i as usize, query: String::new(), sel: 0, top: 0 };
                         self.hurt_pop();
                     }
                 } else if g.contains(x, y) {
@@ -562,7 +482,7 @@ impl Desk {
                         if let Some(Pop::Launcher(l)) = &self.pop {
                             if let Some(id) = self.found(l).get(i).map(|a| a.id.clone()) {
                                 if b == 3 && !id.starts_with("file:") {
-                                    let pin = if self.pins.contains(&id) { (self.word("Take out of the dock", "Take off the taskbar"), Do::Unpin(id.clone())) } else { (self.word("Keep in the dock", "Keep on the taskbar"), Do::Pin(id.clone())) };
+                                    let pin = if self.pins.contains(&id) { ("Take out of the dock".into(), Do::Unpin(id.clone())) } else { ("Keep in the dock".into(), Do::Pin(id.clone())) };
                                     self.open_menu(vec![("Open".into(), Do::Start(id)), pin], x, y);
                                 } else {
                                     self.end_pop();
@@ -582,21 +502,12 @@ impl Desk {
                 }
             }
             Some(Pop::Quick) => {
-                if let Some(i) = Desk::power_rects(r).iter().position(|q| !modern() && q.contains(x, y)) {
+                if let Some(i) = Desk::power_rects(r).iter().position(|q| q.contains(x, y)) {
                     self.power_button(i);
-                } else if let Some((_, what)) = buttons.into_iter().find(|(q, _)| q.contains(x, y)) {
+                } else if let Some((_, what)) = Desk::quick_buttons(r).into_iter().find(|(q, _)| q.contains(x, y)) {
                     match what {
                         "Mute" => self.volume("mute"),
                         "Night light" => self.act(Do::Night),
-                        "Quiet" => {
-                            let on = self.set_on("quiet");
-                            self.change("quiet", if on { "0" } else { "1" });
-                            self.hurt_pop();
-                        }
-                        "Lock" => {
-                            self.end_pop();
-                            self.lock(None);
-                        }
                         "Screenshot" => {
                             self.end_pop();
                             self.act(Do::Shot);
@@ -606,13 +517,12 @@ impl Desk {
                             self.start(match what { "Looks" => "mb:looks", "Wi-Fi" => "Settings:Wi-Fi", _ => "mb:settings" });
                         }
                     }
-                } else if (bar.y - 10..bar.bottom() + 12).contains(&y) {
+                } else if (r.y + 118..r.y + 154).contains(&y) {
                     self.drag = Some(Drag::Volume);
                     self.volume_at(x);
                 }
             }
             Some(Pop::Calendar(m)) => {
-                let r = if modern() { Rect::new(r.x, r.y + CLOCK_H, r.w, r.h - CLOCK_H) } else { r };
                 if y < r.y + 36 {
                     *m = if x < r.x + 40 { *m - 1 } else if x > r.right() - 40 { *m + 1 } else { 0 };
                     self.hurt_pop();
@@ -632,7 +542,7 @@ impl Desk {
                 *i = (((y - r.y - 8) / 40).max(0) as usize).min(v.len() - 1);
                 self.finish_switch();
             }
-            Some(Pop::Overview(_)) | None => {}
+            None => {}
         }
         true
     }
@@ -651,7 +561,7 @@ impl Desk {
             }
             return self.end_pop();
         }
-        let cols = if modern() { 1 } else { self.launcher_grid().1 as i32 };
+        let cols = self.launcher_grid().1 as i32;
         match &mut self.pop {
             Some(Pop::Launcher(l)) => {
                 let i = l.sel as i32;
@@ -669,7 +579,7 @@ impl Desk {
                     Sym::Tab => {
                         let n = CATEGORIES.len();
                         let cat = (l.cat + if k.mods & SHIFT != 0 { n - 1 } else { 1 }) % n;
-                        *l = Launcher { cat, query: String::new(), sel: 0, top: 0, moved: false };
+                        *l = Launcher { cat, query: String::new(), sel: 0, top: 0 };
                     }
                     Sym::Enter => return self.launcher_start(),
                     Sym::Left => return self.launcher_sel(i - 1),
@@ -917,9 +827,7 @@ impl Desk {
         self.pets.iter().zip(&layers).filter(|(_, z)| **z == usize::MAX).for_each(|(p, _)| p.draw(c, &l));
         self.draw_inside_all(c, &l);
         if let Some(r) = self.pop_rect() {
-            if let Some(Pop::Overview(v)) = &self.pop {
-                self.m_draw_overview(c, &l, v);
-            } else if shadow_box(r, SHADOW).hits(clip) {
+            if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
                 c.shadow(r, corner(r), SHADOW, l.line);
                 let under = c.corners(r, corner(r));
                 self.raised(c, r, &l);
@@ -933,13 +841,11 @@ impl Desk {
             c.shadow(r, corner(r), SHADOW, l.line);
             let under = c.corners(r, corner(r));
             self.raised(c, r, &l);
-            if !modern() {
-                c.fill(Rect::new(r.x + 2, r.y + 2, 5, r.h - 4), l.accent);
-            }
+            c.fill(Rect::new(r.x + 2, r.y + 2, 5, r.h - 4), l.accent);
             c.cut(&under, rim(&l));
-            c.text(r.x + 17, r.y + 8, &n.title, if modern() { l.text } else { l.accent });
+            c.text(r.x + 17, r.y + 8, &n.title, l.accent);
             for (i, t) in n.lines.iter().enumerate() {
-                c.text(r.x + 17, r.y + 28 + 17 * i as i32, t, if modern() { mix(l.text, l.panel, 60) } else { l.text });
+                c.text(r.x + 17, r.y + 28 + 17 * i as i32, t, l.text);
             }
             if let Some((t, _)) = &n.act {
                 button(c, Rect::new(r.x + 17, r.bottom() - 37, text_width(t) + 28, 27), t, &l, true);
@@ -975,12 +881,7 @@ impl Desk {
             for (n, t) in name_lines(&k.name, r.w - 6).iter().enumerate() {
                 let w = text_width(t);
                 let (x, y) = (r.x + (r.w - w) / 2, r.y + 38 + 17 * n as i32);
-                if !on && modern() {
-                    // (a soft shadow, to be read on every wallpaper)
-                    for (dx, dy) in [(1, 1), (0, 1), (1, 0), (1, 2), (-1, 0), (0, -1)] {
-                        c.text(x + dx, y + dy, t, mix(0x0b0d10, l.sky[0], 90));
-                    }
-                } else if !on {
+                if !on {
                     c.fill(Rect::new(x - 3, y, w + 6, 17), l.line);
                 }
                 c.text(x, y, t, if on { l.on_accent } else { 0xffffff });
@@ -998,7 +899,7 @@ impl Desk {
             if r.bottom() > a.bottom() - 10 {
                 break;
             }
-            if shadow_box(r, SHADOW).hits(c.clip()) {
+            if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(c.clip()) {
                 c.shadow(r, corner(r), SHADOW, l.line);
                 self.raised(c, r, l);
                 c.text(r.x + 14, r.y + 7, title, l.accent);
@@ -1011,9 +912,6 @@ impl Desk {
     }
 
     fn draw_rail(&self, c: &mut Canvas, l: &Look) {
-        if modern() {
-            return self.m_draw_rail(c, l);
-        }
         let b = self.rail_box();
         c.fill(b, l.panel);
         // a light and a dark line towards the windows
@@ -1092,7 +990,6 @@ impl Desk {
                     let s = if self.set_on("seconds") { format!("{:02} s", t.sec) } else { format!("{} {}", &DAYS[t.weekday.clamp(0, 6) as usize][..2], t.day) };
                     c.text_center(Rect::new(r.x, r.bottom() - if up { 24 } else { 20 }, r.w, 16), &s, l.dim);
                 }
-                Hit::Search | Hit::Tasks | Hit::Messages | Hit::Desktop => {}
             }
         }
     }
@@ -1134,9 +1031,6 @@ impl Desk {
     fn draw_tip(&self, c: &mut Canvas, l: &Look) {
         if let Some((id, p)) = self.hover_part {
             let Some(w) = self.windows.iter().find(|w| w.id == id) else { return };
-            if modern() {
-                return; // (their signs are known)
-            }
             let t = match p { Part::Close => "Close", Part::Max if w.restore.is_some() => "As large as before", Part::Max => "As large as the screen", Part::Min => "Put away (it stays in the dock)", _ => return };
             let n = text_width(t) + 18;
             let b = Rect::new((w.rect.right() - n - 4).max(0), w.rect.y + FRAME.1 + 4, n, 24);
@@ -1148,11 +1042,6 @@ impl Desk {
         let Some((r, _)) = self.rail().into_iter().find(|(_, h)| h == hit) else { return };
         let (t, more) = match hit {
             Hit::Programs => ("Programs".to_string(), "Everything this computer can do".to_string()),
-            Hit::Search if self.search_wide() => return,
-            Hit::Search => ("Search".into(), "Programs, files, settings and help".into()),
-            Hit::Tasks => ("All windows".into(), "And your other desktops (logo key + Tab)".into()),
-            Hit::Messages => ("Messages".into(), match self.news { 0 => "Nothing new".into(), 1 => "One new message".into(), n => format!("{} new messages", n) }),
-            Hit::Desktop => ("Show the desktop".into(), String::new()),
             Hit::App(a) => match self.app(a) {
                 Some(k) => (k.name.clone(), k.help.clone()),
                 None => (self.windows.iter().find(|w| w.app == *a).map(|w| w.title.clone()).unwrap_or(a.clone()), String::new()),
@@ -1176,8 +1065,6 @@ impl Desk {
 
     fn draw_pop(&self, c: &mut Canvas, r: Rect, l: &Look) {
         match &self.pop {
-            Some(Pop::Launcher(p)) if modern() => self.m_draw_start(c, r, p, l),
-            Some(Pop::Quick) if modern() => self.m_draw_side(c, r, l),
             Some(Pop::Launcher(p)) => self.draw_launcher(c, r, p, l),
             Some(Pop::Menu(m)) => {
                 for (i, (t, _)) in m.items.iter().enumerate() {
@@ -1205,7 +1092,7 @@ impl Desk {
                 if !up.is_empty() {
                     c.text(r.right() - 14 - text_width("Update ready"), r.y + 98, "Update ready", l.accent);
                 }
-                for (q, t) in self.quick_buttons(r) {
+                for (q, t) in Desk::quick_buttons(r) {
                     button(c, q, t, l, (t == "Night light" && self.warm > 0) || (t == "Mute" && !vol.is_empty() && v.is_none()));
                 }
                 c.fill(Rect::new(r.x + 12, r.bottom() - 56, r.w - 24, 1), mix(l.panel, l.dim, 80));
@@ -1215,14 +1102,6 @@ impl Desk {
             }
             Some(Pop::Calendar(m)) => {
                 let t = sys::now();
-                let r = if modern() {
-                    c.text_big(r.x + 16, r.y + 14, &clock_text(&t, true), l.text, 2);
-                    c.text(r.x + 16, r.y + 50, &format!("{}, {} {} {}", DAYS[t.weekday.clamp(0, 6) as usize], t.day, MONTHS[t.month.clamp(0, 11) as usize], t.year + 1900), l.accent);
-                    c.fill(Rect::new(r.x + 14, r.y + CLOCK_H - 8, r.w - 28, 1), mix(l.panel, l.text, 36));
-                    Rect::new(r.x, r.y + CLOCK_H, r.w, r.h - CLOCK_H)
-                } else {
-                    r
-                };
                 let n = (t.year + 1900) * 12 + t.month + m;
                 let (year, month) = (n.div_euclid(12), n.rem_euclid(12));
                 c.text_center(Rect::new(r.x, r.y + 10, r.w, 16), &format!("{} {}", MONTHS[month as usize], year), l.text);
@@ -1265,7 +1144,7 @@ impl Desk {
                     c.text_fit(q.x + 48, q.y + 11, q.w - 60, &w.title, if i == *on { l.on_accent } else { l.text });
                 }
             }
-            Some(Pop::Overview(_)) | None => {}
+            None => {}
         }
     }
 
@@ -1549,30 +1428,13 @@ mod tests {
 
     #[test]
     fn everything_open_draws_on_every_screen() {
-        everything_open(&[(640, 400, ""), (800, 600, ""), (1920, 1080, "")]);
-    }
-
-    #[test]
-    fn everything_open_draws_modern() {
-        everything_open(&[(640, 400, "bottom"), (1280, 800, "bottom"), (900, 600, "left"), (800, 600, "right"), (1024, 700, "top")]);
-    }
-
-    fn everything_open(sizes: &[(i32, i32, &str)]) {
-        for &(w, h, side) in sizes {
+        for (w, h) in [(640, 400), (800, 600), (1920, 1080)] {
             let (mut d, _one) = desk(w, h);
-            if !side.is_empty() {
-                d.change("style", "modern");
-                d.change("dock", side);
-            }
             for a in natives::TABLE.lines().map(|l| l.split('|').next().unwrap()) {
                 d.start(a);
                 d.compose();
-                if d.windows.len() > 9 && !side.is_empty() {
-                    let first = d.windows[0].id;
-                    d.close(first);
-                }
             }
-            for p in [Hit::Programs, Hit::Status, Hit::Clock].into_iter().chain([Hit::Search, Hit::Tasks, Hit::Messages].into_iter().filter(|_| modern())) {
+            for p in [Hit::Programs, Hit::Status, Hit::Clock] {
                 let r = d.rail().into_iter().find(|(_, q)| *q == p).unwrap().0;
                 click(&mut d, r.x + 9, r.y + 9, 1);
                 assert!(d.pop.is_some(), "{:?}", p);
@@ -1663,7 +1525,7 @@ mod tests {
     fn the_first_page_of_programs_and_the_search() {
         let (mut d, _one) = desk(1280, 800);
         d.toggle_launcher();
-        let l = |q: &str, cat: usize| Launcher { cat, query: q.into(), sel: 0, top: 0, moved: false };
+        let l = |q: &str, cat: usize| Launcher { cat, query: q.into(), sel: 0, top: 0 };
         let names = |d: &Desk, q: &str| d.found(&l(q, 0)).iter().map(|a| a.name.clone()).collect::<Vec<_>>();
         assert!(d.found(&l("", 0)).len() >= 12);
         d.extra = vec![App { id: "Settings:Wi-Fi".into(), cat: "setting".into(), name: "Wi-Fi".into(), help: "Connect".into(), sign: String::new(), size: "M".into() }];
@@ -1841,12 +1703,11 @@ mod tests {
 
     /// Somebody who clicks and types without looking: nothing may break.
     /// (One test for each size of screen, so that they can run side by side.)
-    fn anything(round: u64, w: i32, h: i32, style: &str) {
+    fn anything(round: u64, w: i32, h: i32) {
         let (mut d, _one) = desk(w, h);
-        d.change("style", style);
         let ids: Vec<&str> = natives::TABLE.lines().map(|l| l.split('|').next().unwrap()).filter(|i| !matches!(*i, "mb:browser" | "mb:recorder" | "mb:shop")).collect();
         let pages: Vec<String> = tune::TABS.iter().map(|t| format!("Settings:{}", t.id)).chain(["Looks", "Wallpaper", "Screen", "Saver", "Pet", "Face"].map(|p| format!("Settings:{}", p))).collect();
-        let keys = ["a", "n", "1", "5", "space", "enter", "esc", "tab", "up", "down", "left", "right", "backspace", "delete", "pageup", "pagedown", "home", "end", "f1", "f2", "ctrl+a", "ctrl+z", "ctrl+c", "ctrl+v", "super+left", "super+up", "super+down", "super+d", "alt+tab", "super+2", "super+1", "ctrl+s", "ü", "super", "super+tab", "super+a", "c", "p"];
+        let keys = ["a", "n", "1", "5", "space", "enter", "esc", "tab", "up", "down", "left", "right", "backspace", "delete", "pageup", "pagedown", "home", "end", "f1", "f2", "ctrl+a", "ctrl+z", "ctrl+c", "ctrl+v", "super+left", "super+up", "super+down", "super+d", "alt+tab", "super+2", "super+1", "ctrl+s", "ü"];
         let mut dice = crate::games::Dice::with(round * 977 + 5);
         for i in 0..ids.len() + pages.len() {
             if let Some(id) = ids.get(i) { d.start(id) } else { d.start(&pages[i - ids.len()]) }
@@ -1903,22 +1764,22 @@ mod tests {
 
     #[test]
     fn anything_can_be_clicked_and_typed_medium() {
-        anything(0, 1280, 800, "classic");
+        anything(0, 1280, 800);
     }
 
     #[test]
     fn anything_can_be_clicked_and_typed_small() {
-        anything(1, 800, 600, "classic");
+        anything(1, 800, 600);
     }
 
     #[test]
     fn anything_can_be_clicked_and_typed_tiny() {
-        anything(2, 640, 400, "classic");
+        anything(2, 640, 400);
     }
 
     #[test]
     fn anything_can_be_clicked_and_typed_large() {
-        anything(3, 1920, 1080, "classic");
+        anything(3, 1920, 1080);
     }
 
     #[test]
@@ -1970,95 +1831,5 @@ mod tests {
         d.input(Input::Move(400, 300));
         d.render(|_, _| {});
         assert!(d.canvas.px == clean);
-    }
-
-    #[test]
-    fn anything_can_be_clicked_and_typed_modern() {
-        anything(5, 1280, 800, "modern");
-    }
-
-    #[test]
-    fn anything_can_be_clicked_and_typed_modern_small() {
-        anything(6, 700, 460, "modern");
-    }
-
-    #[test]
-    fn every_style_keeps_its_own() {
-        let (mut d, _one) = desk(1280, 800);
-        d.change("look", "mint");
-        d.change("dock", "top");
-        d.change("style", "modern");
-        assert!(modern() && d.look.id == "light" && d.side == Side::Bottom && d.work() == Rect::new(0, 0, 1280, 760));
-        d.change("look", "dark");
-        d.start("mb:files");
-        d.compose();
-        d.change("style", "classic");
-        assert!(!modern() && d.look.id == "mint" && d.side == Side::Top);
-        d.compose();
-        d.change("style", "modern");
-        assert_eq!(d.look.id, "dark");
-        // whoever knew the old one is told once, somebody new is not
-        for (known, told) in [("", 0), ("1", 1), ("1", 0)] {
-            d.settings.unset("style");
-            d.settings.unset("welcomed");
-            if told == 1 || known.is_empty() {
-                d.settings.unset("style_told");
-            }
-            if !known.is_empty() {
-                d.settings.set("welcomed", known);
-            }
-            crate::gfx::set_modern(true);
-            d.notes.clear();
-            d.greet();
-            assert_eq!(d.notes.iter().filter(|n| n.title.contains("new style")).count(), told, "{:?}", known);
-        }
-    }
-
-    #[test]
-    fn the_start_menu_lists_searches_and_has_tiles() {
-        let (mut d, _one) = desk(1280, 800);
-        d.change("style", "modern");
-        let place = |d: &Desk, s: &Spot| d.m_spots().into_iter().find(|p| p.1 == *s).map(|p| (p.0.x + 5, p.0.y + 5)).unwrap_or_else(|| panic!("{:?}", s));
-        key(&mut d, "super");
-        d.input(Input::Released(Sym::Super));
-        d.compose();
-        // the letters are in order, and a program is under its own
-        let heads: Vec<String> = { let Some(Pop::Launcher(p)) = &d.pop else { panic!() }; d.m_rows(&d.found(p)).into_iter().filter_map(|s| if let Spot::Head(h) = s { Some(h) } else { None }).collect() };
-        let mut sorted = heads.clone();
-        sorted.sort();
-        assert!(heads.len() > 8 && heads == sorted, "{:?}", heads);
-        let (x, y) = place(&d, &Spot::Tile("mb:edit".into()));
-        click(&mut d, x, y, 1);
-        assert_eq!(d.windows.last().unwrap().app, "mb:edit");
-        // search, and put it on the tiles
-        key(&mut d, "super");
-        d.input(Input::Released(Sym::Super));
-        for c in "journ".chars() {
-            key(&mut d, &c.to_string());
-        }
-        d.compose();
-        let (x, y) = place(&d, &Spot::Tiled);
-        assert!(!d.has_tile("mb:journal"));
-        click(&mut d, x, y, 1);
-        assert!(d.has_tile("mb:journal"));
-        key(&mut d, "enter");
-        assert_eq!(d.windows.last().unwrap().app, "mb:journal");
-        // all windows at once: click the other one
-        key(&mut d, "super+tab");
-        d.compose();
-        let first = d.windows[0].id;
-        let (r, _) = d.m_views().into_iter().find(|v| v.1 == View::Win(first)).unwrap();
-        click(&mut d, r.x + 9, r.y + 40, 1);
-        assert_eq!((d.focus, d.pop.is_none()), (Some(first), true));
-        // what was said is kept, and can be cleared away
-        (d.past, d.news) = (vec![], 0);
-        d.note("Hello", "Something was said", 5);
-        assert_eq!((d.past.len(), d.news), (1, 1));
-        key(&mut d, "super+a");
-        d.compose();
-        assert_eq!(d.news, 0);
-        let c = Desk::m_clear(d.quick_rect());
-        click(&mut d, c.x + 9, c.y + 9, 1);
-        assert!(d.past.is_empty());
     }
 }

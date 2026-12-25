@@ -322,17 +322,11 @@ written in Rust without other libraries (`megabyte/`), with a pixel font of its
 own. It draws on the framebuffer or through the graphics driver (KMS) and needs
 no X or Wayland (but can run on X).
 
-- **Two styles** (Looks > Desktop, or the first look around), changed at any time: *Modern*
-  (`megabyte/src/modern.rs`; usual): flat and square, a taskbar with a search box, a start menu
-  with a list and tiles, all windows at once (Super+Tab), messages and switches in a panel at the
-  side (Super+A). *Classic*: the dock, stepped corners and pictures of large pixels. Each keeps its
-  own colours, wallpaper and side of the screen.
 - **On an X server, too** (`megabyte/src/xseat.rs`): `megabyte --x` is a window on another desktop
   (F11 fills the screen; `--x 1280x800`, `--x full`), or a session of its own where nobody else looks
   after the windows (`/usr/share/xsessions/megabyte.desktop` for login managers). `megabyte` in a
   terminal does the same. X programs keep their own small X server there as well.
-- **The noX edition** (`./build.sh --nox`): the classic style at first, and a desktop that only runs on
-  the computer's own screen, never on an X server. X programs open in its windows all the same.
+- **The noX edition** (`./build.sh --nox`): a desktop that only runs on the computer's own screen, never on an X server. X programs open in its windows all the same.
 - **The icons of installed programs** (`megabyte/src/appicon.rs`): PNG, XPM and SVG (`vector.rs`) from
   the icon folders, and what an X window says about its icon.
 - **Programs with windows of their own:** Files, Editor, Spreadsheet (CSV, SC,

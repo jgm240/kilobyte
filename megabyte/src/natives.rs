@@ -1,6 +1,6 @@
 //! The desktop's own programs, drawn with pixels: Files, the picture viewer,
 //! Pixel Paint, the system monitor, Looks and About.
-use crate::gfx::{Canvas, Color, corner, fit, mix, modern, Rect, text_width, wrap};
+use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
 use crate::apps;
 use crate::easy;
 use crate::form::Form;
@@ -8,7 +8,7 @@ use crate::games;
 use crate::icons;
 use crate::keys::{Key, Sym, CTRL};
 use crate::office;
-use crate::look::{home, kilobyte_setting, wallpaper, Look, Settings, ACCENTS, looks, WALLPAPERS};
+use crate::look::{home, kilobyte_setting, wallpaper, Look, Settings, ACCENTS, LOOKS, WALLPAPERS};
 use crate::more;
 use crate::play;
 use crate::png;
@@ -360,27 +360,16 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
 
 // --- pieces they share --------------------------------------------------------------
 pub fn button(c: &mut Canvas, r: Rect, label: &str, l: &Look, on: bool) {
-    let (face, ink) = if on { (l.accent, l.on_accent) } else { (mix(l.panel, l.text, if modern() { 26 } else { 30 }), l.text) };
-    if modern() {
-        // (flat: no outline, but in high contrast)
-        c.chip(r, if l.id == "contrast" { l.text } else { face });
-        c.chip_in(r, 1, face);
-        return c.text_center(r, label, ink);
-    }
+    let (face, ink) = if on { (l.accent, l.on_accent) } else { (mix(l.panel, l.text, 30), l.text) };
     c.chip(r, if on { mix(face, l.line, 40) } else { mix(l.panel, l.text, 62) });
     c.chip_in(r, 1, face);
     c.text_center(r, label, ink);
 }
 pub fn well(c: &mut Canvas, r: Rect, l: &Look) {
-    c.chip(r, mix(l.well, l.text, if modern() { 90 } else { 50 }));
+    c.chip(r, mix(l.well, l.text, 50));
     c.chip_in(r, 1, l.well);
 }
 pub fn meter(c: &mut Canvas, r: Rect, part: i32, of: i32, l: &Look) {
-    if modern() {
-        let x = part.clamp(0, of) * r.w / of.max(1);
-        c.fill(r, mix(l.panel, l.text, 40));
-        return c.fill(Rect::new(r.x, r.y, x, r.h), l.accent);
-    }
     well(c, r, l);
     let i = r.inset(4);
     let n = i.w / 6;
@@ -1492,8 +1481,7 @@ struct Looks {
 
 /// A row of choices: the setting, what it says, and each value with its name.
 type Choice = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
-const CHOICES: [Choice; 9] = [
-    ("style", "Style", &[("modern", "Modern"), ("classic", "Classic")]),
+const CHOICES: [Choice; 8] = [
     ("dock", "Dock", &[("left", "Left"), ("top", "Top"), ("right", "Right"), ("bottom", "Bottom")]),
     ("corners", "Corners", &[("0", "Square"), ("2", "Small"), ("6", "Soft"), ("10", "Round"), ("14", "Rounder")]),
     ("pointer", "Pointer size", &[("1", "Small"), ("2", "Medium"), ("3", "Large"), ("4", "Larger"), ("5", "Huge")]),
@@ -1510,7 +1498,7 @@ const FIELD: Rect = Rect { x: 16, y: 332, w: 608, h: 96 };
 
 impl Looks {
     fn new(s: &Settings) -> Looks {
-        let names = [("style", "modern"), ("look", "dusk"), ("accent", ""), ("wallpaper", "hills"), ("picture", ""), ("dock", "left"), ("corners", "6"), ("pointer", "1"), ("speed", "1"), ("scale", "0"), ("detail", "pixels"), ("night", "0"), ("desk_icons", "1"), ("cat", "0"), ("saver", ""), ("saver_minutes", ""), ("saver_lock", "")];
+        let names = [("look", "dusk"), ("accent", ""), ("wallpaper", "hills"), ("picture", ""), ("dock", "left"), ("corners", "6"), ("pointer", "1"), ("speed", "1"), ("scale", "0"), ("detail", "pixels"), ("night", "0"), ("desk_icons", "1"), ("cat", "0"), ("saver", ""), ("saver_minutes", ""), ("saver_lock", "")];
         let mut v: HashMap<&'static str, String> = names.into_iter().map(|(k, d)| (k, s.get(k, d))).collect();
         // (until something is chosen here, what Kilobyte's settings say counts)
         for (k, old, usual) in [("saver", "saver-mode", "random"), ("saver_minutes", "saver-minutes", "5")] {
@@ -1539,7 +1527,7 @@ impl Looks {
         if i == 0 { Rect::new(16, 260, 130, 28) } else { Rect::new(156 + (i - 1) * 38, 260, 32, 28) }
     }
     fn thumb(i: i32) -> Rect {
-        Rect::new(16 + i % 7 * 88, 56 + i / 7 * 88, 82, 62)
+        Rect::new(16 + i % 6 * 102, 56 + i / 6 * 88, 96, 62)
     }
     fn detail(i: i32) -> Rect {
         Rect::new(150 + i * 152, 414, 146, 28)
@@ -1556,7 +1544,7 @@ impl Looks {
         Rect::new(298, 62, 320, 200)
     }
     fn choice(row: i32, i: i32) -> Rect {
-        Rect::new(170 + i * 92, 58 + row * 46, 88, 30)
+        Rect::new(170 + i * 92, 60 + row * 50, 88, 30)
     }
     fn pick(&mut self, x: i32, y: i32) {
         let (x, y) = ((x - FIELD.x).clamp(0, FIELD.w - 1) / 16, (y - FIELD.y).clamp(0, FIELD.h - 1) / 16);
@@ -1571,11 +1559,6 @@ impl Native for Looks {
     fn size(&self) -> (i32, i32) {
         (640, 480)
     }
-    fn menu(&mut self, page: &str) {
-        if page == "desktop" {
-            self.tab = 2;
-        }
-    }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
         for (i, t) in TABS.iter().enumerate() {
@@ -1585,7 +1568,7 @@ impl Native for Looks {
         match self.tab {
             0 => {
                 c.text(r.x + 16, r.y + 60, "Colours", l.text);
-                for (i, k) in looks().iter().enumerate() {
+                for (i, k) in LOOKS.iter().enumerate() {
                     let q = Looks::swatch(i as i32).shift(r.x, r.y);
                     c.chip(q, if k.id == self.s["look"] { l.accent } else { l.line });
                     let k2 = c.corners(q, corner(q));
@@ -1677,7 +1660,7 @@ impl Native for Looks {
             }
             _ => {
                 for (row, (k, label, v)) in CHOICES.iter().enumerate() {
-                    c.text(r.x + 16, r.y + 65 + 46 * row as i32, &crate::look::said(label), l.text);
+                    c.text(r.x + 16, r.y + 67 + 50 * row as i32, label, l.text);
                     for (i, (id, name)) in v.iter().enumerate() {
                         button(c, Looks::choice(row as i32, i as i32).shift(r.x, r.y), name, l, *id == self.s[k]);
                     }
@@ -1704,8 +1687,8 @@ impl Native for Looks {
                 }
                 match self.tab {
                     0 => {
-                        if let Some(i) = (0..looks().len()).find(|i| Looks::swatch(*i as i32).contains(x, y)) {
-                            self.set("look", looks()[i].id.into());
+                        if let Some(i) = (0..LOOKS.len()).find(|i| Looks::swatch(*i as i32).contains(x, y)) {
+                            self.set("look", LOOKS[i].id.into());
                         }
                         match (0..=ACCENTS.len()).find(|i| Looks::accent(*i as i32).contains(x, y)) {
                             Some(0) => self.set("accent", String::new()),
@@ -1882,7 +1865,7 @@ mod tests {
             let mut n = make(id, None, &Settings::load()).unwrap();
             for (w, h) in [n.size(), (120, 60), (1, 1), (1500, 900)] {
                 let mut c = Canvas::new(w, h);
-                n.draw(&mut c, Rect::new(0, 0, w, h), &crate::look::LOOKS[0]);
+                n.draw(&mut c, Rect::new(0, 0, w, h), &LOOKS[0]);
                 for m in [Mouse::Down(1), Mouse::Move, Mouse::Up(1), Mouse::Wheel(3)] {
                     n.mouse(m, w / 2, h / 2, Rect::new(0, 0, w, h));
                 }

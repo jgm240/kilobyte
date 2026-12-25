@@ -182,7 +182,6 @@ fn on_x(how: How) -> i32 {
     let Ok(signals) = sys::catch(&[sys::SIGTERM, sys::SIGHUP, sys::SIGINT]) else { return NOT_HERE };
     let (w, h) = seat.screen.size();
     let mut desk = Desk::new(w, h, socket_path());
-    desk.on_x = true;
     desk.set_scale(seat.screen.scale);
     desk.greet();
     desk.at_start();

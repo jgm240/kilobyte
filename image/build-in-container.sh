@@ -78,7 +78,7 @@ if [ -n "$MAC" ]; then
 fi
 # Megabyte (MEGA=1): the same system with the desktop of ../megabyte.
 MEGA=${MEGA:-}
-# Its noX edition (NOX=1): the classic desktop, never on an X server.
+# Its noX edition (NOX=1): the desktop never runs on an X server.
 NOX=${NOX:-}
 COMPONENTS="main${MAC:+ non-free} non-free-firmware"
 RPI_MIRROR=http://archive.raspberrypi.com/debian
@@ -391,10 +391,9 @@ stage_rootfs() {
     else rm -f "$r/etc/kilobyte/variant"; fi
     # (for Kilobyte Update: the package list of the Macs, not the Raspberry Pi's)
     if [ -n "$APPLE" ]; then : > "$r/etc/kilobyte/apple"; fi
-    # (megabyte/src/look.rs, boot-style and Kilobyte Update look for this)
+    # (megabyte/src/look.rs and Kilobyte Update look for this)
     if [ -n "$NOX" ]; then
         : > "$r/etc/kilobyte/nox"
-        echo classic > "$r/etc/kilobyte/splash"
     fi
     [ -n "$MEGA" ] && [ -z "$NOX" ] || rm -rf "$r/usr/share/xsessions"
     cp /src/image/customize.sh "$r/tmp/customize.sh"
@@ -428,7 +427,7 @@ stage_squash() {
 }
 
 # The theme of the boot menu.
-grub_theme() { echo "/src/rootfs/usr/share/kilobyte/grub${MEGA:+-megabyte}${NOX:+-classic}"; }
+grub_theme() { echo "/src/rootfs/usr/share/kilobyte/grub${MEGA:+-megabyte}"; }
 
 # The boot menu; the Mac version's has more (image/grub-mac.cfg).
 grub_cfg() {

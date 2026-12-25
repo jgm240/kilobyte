@@ -140,27 +140,9 @@ impl Canvas {
         self.fill(Rect::new(r.x, r.y + n, n, r.h - 2 * n), c);
         self.fill(Rect::new(r.right() - n, r.y + n, n, r.h - 2 * n), c);
     }
-    /// A filled box with its corners stepped off, two pixels at a time (in the
-    /// modern style: smooth).
+    /// A filled box with its corners stepped off, two pixels at a time.
     pub fn round(&mut self, r: Rect, rad: i32, c: Color) {
         let rad = rad.min(r.w / 2).min(r.h / 2).max(0);
-        if modern() && rad > 1 {
-            for y in 0..rad {
-                for x in 0..rad {
-                    let a = arc(rad, x, y);
-                    for (px, py) in [(r.x + x, r.y + y), (r.right() - 1 - x, r.y + y), (r.x + x, r.bottom() - 1 - y), (r.right() - 1 - x, r.bottom() - 1 - y)] {
-                        if a > 0 && self.clip.contains(px, py) {
-                            let i = (py * self.w + px) as usize;
-                            self.px[i] = mix(self.px[i], c, a);
-                        }
-                    }
-                }
-            }
-            self.fill(Rect::new(r.x + rad, r.y, r.w - 2 * rad, rad), c);
-            self.fill(Rect::new(r.x + rad, r.bottom() - rad, r.w - 2 * rad, rad), c);
-            self.fill(Rect::new(r.x, r.y + rad, r.w, r.h - 2 * rad), c);
-            return;
-        }
         for d in (0..rad).step_by(2) {
             let (x, n) = (step(rad, d), 2.min(rad - d));
             self.fill(Rect::new(r.x + x, r.y + d, r.w - 2 * x, n), c);
@@ -185,9 +167,6 @@ impl Canvas {
         if !SHADOWS.load(Relaxed) {
             return;
         }
-        if modern() {
-            return self.soft_shadow(r);
-        }
         let s = r.shift(by, by);
         let side = |b: Rect, y: i32| {
             let d = (y - b.y).min(b.bottom() - 1 - y);
@@ -205,30 +184,6 @@ impl Canvas {
             }
         }
     }
-    /// A soft one all around, a little lower than the box.
-    fn soft_shadow(&mut self, r: Rect) {
-        let v = shadow_box(r, 0).and(self.clip);
-        let s = Rect::new(r.x + 2, r.y + 4, r.w - 4, r.h - 2);
-        for y in v.y..v.bottom() {
-            let dy = (s.y - y).max(y - s.bottom() + 1).max(0);
-            let inside = y >= r.y && y < r.bottom();
-            let mut x = v.x;
-            while x < v.right() {
-                if inside && x >= r.x && x < r.right() {
-                    x = r.right();
-                    continue;
-                }
-                let dx = (s.x - x).max(x - s.right() + 1).max(0);
-                let d = (((dx * dx + dy * dy) as f32).sqrt() * 16.0) as i32;
-                let k = (12 * 16 - d).max(0);
-                if k > 0 {
-                    let i = (y * self.w + x) as usize;
-                    self.px[i] = mix(self.px[i], 0, (k * k * 58 / (192 * 192)) as u32);
-                }
-                x += 1;
-            }
-        }
-    }
     /// What is under the corners, to put it back when square things were drawn
     /// over them.
     pub fn corners(&self, r: Rect, rad: i32) -> Corners {
@@ -243,14 +198,6 @@ impl Canvas {
             let (q, i) = (k.at[i / n], (i % n) as i32);
             let (x, y) = (q.x + i % rad, q.y + i / rad);
             let (dx, dy) = ((x - r.x).min(r.right() - 1 - x), (y - r.y).min(r.bottom() - 1 - y));
-            if modern() {
-                let (out, inner) = (arc(rad, dx, dy), if dx < 1 || dy < 1 { 0 } else { arc(rad - 1, dx - 1, dy - 1) });
-                if out < 256 || inner < 256 {
-                    let had = mix(line, self.get(x, y), inner);
-                    self.put(x, y, mix(*p, had, out));
-                }
-                continue;
-            }
             if dx < step(rad, dy) {
                 self.put(x, y, *p);
             } else if dx < 1 || dy < 1 || dx - 1 < step(rad - 1, dy - 1) {
@@ -377,39 +324,6 @@ pub struct Corners {
     at: [Rect; 4],
 }
 
-// --- the two styles ------------------------------------------------------------------
-#[cfg(not(test))]
-static MODERN: AtomicBool = AtomicBool::new(true);
-#[cfg(test)]
-thread_local!(static MODERN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
-
-/// The modern style: flat and square. (Otherwise the classic one, with stepped
-/// corners and hard shadows.)
-pub fn modern() -> bool {
-    #[cfg(not(test))]
-    return MODERN.load(Relaxed);
-    #[cfg(test)]
-    return MODERN.with(|m| m.get());
-}
-pub fn set_modern(on: bool) {
-    #[cfg(not(test))]
-    MODERN.store(on, Relaxed);
-    #[cfg(test)]
-    MODERN.with(|m| m.set(on));
-}
-/// A box with its shadow.
-pub fn shadow_box(r: Rect, by: i32) -> Rect {
-    if modern() { Rect::new(r.x - 11, r.y - 9, r.w + 22, r.h + 24) } else { Rect::new(r.x, r.y, r.w + by, r.h + by) }
-}
-/// How much of a pixel belongs to a round corner, of 256.
-fn arc(rad: i32, x: i32, y: i32) -> u32 {
-    if x >= rad || y >= rad {
-        return 256;
-    }
-    let (dx, dy) = (rad as f32 - x as f32 - 0.5, rad as f32 - y as f32 - 0.5);
-    ((rad as f32 - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0) * 256.0) as u32
-}
-
 static SHADOWS: AtomicBool = AtomicBool::new(true);
 pub fn set_shadows(on: bool) {
     SHADOWS.store(on, Relaxed);
@@ -513,27 +427,6 @@ mod tests {
         c.blit(&[1, 2, 3, 4], 2, 2, -1, 19);
         assert_eq!(c.get(0, 19), 2);
         c.stretch(&[1, 2, 3, 4], 2, 2, Rect::new(-10, -10, 100, 100));
-    }
-
-    #[test]
-    fn soft_shadows_end_wherever_one_looks() {
-        set_modern(true);
-        let r = Rect::new(20, 20, 30, 20);
-        let mut all = Canvas::new(80, 70);
-        all.px.fill(0xffffff);
-        let mut parts = all.clone();
-        all.shadow(r, 0, 6, 0);
-        // piece by piece it is the same
-        for y in (0..70).step_by(7) {
-            for x in (0..80).step_by(9) {
-                parts.set_clip(Rect::new(x, y, 9, 7));
-                parts.shadow(r, 0, 6, 0);
-            }
-        }
-        assert!(all.px == parts.px && all.get(35, 30) == 0xffffff && all.get(35, 42) != 0xffffff && all.get(2, 2) == 0xffffff);
-        for r in [Rect::new(-50, 5, 10, 10), Rect::new(200, 5, 10, 10), Rect::new(5, 5, 0, 0)] {
-            parts.shadow(r, 0, 6, 0);
-        }
     }
 
     #[test]

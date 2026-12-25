@@ -296,9 +296,9 @@ impl Seat {
 fn logo_icon() -> Vec<u32> {
     let n = 48;
     let mut c = crate::gfx::Canvas::new(n, n);
-    let ground = crate::look::MODERN[0].accent;
+    let ground = crate::look::LOOKS[0].panel;
     c.fill(c.all(), ground);
-    crate::icons::logo(&mut c, 7, 9, 5, [0xffffff, 0xffffff]);
+    crate::icons::logo(&mut c, 7, 9, 5, [crate::look::LOOKS[0].accent, crate::look::LOOKS[0].glow]);
     let mut v = vec![n as u32, n as u32];
     v.extend(c.px.iter().map(|p| p | 0xff000000));
     v

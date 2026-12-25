@@ -1,6 +1,6 @@
 //! How the desktop looks: its colours, its wallpapers and its settings
 //! (~/.config/megabyte/settings, KEY=VALUE lines).
-use crate::gfx::{luma, mix, modern, set_modern, Canvas, Color, Rect, BAYER};
+use crate::gfx::{luma, mix, Canvas, Color, Rect, BAYER};
 use crate::term::VGA_COLOURS;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -81,59 +81,8 @@ pub const LOOKS: [Look; 12] = [
     },
 ];
 
-/// The looks of the modern style: calm, with one colour.
-pub const MODERN: [Look; 6] = [
-    Look {
-        id: "light", name: "Light", panel: 0xf3f4f6, well: 0xffffff, line: 0xc3c8d0, edge: 0xffffff, text: 0x1a1c20, dim: 0x646a74,
-        accent: 0x1b6ec2, on_accent: 0xffffff, idle: 0xdde0e5, sky: [0x0b2545, 0x134074, 0x1b6ec2, 0x5fa8e0, 0xd6e9f8], hills: [0x134074, 0x0f3157, 0x0b2545], glow: 0xffffff,
-    },
-    Look {
-        id: "dark", name: "Dark", panel: 0x24272c, well: 0x1a1c20, line: 0x474d56, edge: 0x3a3f47, text: 0xf2f4f7, dim: 0xa2a9b4,
-        accent: 0x4a9eea, on_accent: 0x06121f, idle: 0x343941, sky: [0x07090d, 0x0e1a2b, 0x16365c, 0x2a6cb0, 0x8cc4f2], hills: [0x16365c, 0x0e2440, 0x0a1628], glow: 0xf4f9ff,
-    },
-    Look {
-        id: "graphite", name: "Graphite", panel: 0x303134, well: 0x232427, line: 0x55585e, edge: 0x4a4c50, text: 0xf1f1f2, dim: 0xaeb0b5,
-        accent: 0xc9ccd2, on_accent: 0x17181a, idle: 0x414347, sky: [0x101113, 0x232427, 0x3d3f44, 0x74777e, 0xd0d3d8], hills: [0x3d3f44, 0x2a2b2f, 0x17181a], glow: 0xffffff,
-    },
-    Look {
-        id: "forest", name: "Forest", panel: 0xf2f5f2, well: 0xffffff, line: 0xbfcac2, edge: 0xffffff, text: 0x17201a, dim: 0x5f6b63,
-        accent: 0x1d7a4c, on_accent: 0xffffff, idle: 0xd9e0da, sky: [0x08261a, 0x0f4630, 0x1d7a4c, 0x6cbb8b, 0xddf1e2], hills: [0x0f4630, 0x0b3323, 0x072217], glow: 0xffffff,
-    },
-    Look {
-        id: "plum", name: "Plum", panel: 0xf5f3f6, well: 0xffffff, line: 0xcbc3d1, edge: 0xffffff, text: 0x1f1a24, dim: 0x6c6474,
-        accent: 0x7a3e96, on_accent: 0xffffff, idle: 0xe0dae4, sky: [0x24103a, 0x47205f, 0x7a3e96, 0xba82cf, 0xf0dff6], hills: [0x47205f, 0x35174a, 0x24103a], glow: 0xffffff,
-    },
-    Look {
-        id: "contrast", name: "Contrast", panel: 0x000000, well: 0x000000, line: 0x6a6a6a, edge: 0xffffff, text: 0xffffff, dim: 0xd0d0d0,
-        accent: 0xffe600, on_accent: 0x000000, idle: 0x303030, sky: [0x000000, 0x0a0a0a, 0x141414, 0x222222, 0x3a3a3a], hills: [0x262626, 0x161616, 0x080808], glow: 0xffffff,
-    },
-];
-
-/// Those of the present style.
-pub fn looks() -> &'static [Look] {
-    if modern() { &MODERN } else { &LOOKS }
-}
-
 pub fn look(id: &str) -> Look {
-    *looks().iter().find(|l| l.id == id).unwrap_or(&looks()[0])
-}
-
-/// Words for what is called differently in the modern style.
-pub fn said(t: &str) -> String {
-    if !modern() {
-        return t.to_string();
-    }
-    t.replace("strip at the side of the screen is the dock", "bar at the edge of the screen is the taskbar").replace("dock", "taskbar").replace("Dock", "Taskbar")
-}
-
-/// The colours of the taskbar in the modern style: the ground, what is written
-/// on it, the quieter writing, and what the pointer is on.
-pub fn bar_colours(l: &Look) -> [Color; 4] {
-    if l.id == "contrast" {
-        return [0, 0xffffff, 0xd0d0d0, 0x404040];
-    }
-    let g = mix(0x16181c, l.accent, 14);
-    [g, 0xf4f6f9, 0xb4bac4, mix(g, 0xffffff, 34)]
+    *LOOKS.iter().find(|l| l.id == id).unwrap_or(&LOOKS[0])
 }
 
 /// The look of the settings, with an accent colour of one's own.
@@ -180,18 +129,13 @@ pub fn category_colour(cat: &str) -> Color {
     }
 }
 
-pub const WALLPAPERS: [(&str, &str); 28] = [
-    ("ribbons", "Ribbons"), ("layers", "Layers"), ("calm", "Calm"),
+pub const WALLPAPERS: [(&str, &str); 25] = [
     ("living", "Living valley"),
         ("hills", "Hills"), ("mountains", "Mountains"), ("beach", "Beach"), ("forest", "Forest"), ("meadow", "Meadow"), ("desert", "Desert"),
     ("balloons", "Balloons"), ("sky", "Sky"), ("aurora", "Northern lights"), ("underwater", "Under water"), ("space", "Space"), ("city", "City at night"),
     ("gadgets", "Everything flies"), ("floppies", "Floppy disks"), ("sticks", "Flash drives"), ("drives", "Hard drives"), ("ssds", "SSDs"), ("discs", "Discs"),
     ("cassettes", "Cassettes"), ("circuit", "Circuit"), ("grid", "Neon grid"), ("blocks", "Blocks"), ("weave", "Weave"), ("plain", "Plain"),
 ];
-
-/// Every style remembers these for itself, so that changing the style and back
-/// changes nothing. With what they are at first in the modern one.
-const STYLED: [(&str, &str); 7] = [("look", "light"), ("accent", ""), ("dock", "bottom"), ("corners", "0"), ("wallpaper", "ribbons"), ("picture", ""), ("detail", "fine")];
 
 pub struct Settings {
     values: BTreeMap<String, String>,
@@ -218,8 +162,7 @@ pub fn kilobyte_setting(name: &str) -> Option<String> {
 }
 
 /// The noX edition: its desktop is only for the computer's own screen, never on
-/// an X server, and it has the classic style at first. (X programs open in
-/// windows there as well.)
+/// an X server. (X programs open in windows there as well.)
 pub fn no_x() -> bool {
     std::path::Path::new("/etc/kilobyte/nox").exists()
 }
@@ -228,20 +171,15 @@ impl Settings {
     pub fn load() -> Settings {
         let path = config().join("megabyte/settings");
         let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let values: BTreeMap<String, String> = text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
-        set_modern(values.get("style").map_or(!cfg!(test) && !no_x(), |v| v != "classic"));
+        let values = text.lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).collect();
         Settings { values, path }
     }
-    fn name(k: &str) -> String {
-        if modern() && STYLED.iter().any(|s| s.0 == k) { format!("modern_{}", k) } else { k.to_string() }
-    }
     pub fn get(&self, k: &str, default: &str) -> String {
-        let own = STYLED.iter().find(|s| modern() && s.0 == k).map_or(default, |s| s.1);
-        self.values.get(&Settings::name(k)).cloned().unwrap_or_else(|| own.to_string())
+        self.values.get(k).cloned().unwrap_or_else(|| default.to_string())
     }
     /// As if it had never been set.
     pub fn unset(&mut self, k: &str) {
-        if self.values.remove(&Settings::name(k)).is_some() {
+        if self.values.remove(k).is_some() {
             self.write();
         }
     }
@@ -251,13 +189,10 @@ impl Settings {
         self.write();
     }
     pub fn int(&self, k: &str, default: i32) -> i32 {
-        self.get(k, "").parse().unwrap_or(default)
+        self.values.get(k).and_then(|v| v.parse().ok()).unwrap_or(default)
     }
     pub fn set(&mut self, k: &str, v: &str) {
-        self.values.insert(Settings::name(k), v.replace('\n', " "));
-        if k == "style" {
-            set_modern(v != "classic");
-        }
+        self.values.insert(k.into(), v.replace('\n', " "));
         self.write();
     }
     fn write(&self) {
@@ -276,7 +211,7 @@ impl Settings {
 /// look's own dark ground.
 pub fn text_colours(l: &Look) -> [u32; 16] {
     let dark = luma(l.well) < 110;
-    let ground = if modern() && l.id != "contrast" { mix(0x101216, l.accent, 8) } else if dark { l.well } else { mix(l.line, 0x000000, 90) };
+    let ground = if dark { l.well } else { mix(l.line, 0x000000, 90) };
     let ink = if dark { mix(l.text, 0xffffff, 60) } else { 0xeae6f0 };
     let mut out = VGA_COLOURS;
     if l.id == "contrast" {
@@ -359,7 +294,7 @@ pub fn wallpaper(name: &str, l: &Look, w: i32, h: i32) -> Canvas {
     if name == "living" {
         return crate::living::now(w, h, "");
     }
-    if !matches!(name, "hills" | "city" | "sky" | "blocks" | "weave" | "plain") || (modern() && name == "plain") {
+    if !matches!(name, "hills" | "city" | "sky" | "blocks" | "weave" | "plain") {
         if let Some(c) = crate::fine::pixels(name, l, w, h) {
             return c;
         }
@@ -464,7 +399,7 @@ mod tests {
 
     #[test]
     fn text_can_be_read_in_every_look() {
-        for l in LOOKS.into_iter().chain(MODERN) {
+        for l in LOOKS {
             for (a, b) in [(l.text, l.panel), (l.text, l.well), (l.on_accent, l.accent)] {
                 assert!(luma(a).abs_diff(luma(b)) > 90, "{}", l.name);
             }
