@@ -119,6 +119,12 @@ fn address(p: &Path) -> String {
     s.into_owned()
 }
 
+/// The program a window of this class belongs to, if it is one of ours:
+/// "chromium (/home/ann/.local/share/megabyte/chromium)" is the Browser.
+pub fn by_class(classes: &str) -> &'static str {
+    if classes.contains(".local/share/megabyte/chromium") { "mb:browser" } else { "" }
+}
+
 /// The browser with a profile of its own, and perhaps a page. (One that runs
 /// already opens the page itself.)
 pub fn browser_command(page: Option<&Path>) -> Vec<String> {
@@ -690,6 +696,12 @@ mod tests {
         assert_eq!(address(Path::new("https://debian.org/a?b=c")), "https://debian.org/a?b=c");
         assert_eq!(address(Path::new("/home/ann/a.html")), "/home/ann/a.html");
         assert_eq!(address(Path::new("about:config")), "about:config");
+    }
+
+    #[test]
+    fn the_browser_is_known_by_its_profile() {
+        assert_eq!(by_class("chromium (/home/ann/.local/share/megabyte/chromium)\0Chromium\0"), "mb:browser");
+        assert_eq!(by_class("chromium\0Chromium\0"), "");
     }
 
     #[test]

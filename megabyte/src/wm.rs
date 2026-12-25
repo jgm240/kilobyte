@@ -184,13 +184,16 @@ impl Seat {
     fn read_info(&mut self, id: Id) -> Info {
         let title = self.title(id);
         let x = &mut self.x;
-        let class = x.text(id, "WM_CLASS").split('\0').rfind(|s| !s.is_empty()).unwrap_or("").to_string();
+        let classes = x.text(id, "WM_CLASS");
+        let class = classes.split('\0').rfind(|s| !s.is_empty()).unwrap_or("").to_string();
         let one = |x: &mut crate::x11::X, n: &str| x.numbers(id, n).first().copied().unwrap_or(0);
         let state = x.numbers(id, "_NET_WM_STATE");
         let has = |x: &mut crate::x11::X, n: &str| x.atom(n).is_ok_and(|a| state.contains(&a));
         let pid = one(x, "_NET_WM_PID");
         // the program was told under which name it was started
         let app = std::fs::read(format!("/proc/{}/environ", pid)).ok().and_then(|e| e.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"KB_APP=").map(|v| String::from_utf8_lossy(v).into_owned()))).unwrap_or_default();
+        // (Chromium keeps that to itself, but says which profile it has)
+        let app = if app.is_empty() { crate::xapp::by_class(&classes).to_string() } else { app };
         let owner = one(x, "WM_TRANSIENT_FOR");
         let owner = if owner == x.root { 0 } else { owner };
         Info {
