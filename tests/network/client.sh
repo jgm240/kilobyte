@@ -17,7 +17,7 @@ ok "the settings are root's" "$(stat -c %a /etc/sssd/sssd.conf)" 600
 ok "a name of its own in the domain" "$(grep authid /etc/sssd/sssd.conf)" 'ldap_sasl_authid = KB-01234567$'
 ok "it knows Erika" "$(getent passwd erika)" "erika:*:/home/erika:/bin/bash"
 getent passwd erika > /dev/null || { ps ax | grep '[s]ssd'; sssctl config-check; tail -n 15 /var/log/sssd/*.log; }
-ok "she logs in" "$(echo "$USERPW" | pamtester login erika authenticate acct_mgmt setcred open_session 2>&1 | tail -n 1)" "*sucessfully opened a session*"
+ok "she logs in" "$(echo "$USERPW" | pamtester login erika authenticate acct_mgmt setcred open_session 2>&1 | tail -n 1)" "*opened a session*"
 ok "and has a home folder" "$(stat -c '%U' /home/erika 2>&1)" erika
 ok "not with a wrong password" "$(echo nope | pamtester login erika authenticate 2>&1 | tail -n 1)" "*Authentication failure*"
 ok "nor somebody who was switched off" "$(echo "$USERPW" | pamtester login gone authenticate acct_mgmt >/dev/null 2>&1; echo $?)" 1
