@@ -34,9 +34,9 @@ yes_ "its modeset option exists" 'modinfo -k $k nvidia-current-drm | grep -q "^p
 yes_ "its fbdev option exists" 'modinfo -k $k nvidia-current-drm | grep -q "^parm: *fbdev:"'
 yes_ "X knows about it" 'grep -qs nvidia /usr/share/X11/xorg.conf.d/nvidia-drm-outputclass.conf && [ -e /usr/lib/xorg/modules/drivers/nvidia_drv.so ]'
 
-echo "--- the free one"; echo free > /etc/kilobyte/graphics 2>/dev/null || { mkdir -p /etc/kilobyte; echo free > /etc/kilobyte/graphics; }
+echo "--- the free one"; mkdir -p /etc/kilobyte; echo free > /etc/kilobyte/graphics
 PATH=/tmp/bin:$PATH "$G" start
-modprobe -S "$k" -b -n -v $card
+modprobe -S "$k" -b -n -v $card | sed "s|.*/||"
 yes_ "nouveau may be loaded" '! modprobe -S $k -c | grep -qx "blacklist nouveau"'
 yes_ "the card means nouveau, not NVIDIA's" 'o=$(modprobe -S $k -b -n -v $card 2>&1); echo "$o" | grep -q nouveau && ! echo "$o" | grep -q nvidia'
 yes_ "nothing is loaded at the start" '[ ! -e /etc/modules-load.d/nvidia.conf ]'
@@ -44,7 +44,7 @@ yes_ "X does not know about it" '[ ! -e /usr/share/X11/xorg.conf.d/nvidia-drm-ou
 
 echo "--- the names"; systemd-hwdb update
 for x in "10de 1c82" "10de 2684" "1002 73bf" "1002 9442" "8086 3e9b" "15ad 0405" "1234 1111"; do
-    echo "0x${x% *}" > $d/vendor; echo "0x${x#* }" > $d/device; "$G" cards
+    echo "0x${x% *}" > $d/vendor; echo "0x${x#* }" > $d/device; "$G" cards | tr "\t" "|"
 done
 echo "--- the service"; mkdir -p /usr/lib/kilobyte; cp "$G" /usr/lib/kilobyte/
 cp /src/rootfs/etc/systemd/system/kilobyte-graphics.service /etc/systemd/system/

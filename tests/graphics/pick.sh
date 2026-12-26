@@ -36,10 +36,10 @@ computer() { # computer "CLASS VENDOR DEVICE"...
 }
 gets() { # gets nvidia|free WHAT: after a start, everything points to that one
     "$G" start > "$t/said" 2>&1
-    local alt conf want=/usr/lib/mesa-diverted line="blacklist nvidia-current"
+    local alt conf want=/usr/lib/mesa-diverted line="blacklist nvidia-current-drm"
     [ "$1" = free ] || want=/usr/lib/nvidia line="options nvidia-current-drm modeset=1 fbdev=1"
-    alt=$(readlink /etc/alternatives/glx) conf=$(cat /run/modprobe.d/kilobyte-graphics.conf)
-    if [ "$alt" = "$want" ] && [ "$conf" = "$line" ]; then echo "ok      $2: $1"
+    alt=$(readlink /etc/alternatives/glx) conf=$(cat /run/modprobe.d/*)
+    if [ "$alt" = "$want" ] && grep -qxF -- "$line" <<< "$conf"; then echo "ok      $2: $1"
     else bad=1; echo "WRONG   $2: wanted $1, got $alt, \"$conf\"; $(cat "$t/said")"; fi
 }
 is() { [ "$2" = "$3" ] && echo "ok      $1" || { bad=1; echo "WRONG   $1: \"$2\", not \"$3\""; }; }

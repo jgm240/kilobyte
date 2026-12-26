@@ -77,8 +77,9 @@ use() { # use nvidia|free: what is loaded from now on
         echo "options nvidia-current-drm modeset=1 fbdev=1" > /run/modprobe.d/kilobyte-graphics.conf
         to=/usr/lib/nvidia
     else
-        # (both name the same cards as theirs)
-        echo "blacklist nvidia-current" > /run/modprobe.d/kilobyte-graphics.conf
+        # (several of its modules name the same cards as nouveau, and each of
+        # them brings all the others along)
+        printf 'blacklist %s\n' nvidia-current nvidia-current-drm nvidia-current-modeset nvidia-current-uvm nvidia-current-peermem > /run/modprobe.d/kilobyte-graphics.conf
         to=/usr/lib/mesa-diverted
     fi
     [ "$(readlink /etc/alternatives/glx)" = "$to" ] || update-alternatives --quiet --set glx "$to"
