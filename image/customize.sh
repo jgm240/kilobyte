@@ -2,6 +2,7 @@
 # Runs inside the new root file system (chroot) after the packages are in.
 #   customize.sh live   PC live medium: live user with automatic login
 #   customize.sh pi     Raspberry Pi SD card: first-start wizard, grows the card
+#   customize.sh macimage  what the installer in macOS puts on a Mac with Apple's chip
 set -euo pipefail
 VARIANT=${1:-live}
 
@@ -75,6 +76,26 @@ live)
     echo 'user ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/live
     chmod 0440 /etc/sudoers.d/live
     write_autologin "" user
+    ;;
+macimage)
+    # The same first start as on a Raspberry Pi; before it, mac-first settles in.
+    mkdir -p /etc/systemd/system/getty@tty1.service.d /boot/efi
+    cat > /etc/systemd/system/getty@tty1.service.d/firstboot.conf <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=-/usr/sbin/kilobyte-firstboot
+Environment=TERM=linux
+UNIT
+    : > /etc/kilobyte/resize-root
+    : > /etc/kilobyte/mac-image
+    systemctl enable kilobyte-resize
+    echo 'LABEL=MB-FIRST  /  ext4  errors=remount-ro  0  1' > /etc/fstab
+    dpkg --purge live-boot live-boot-initramfs-tools || true
+    # The second part of the Mac's start: m1n1, what it knows about each Mac,
+    # and U-Boot, which starts GRUB.
+    mkdir -p /run /boot/first/m1n1
+    update-m1n1 /boot/first/m1n1/boot.bin
+    [ "$(stat -c %s /boot/first/m1n1/boot.bin)" -gt 1000000 ] || { echo "m1n1's boot.bin is too small" >&2; exit 1; }
     ;;
 pi)
     # The first start asks for keyboard, time zone, name and account.

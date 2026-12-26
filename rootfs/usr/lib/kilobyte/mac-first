@@ -1,0 +1,66 @@
+#!/bin/bash
+# The first start of Megabyte on a Mac with Apple's chip, from the image that
+# the installer in macOS put there (stage_macimage in image/build-in-container.sh,
+# https://github.com/jgm240/megabyte-mac-installer). Run by kilobyte-resize.service:
+#
+#   - the file system fills its partition (the installer made that large enough)
+#   - it gets an identity of its own: all come from the same image
+#   - the boot loader and fstab know it by that from now on
+#
+# Partitions are never touched: the table on this disk belongs to the Mac, and
+# damage to it means restoring the whole Mac. If something here does not work,
+# the image starts the same way again next time, by its label.
+set -u
+MARK=/etc/kilobyte/mac-image
+[ -e "$MARK" ] || exit 0
+exec >> /var/log/mac-first.log 2>&1
+echo "== $(date)"
+. /usr/lib/kilobyte/setup-apple.sh
+give_up() { echo "stopped: $*"; exit 1; }
+
+root=$(findmnt -no SOURCE /)
+[ -b "$root" ] && [ "$(findmnt -no FSTYPE /)" = ext4 ] || give_up "the root file system is not what it should be: $root"
+resize2fs "$root" || echo "(it keeps its size)"
+
+# The boot part this start came from, as the boot loader says. Where nobody says
+# it (an emulator): the only one on this disk, if there is only one.
+if ! esp=$(apple_esp); then
+    disk=/dev/$(lsblk -no PKNAME "$root" | head -n 1)
+    mapfile -t all < <(lsblk -lnpo PATH,PARTTYPE "$disk" | awk 'tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" { print $1 }')
+    [ ${#all[@]} -eq 1 ] || give_up "which boot part is it? (${all[*]})"
+    esp=${all[0]}
+fi
+esp_id=$(blkid -p -s PART_ENTRY_UUID -o value "$esp")
+[ -n "$esp_id" ] || give_up "the boot part $esp has no identity"
+echo "root $root, boot part $esp ($esp_id)"
+
+if [ ! -e "$MARK.identity" ]; then
+    tune2fs -U random "$root" || give_up "no new identity"
+    : > "$MARK.identity"
+fi
+id=$(blkid -p -s UUID -o value "$root")
+[ -n "$id" ] || give_up "no identity"
+udevadm trigger --action=change --name-match="$root" && udevadm settle -t 20
+cat > /etc/fstab.new <<FSTAB
+# <file system>  <mount point>  <type>  <options>  <dump>  <pass>
+UUID=$id  /          ext4  errors=remount-ro  0  1
+PARTUUID=$esp_id  /boot/efi  vfat  umask=0077  0  2
+/dev/sr0  /media/cdrom  udf,iso9660  ro,user,noauto  0  0
+FSTAB
+mv /etc/fstab.new /etc/fstab
+mkdir -p /boot/efi
+mountpoint -q /boot/efi || mount -t vfat -o umask=0077 "$esp" /boot/efi || give_up "the boot part cannot be opened"
+[ -s /boot/efi/m1n1/boot.bin ] || give_up "that is not the boot part of this system"
+
+# The boot loader Debian looks after from now on. (Only files are added; the
+# Mac's own start-up options know this system already.)
+update-grub || give_up "no boot menu"
+grep -q "root=UUID=$id" /boot/grub/grub.cfg || give_up "the boot menu is not for this system"
+grub-install --target=arm64-efi --efi-directory=/boot/efi --bootloader-id=megabyte --removable --no-nvram || give_up "no boot loader"
+sync
+# Only now does the label go that the first start is found by: a second Megabyte
+# on this Mac must not find this one.
+e2label "$root" megabyte
+rm -f "$MARK" "$MARK.identity" /etc/kilobyte/resize-root
+sync
+echo "done"

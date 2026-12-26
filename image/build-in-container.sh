@@ -15,6 +15,8 @@
 #   iso      container of the target architecture: kernel, initrd, GRUB
 #   usbimg   the same as a USB stick image for UEFI PCs and Intel Macs
 #   piimage  any architecture: Raspberry Pi SD card image (.img.xz)
+#   macimage container of the target architecture: what the installer in macOS
+#            puts on a Mac with Apple's chip (after rootfs with IMAGE=1)
 #
 # Caches in the work volume: base/ (above), apt-cache/ (downloaded packages),
 # debs/ (the patched packages), ccache/ (their compiler cache).
@@ -421,7 +423,7 @@ stage_rootfs() {
     chmod 755 "$r/usr/sbin/policy-rc.d"
     for m in proc sys dev; do mount --bind "/$m" "$r/$m"; done
     trap 'for m in dev sys proc; do umount -l "'"$r"'/$m" 2>/dev/null; done' EXIT
-    chroot "$r" bash /tmp/customize.sh "$(case $KIND in pc) echo live ;; kindle) echo kindle ;; wsl) echo wsl ;; *) echo pi ;; esac)"
+    chroot "$r" bash /tmp/customize.sh "$(case $KIND${IMAGE:+image} in pcimage) echo macimage ;; pc) echo live ;; kindle) echo kindle ;; wsl) echo wsl ;; *) echo pi ;; esac)"
     for m in dev sys proc; do umount -l "$r/$m"; done
     trap - EXIT
     rm -f "$r/usr/sbin/policy-rc.d" "$r/tmp/customize.sh"
@@ -525,6 +527,58 @@ stage_usbimg() {
     ls -lh "$img"
 }
 
+# Macs with Apple's chips, without a stick: a ZIP for the installer in macOS
+# (https://github.com/jgm240/megabyte-mac-installer) with the root file system,
+# the files of the boot part and the icon, and the list that describes it.
+stage_macimage() {
+    local r="$WORK/rootfs" z="$WORK/macimage" zip="/out/$NAME.zip" mb kernel version line
+    [ -e "$r/etc/kilobyte/mac-image" ] || { echo "no root file system for a Mac: run the rootfs stage with IMAGE=1 first" >&2; exit 1; }
+    echo "==> Writing $zip (for the installer in macOS)"
+    tools e2fsprogs grub-efi-arm64-bin grub-common zip python3
+    rm -rf "$z" && mkdir -p "$z/esp/EFI/BOOT" "$r/boot/grub"
+    mv "$r/boot/first/m1n1" "$z/esp/" && rmdir "$r/boot/first"
+    kernel=$(cd "$r/boot" && ls vmlinuz-* | sort -V | tail -n 1) version=${kernel#vmlinuz-}
+    [ -s "$r/boot/initrd.img-$version" ] || { echo "no initrd for $version" >&2; exit 1; }
+    # The boot menu of the first start; mac-first has Debian make the real one.
+    line=$(. "$r/etc/default/grub" && echo "$GRUB_CMDLINE_LINUX $GRUB_CMDLINE_LINUX_DEFAULT")
+    cat > "$r/boot/grub/grub.cfg" <<CFG
+# (for the first start only)
+set timeout=1
+search --no-floppy --label --set=root MB-FIRST
+menuentry "Megabyte" {
+    linux /boot/$kernel root=LABEL=MB-FIRST ro $line
+    initrd /boot/initrd.img-$version
+}
+CFG
+    printf 'search --no-floppy --label --set=root MB-FIRST\nset prefix=($root)/boot/grub\n' > "$z/early.cfg"
+    grub-mkimage -O arm64-efi -o "$z/esp/EFI/BOOT/BOOTAA64.EFI" -p /boot/grub -c "$z/early.cfg" \
+        part_gpt part_msdos fat ext2 search search_label search_fs_uuid search_fs_file configfile normal linux gzio echo test all_video efi_gop gfxterm font sleep
+    # (metadata_csum_seed: so that its identity can be changed while it runs)
+    mb=$(( $(du -sm --apparent-size "$r" | cut -f1) * 115 / 100 + 700 ))
+    mke2fs -q -t ext4 -b 4096 -O metadata_csum_seed -m 1 -L MB-FIRST -d "$r" "$z/root.img" "${mb}M"
+    e2fsck -fn "$z/root.img" > /dev/null
+    cp /src/image/megabyte.icns "$z/logo.icns"
+    rm -f "$z/early.cfg" "$zip"
+    (cd "$z" && zip -q -r -X -6 "$zip.tmp" esp logo.icns root.img)
+    mv "$zip.tmp" "$zip"
+    python3 - "$NAME" "$VERSION" $(( mb * 1048576 )) > "/out/$NAME-installer_data.json" <<'P'
+import json, sys
+name, version, size = sys.argv[1:]
+print(json.dumps({"os_list": [{
+    "name": "Megabyte %s (experiment)" % version, "default_os_name": "Megabyte",
+    "boot_object": "m1n1.bin", "next_object": "m1n1/boot.bin",
+    "package": "https://github.com/jgm240/kilobyte/releases/download/megabyte-mac-v%s/%s.zip" % (version, name),
+    "icon": "logo.icns", "supported_fw": ["12.3", "12.3.1", "13.5"],
+    "partitions": [
+        {"name": "EFI", "type": "EFI", "size": "500MiB", "format": "fat", "copy_firmware": True, "copy_installer_data": True, "source": "esp"},
+        {"name": "Root", "type": "Linux", "size": size + "B", "expand": True, "image": "root.img"}]}]}, indent=4))
+P
+    rm -rf "$z"
+    ls -lh "$zip"
+    # (what GitHub takes in one file)
+    [ "$(stat -c %s "$zip")" -lt 2147483648 ] || { echo "$zip is too large for a release" >&2; exit 1; }
+}
+
 stage_piimage() {
     local r="$WORK/rootfs" boot="$WORK/boot.img" root="$WORK/root.img" img="$WORK/$NAME.img"
     local boot_mb=256 used_mb root_mb
@@ -605,7 +659,7 @@ stage_wsltar() {
 }
 
 stage_clean() {
-    rm -rf "$WORK/rootfs" "$WORK/iso" "$WORK/usb-grub" "$WORK"/*.img
+    rm -rf "$WORK/rootfs" "$WORK/iso" "$WORK/usb-grub" "$WORK/macimage" "$WORK"/*.img
     du -sh "$WORK" 2>/dev/null || true
 }
 
@@ -618,9 +672,10 @@ case "${1:-}" in
     squash)  stage_squash ;;
     iso)     stage_iso ;;
     piimage) stage_piimage ;;
+    macimage) stage_macimage ;;
     usbimg)  stage_usbimg ;;
     clean)   stage_clean ;;
     kindlezip) stage_kindlezip ;;
     wsltar)  stage_wsltar ;;
-    *) echo "usage: $0 debs|box86|base|megabyte|rootfs|squash|iso|usbimg|piimage|kindlezip|wsltar|clean" >&2; exit 2 ;;
+    *) echo "usage: $0 debs|box86|base|megabyte|rootfs|squash|iso|usbimg|piimage|macimage|kindlezip|wsltar|clean" >&2; exit 2 ;;
 esac

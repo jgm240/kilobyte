@@ -1,6 +1,8 @@
 #!/bin/sh
 # First start of an SD card image: grow the root partition and its file
 # system to fill the whole card (kilobyte-resize.service).
+# (a Mac: its partitions are not ours to change)
+[ ! -e /etc/kilobyte/mac-image ] || exec /usr/lib/kilobyte/mac-first
 root=$(findmnt -no SOURCE /)
 disk=/dev/$(lsblk -no PKNAME "$root")
 part=$(cat "/sys/class/block/$(basename "$root")/partition")

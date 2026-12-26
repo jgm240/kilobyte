@@ -174,6 +174,10 @@ jobs:
               debian "fdisk python3 e2fsprogs dosfstools udev" "tests/install-apple.sh $iso pretended-mac" 2>&1 | tee pictures/setup.txt || true
               sudo cp pretended-mac/kilobyte-install.log pictures/ || true
               debian "$emulator" "tools/boot-pictures.sh pretended-mac/disk pictures arm-disk"
+              # The ZIP for the installer in macOS, with that installer's own code.
+              sudo rm -rf pretended-mac
+              git clone -q --depth 1 https://github.com/jgm240/megabyte-mac-installer installer
+              debian "$emulator fdisk python3 e2fsprogs dosfstools udev" "tests/apple-image.sh $(ls out/megabyte-*-apple.zip) installer pretended-mac2 pictures" 2>&1 | tee pictures/image.txt || true
               wait; exit 0 ;;
           esac
           tools/boot-pictures.sh "$iso" pictures bios &

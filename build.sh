@@ -25,7 +25,9 @@
 #                               AMD, Intel and NVIDIA, 3D for Windows games
 #   ./build.sh --apple ...      (arm64, with --megabyte) for Macs with Apple's M1 and
 #                               M2 chips: an ISO that starts from the boot part
-#                               Asahi Linux's installer makes. On Debian testing,
+#                               Asahi Linux's installer makes, and a ZIP for the
+#                               installer in macOS that needs no stick
+#                               (jgm240/megabyte-mac-installer). On Debian testing,
 #                               with the kernel of Debian's Bananas team
 #   ./build.sh --kindle         KilobytEink: Kilobyte for jailbroken Kindles
 #                               (Paperwhite 2 and others), a ZIP with a scriptlet
@@ -108,7 +110,7 @@ for ARCH in $ARCHES; do
         name=$1
         shift
         docker run --rm "$@" -e ARCH="$ARCH" -e LITE="$LITE" -e CD="$CD" -e KINDLE="$KINDLE" -e WSL="$WSL" -e MAC="$MAC" -e MEGA="$MEGA" -e APPLE="$APPLE" -e NOX="$NOX" -e DRIVERS="$DRIVERS" -e KB_COMMIT="$KB_COMMIT" \
-            -e FRESH="$FRESH" -e FAST="$FAST" \
+            -e FRESH="$FRESH" -e FAST="$FAST" -e IMAGE="${IMAGE:-}" \
             -v "$PWD:/src:ro" -v "$VOL:/work" -v "$PWD/out:/out" \
             "debian:$SUITE" bash /src/image/build-in-container.sh "$name"
     }
@@ -135,7 +137,12 @@ for ARCH in $ARCHES; do
     case $ARCH$APPLE in
         arm641)
             stage squash --platform "$NATIVE"
-            stage iso --platform "$PLATFORM" ;;
+            stage iso --platform "$PLATFORM"
+            # and the same system for the installer in macOS, without a stick
+            if [ -n "$MEGA" ]; then
+                IMAGE=1 stage rootfs --privileged --platform "$PLATFORM"
+                stage macimage --platform "$PLATFORM"
+            fi ;;
         amd64 | i386)
             stage squash --platform "$NATIVE"
             stage iso --platform "$PLATFORM"

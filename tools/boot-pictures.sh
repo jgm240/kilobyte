@@ -3,6 +3,9 @@
 # whether it really starts (GitHub does this for Megabyte, see
 # .github/workflows/images.yml):
 #
+# (KB_NAME: another name for the pictures. KB_KEEP=1, arm-disk: what the system
+# writes stays on the disk, and it is asked to turn itself off at the end.)
+#
 #   tools/boot-pictures.sh IMAGE.iso OUT-DIR [bios|uefi|arm|arm-disk|card]
 #
 # card: with another graphics card, KB_CARD (one of QEMU's: std,
@@ -19,7 +22,7 @@ args=(-m 3072 -smp 2 -cdrom "$iso" -boot d -vga std -display none -monitor "unix
 if [ "$how" = uefi ]; then
     args+=(-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd)
 fi
-label=$how
+label=${KB_NAME:-$how}
 if [ "$how" = card ]; then
     label="card-$KB_CARD${KB_OPTIONS:+-forced}" boot=$(mktemp -d) times="20 35 55"
     xorriso -osirrox on -indev "$iso" -extract /live/vmlinuz "$boot/k" -extract /live/initrd.img "$boot/i" 2> /dev/null
@@ -56,11 +59,11 @@ if [ "$how" = arm ] || [ "$how" = arm-disk ]; then
     run=qemu-system-aarch64 times="10 30 60 90 120 160 200 250 300 360 420 500 600"
     fw=/usr/share/AAVMF/AAVMF_CODE.fd
     args=(-M virt -cpu max -m 3072 -smp 4 -bios "$fw"
-          -device virtio-gpu-pci -display none -serial "file:$out/$how-serial.txt" -monitor "unix:$sock,server,nowait" -nic user,model=virtio-net-pci -device qemu-xhci -device usb-kbd -device usb-tablet)
+          -device virtio-gpu-pci -display none -serial "file:$out/$label-serial.txt" -monitor "unix:$sock,server,nowait" -nic user,model=virtio-net-pci -device qemu-xhci -device usb-kbd -device usb-tablet)
     if [ "$how" = arm ]; then
         args+=(-drive "if=none,id=cd,file=$iso,format=raw,readonly=on" -device virtio-scsi-pci -device scsi-cd,drive=cd)
     else
-        args+=(-drive "if=none,id=hd,file=$iso,format=raw,snapshot=on" -device virtio-blk-pci,drive=hd,logical_block_size=4096,physical_block_size=4096)
+        args+=(-drive "if=none,id=hd,file=$iso,format=raw,snapshot=$([ -n "${KB_KEEP:-}" ] && echo off || echo on)" -device virtio-blk-pci,drive=hd,logical_block_size=4096,physical_block_size=4096)
     fi
     [ ! -w /dev/kvm ] || args+=(-enable-kvm -cpu host)
 fi
@@ -150,6 +153,10 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     fi
     # The desktop is killed: it comes back, and without the X server.
     words "pkill -KILL megabyte"; keys ret; sleep 14; shot "$(now)"
+fi
+if [ -n "${KB_KEEP:-}" ]; then
+    monitor system_powerdown
+    for _ in $(seq 120); do kill -0 $vm 2> /dev/null || break; sleep 1; done
 fi
 sleep 1
 for f in "$out/$label"-*.ppm; do

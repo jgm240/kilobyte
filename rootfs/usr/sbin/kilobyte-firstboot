@@ -1,5 +1,5 @@
 #!/bin/bash
-# Kilobyte's first start on a ready-made image (Raspberry Pi): asks for the
+# Kilobyte's first start on a ready-made image (Raspberry Pi, Macs with Apple's chips): asks for the
 # keyboard, time zone, computer name and account, then logs in normally.
 # Runs as root on tty1 instead of the login prompt until it has finished
 # (getty@tty1.service.d/firstboot.conf).
@@ -47,6 +47,6 @@ rm -f /etc/systemd/system/getty@tty1.service.d/firstboot.conf
 systemctl daemon-reload
 
 kb_sound login wait
-kb_dialog --title " Ready " --msgbox "\n\ZbYour computer is ready.\Zn\n\n$( [ "$AUTOLOGIN" = yes ] && echo "Kilobyte starts now." || echo "Log in as $NAME to start Kilobyte.")" 10 50
+kb_dialog --title " Ready " --msgbox "\n\ZbYour computer is ready.\Zn\n\n$( [ "$AUTOLOGIN" = yes ] && echo "$NAME_HERE starts now." || echo "Log in as $NAME to start $NAME_HERE.")" 10 50
 clear
 exit 0
