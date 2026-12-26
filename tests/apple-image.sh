@@ -31,6 +31,7 @@ L=$(losetup -b 4096 -P -f --show "$T/disk") || { echo "FAIL  no pretended disk";
 SIZE=$((GB * 1024 * 1024 * 1024)) N=$((GB * 1024 * 256))
 before=$(sums $FIRST $N) table=$(sfdisk --dump "$L" | grep '^/dev')
 python3 -I tests/apple-image.py "$src" "$zip" "${zip%.zip}-installer_data.json" "$L" $FIRST $SIZE "$T/inst" 2>&1 | tr '\r' '\n' | grep -v '%' | tail -n 14
+[ "${PIPESTATUS[0]}" = 0 ] || { echo "FAIL  the installer did not get to its end"; losetup -d "$L"; exit 1; }
 E=$(sfdisk --dump "$L" | sed -n 's/^\(\S*p[0-9]*\) : .*type=C12A7328.*/\1/p') R=$(sfdisk --dump "$L" | sed -n 's/^\(\S*p[0-9]*\) : .*type=0FC63DAF.*/\1/p')
 ok "two partitions came" '[ -b "$E" ] && [ -b "$R" ] && [ "$(sfdisk --dump "$L" | grep -c ^/dev)" = 6 ]'
 ok "the Mac's own are as they were" '[ "$(sums $FIRST $N)" = "$before" ] && [ "$(sfdisk --dump "$L" | grep "^/dev" | grep -vE "0FC63DAF|C12A7328")" = "$table" ]'
@@ -38,13 +39,20 @@ first_id=$(blkid -p -s UUID -o value "$R") size=$(blockdev --getsize64 "$R")
 mount -o ro "$E" "$T/esp"; find "$T/esp" -type f | sed "s|$T/esp/|      boot part: |"
 ok "the boot part is complete" '[ "$(stat -c %s "$T/esp/m1n1/boot.bin")" -gt 1000000 ] && [ -s "$T/esp/EFI/BOOT/BOOTAA64.EFI" ] && [ -e "$T/esp/vendorfw/firmware.cpio" ]'
 umount "$T/esp"
-mount -o ro "$R" "$T/root"
+mount "$R" "$T/root"
+ok "the system is there" '[ -s "$T/root/etc/passwd" ] && [ -s "$T/root/boot/grub/grub.cfg" ] && ls "$T"/root/boot/vmlinuz-*asahi* > /dev/null'
+# (so that the emulator's serial port tells how far it gets)
+sed -i 's/^\( *linux .*\)/\1 console=ttyAMA0 systemd.show_status=1/' "$T/root/boot/grub/grub.cfg"
+sed -i 's/^GRUB_CMDLINE_LINUX="\(.*\)"/GRUB_CMDLINE_LINUX="\1 console=ttyAMA0 systemd.show_status=1"/' "$T/root/etc/default/grub"
 ok "nobody has an account yet" '! grep -qE ":[0-9]*:1[0-9]{3}:" "$T/root/etc/passwd"'
 ok "no key and no number is in the image that all would share" '[ ! -s "$T/root/etc/machine-id" ] && ! ls "$T"/root/etc/ssh/ssh_host_* 2> /dev/null'
 umount "$T/root"; sync; losetup -d "$L"
+[ $fails = 0 ] || { echo "$fails failed: it is not started"; exit 1; }
 table=$(sfdisk --dump "$T/disk")
 
 echo "--- first start"; KB_KEEP=1 KB_NAME=mac-first tools/boot-pictures.sh "$T/disk" "$pics" arm-disk > /dev/null
+told() { tr -d '\r' < "$pics/$1-serial.txt" | sed 's/\x1b\[[0-9;]*m//g' | grep -a "$2"; }
+ok "it starts" 'told mac-first "Linux version" > /dev/null && told mac-first "Reached target.*multi-user" > /dev/null'
 ok "still nothing else changed on the disk" '[ "$(sums $FIRST $N)" = "$before" ] && [ "$(sfdisk --dump "$T/disk")" = "$table" ]'
 L=$(losetup -b 4096 -P -f --show "$T/disk")
 E=$(sfdisk --dump "$L" | sed -n 's/^\(\S*p[0-9]*\) : .*type=C12A7328.*/\1/p') R=$(sfdisk --dump "$L" | sed -n 's/^\(\S*p[0-9]*\) : .*type=0FC63DAF.*/\1/p')
@@ -60,5 +68,6 @@ ok "it does all that only once" '[ ! -e "$T/root/etc/kilobyte/mac-image" ] && [ 
 ok "m1n1 and the Mac's firmware are still there" '[ "$(stat -c %s "$T/esp/m1n1/boot.bin")" -gt 1000000 ] && [ -e "$T/esp/vendorfw/firmware.cpio" ]'
 umount "$T/esp" "$T/root"; losetup -d "$L"
 echo "--- second start"; KB_NAME=mac-second tools/boot-pictures.sh "$T/disk" "$pics" arm-disk > /dev/null
-ok "the second start gets to the questions" 'grep -aq "Reached target.*[Mm]ulti-[Uu]ser\|kilobyte-firstboot\|Started.*getty" "$pics/mac-second-serial.txt" || [ -s "$pics/mac-second-600.png" ]'
+ok "it starts again, from its new boot menu" 'told mac-second "root=UUID=$id" > /dev/null && told mac-second "Reached target.*multi-user" > /dev/null'
+ok "and the questions for name and password come" 'told mac-second "Started.*getty@tty1" > /dev/null'
 echo "$fails failed"; [ $fails = 0 ]

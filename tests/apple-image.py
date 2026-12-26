@@ -4,7 +4,7 @@ pretended disk of a Mac, a loop device. For tests/apple-image.sh:
 
     apple-image.py INSTALLER ZIP DATA.json LOOP FIRST-SECTOR SIZE FOLDER
 """
-import builtins, json, os, subprocess, sys, types
+import builtins, json, os, subprocess, sys, time, types
 
 src, package, data, loop, first, size, folder = sys.argv[1:]
 sys.argv = sys.argv[:1]
@@ -28,7 +28,14 @@ class Disk:
         self.at += size // 4096
         t = json.loads(run("sfdisk", "--json", loop))["partitiontable"]["partitions"][-1]
         n = t["node"].rsplit("p", 1)[1]
-        run("partx", "--add", "--nr", n, loop)
+        # (Linux may have seen it already; it has to be there, and of that size)
+        real_run(["partx", "--add", "--nr", n, loop], capture_output=True)
+        for _ in range(50):
+            if os.path.exists(t["node"]) and int(run("blockdev", "--getsize64", t["node"])) == size:
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit("the partition %s did not appear" % t["node"])
         p = types.SimpleNamespace(name=os.path.basename(t["node"]), uuid=t["uuid"], size=size)
         self.parts.append(p)
         return p
