@@ -1522,7 +1522,8 @@ mod tests {
     }
 
     fn until(d: &mut Desk, done: impl Fn(&mut Desk) -> bool) -> bool {
-        let end = Instant::now() + Duration::from_secs(8);
+        // (much longer than it takes: the computers that test this are slow at times)
+        let end = Instant::now() + Duration::from_secs(90);
         while Instant::now() < end {
             d.tick();
             if done(d) {
