@@ -1,6 +1,7 @@
 //! The desktop: windows on four workspaces, the rail at a side with the
 //! programs, the Programs panel, menus, notes and what programs ask for.
 use crate::console::{Input, WALL};
+use crate::gate::{self, Gate};
 use crate::gfx::{corner, fit, mix, text_width, wrap, Canvas, Color, Rect};
 use crate::easy;
 use crate::living;
@@ -286,6 +287,10 @@ pub struct Desk {
     /// The same as a picture, when that was copied last.
     clip_png: Option<Rc<Vec<u8>>>,
     clips: Vec<Clip>,
+    /// Without an X server: where X programs from the Terminal knock, and those
+    /// that have not shown a window yet.
+    gate: Option<Gate>,
+    behind: Vec<crate::xapp::XApp>,
     /// Somebody chooses a part of the screen.
     frozen: Option<Frozen>,
     shoot_at: Option<Instant>,
@@ -391,6 +396,8 @@ impl Desk {
             clip: std::fs::read_to_string(clipboard_file()).unwrap_or_default(),
             clips: vec![],
             clip_png: None,
+            gate: None,
+            behind: vec![],
             frozen: None,
             shoot_at: None,
             icons: vec![],
@@ -632,7 +639,8 @@ impl Desk {
             }
             v
         } else {
-            vec![]
+            // (only for what is typed: terminal-rc)
+            self.gate.iter().map(|g| e("KB_X_DISPLAY", format!(":{}", g.display))).collect()
         })
         .collect()
     }
@@ -841,6 +849,9 @@ impl Desk {
         self.glass = Glass::wanted(&self.settings, &self.look);
         tones::listen(&self.settings);
         self.light();
+        if !self.on_x && self.gate.is_none() && crate::xapp::XApp::possible() {
+            self.gate = Gate::open().ok();
+        }
         if !self.settings.get("key_delay", "").is_empty() || !self.settings.get("key_rate", "").is_empty() {
             self.wants.push(Want::Repeat(self.setting("key_delay") as u32, self.setting("key_rate") as u32));
         }
@@ -911,6 +922,10 @@ impl Desk {
         if let Ok(t) = std::fs::read_to_string(&trouble) {
             let _ = std::fs::remove_file(&trouble);
             self.note("Sorry", t.trim(), 25);
+        }
+        // (it should run on an X server, and does not)
+        if let Some(why) = std::env::var("KB_NO_X").ok().filter(|w| !w.is_empty()) {
+            self.note_with("Without the X server", &format!("The Browser and other large programs are slower now. {}", why), 25, Some(("X server".into(), Do::Start("Settings:XServer".into()))));
         }
         if std::env::var_os("KB_MEGABYTE_AGAIN").is_some() {
             self.note("Sorry", "The desktop had a problem and started again. Windows that were open are closed; what you saved is safe.", 20);
@@ -1839,6 +1854,8 @@ impl Desk {
             Body::Native(n) => n.fd(),
         }));
         v.extend(self.sock.as_ref().map(|s| s.as_raw_fd()));
+        v.extend(self.gate.as_ref().map(|g| g.fd()));
+        v.extend(self.behind.iter().filter_map(|a| a.fd()));
         v
     }
 
@@ -1856,6 +1873,7 @@ impl Desk {
 
     pub fn tick(&mut self) {
         self.shoot_tick();
+        self.gate_tick();
         let ids: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
         for id in ids {
             let shown = self.win(id).map(|w| (w.space, w.minimised)).is_some_and(|(s, m)| s == self.space && !m);

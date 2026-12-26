@@ -15,6 +15,31 @@ pub fn wanted() -> bool {
     !no_x() && Path::new(XORG).exists() && console().is_some() && std::env::var_os("KB_MEGABYTE_AGAIN").is_none()
 }
 
+/// Why there is none although nobody switched it off.
+pub fn why_not() -> Option<&'static str> {
+    if no_x() || console().is_none() {
+        None
+    } else if !Path::new(XORG).exists() {
+        Some("It is not installed.")
+    } else {
+        Some("The desktop had a problem and started again in the simpler way. After the next login it is there again.")
+    }
+}
+/// Remember it for the desktop and for Settings (apps/settings), which say so.
+pub fn without(why: &str) {
+    std::env::set_var("KB_NO_X", why);
+    let _ = std::fs::write(why_file(), why);
+}
+fn why_file() -> PathBuf {
+    note().with_file_name("megabyte-no-x")
+}
+/// What the X server itself says is wrong: its last line with "(EE)" that means
+/// something.
+fn complaint(log: &str) -> Option<String> {
+    let l = log.lines().rev().filter_map(|l| l.split_once("(EE)")).map(|(_, t)| t.trim()).find(|t| t.len() > 8 && !t.starts_with("Please") && !t.starts_with("Server terminated") && !t.contains("for help") && !t.contains("log file") && !t.contains("error, (EE)") && !t.contains("NI) not"))?;
+    Some(l.chars().take(160).collect())
+}
+
 /// The number of the console this runs on.
 fn console() -> Option<u32> {
     let t = std::fs::read_link("/proc/self/fd/0").ok()?;
@@ -71,7 +96,8 @@ pub fn start() -> io::Result<Server> {
     loop {
         if let Ok(Some(e)) = s.child.try_wait() {
             s.end();
-            return Err(io::Error::other(format!("it ended at once ({}), see ~/.cache/megabyte-x.log", e)));
+            let log = std::fs::read_to_string(home().join(".cache/megabyte-x.log")).unwrap_or_default();
+            return Err(io::Error::other(complaint(&log).unwrap_or_else(|| format!("It ended at once ({}).", e))));
         }
         // (only look: whoever calls and hangs up again may be taken for its last
         // program, and it would end)
@@ -80,10 +106,11 @@ pub fn start() -> io::Result<Server> {
         }
         if since.elapsed() > Duration::from_secs(20) {
             s.end();
-            return Err(io::Error::other("it does not answer, see ~/.cache/megabyte-x.log"));
+            return Err(io::Error::other("It does not answer."));
         }
         std::thread::sleep(Duration::from_millis(60));
     }
+    let _ = std::fs::remove_file(why_file());
     std::env::set_var("DISPLAY", format!(":{}", n));
     std::env::set_var("XAUTHORITY", &auth);
     std::env::remove_var("WAYLAND_DISPLAY");
@@ -114,5 +141,17 @@ impl Server {
         let _ = std::fs::remove_file(note());
         std::env::remove_var("DISPLAY");
         std::env::remove_var("XAUTHORITY");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_x_server_complains_about() {
+        let log = "(WW) warning, (EE) error, (NI) not implemented, (??) unknown.\n(EE) \nFatal server error:\n(EE) no screens found(EE) \n(EE) \nPlease consult the support\n\t at http://wiki.x.org\n for help. \n(EE) Please also check the log file at \"/var/log/Xorg.0.log\" for additional information.\n(EE) \n(EE) Server terminated with error (1). Closing log file.\n";
+        assert!(complaint(log).unwrap().starts_with("no screens found"));
+        assert_eq!(complaint("all is well\n"), None);
     }
 }

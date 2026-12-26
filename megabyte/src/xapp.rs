@@ -12,11 +12,13 @@ use crate::x11::{authority, Event, Id, ATOM, CARDINAL, WINDOW, X};
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::net::UnixStream;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The size of the desktop: no window here gets bigger.
@@ -92,6 +94,15 @@ pub struct XApp {
     pics: std::cell::RefCell<HashMap<i32, Option<Rc<Img>>>>,
     closing: Option<Instant>,
     alone: Option<Instant>,
+    typed: Option<Typed>,
+}
+
+/// It was not started from here but came by itself (gate.rs).
+struct Typed {
+    group: i32,
+    open: Arc<AtomicI32>,
+    /// They wait for the X server.
+    waiting: Vec<UnixStream>,
 }
 
 fn has(program: &str) -> bool {
@@ -194,6 +205,26 @@ impl XApp {
         a
     }
 
+    /// For a program that looks for an X server by itself.
+    pub fn typed(name: &str, group: i32, s: UnixStream) -> XApp {
+        let mut a = XApp::new(name, vec![]);
+        a.typed = Some(Typed { group, open: Default::default(), waiting: vec![s] });
+        // (nobody has drawn it yet; the window comes when the program shows one)
+        a.want = a.size();
+        a.serve();
+        a
+    }
+    pub fn shows(&self) -> bool {
+        matches!(self.state, State::Running) && !self.wins.is_empty()
+    }
+    /// It ended, or never showed anything.
+    pub fn over(&self) -> bool {
+        matches!(self.state, State::Failed(..)) || !self.asks.is_empty()
+    }
+    pub fn possible() -> bool {
+        has("Xvfb")
+    }
+
     fn new(name: &str, argv: Vec<String>) -> XApp {
         XApp {
             name: name.into(),
@@ -222,6 +253,7 @@ impl XApp {
             pics: Default::default(),
             closing: None,
             alone: None,
+            typed: None,
         }
     }
 
@@ -287,7 +319,14 @@ impl XApp {
         x.set(root, "_NET_CURRENT_DESKTOP", CARDINAL, &[0])?;
         self.x = Some(x);
         self.resize()?;
-        self.child = Some(self.run(&self.argv)?);
+        if let Some(t) = &mut self.typed {
+            for s in t.waiting.drain(..) {
+                t.open.fetch_add(1, Ordering::SeqCst);
+                crate::gate::relay(s, self.display, self.cookie, t.open.clone());
+            }
+        } else {
+            self.child = Some(self.run(&self.argv)?);
+        }
         self.state = State::Program;
         Ok(())
     }
@@ -615,7 +654,10 @@ impl Native for XApp {
         if self.want != self.view && self.want != (0, 0) && self.last.elapsed() > Duration::from_millis(60) {
             let _ = self.resize();
         }
-        let over = self.child.as_mut().is_none_or(|c| c.try_wait().is_ok_and(|e| e.is_some()));
+        let over = match &self.typed {
+            Some(t) => t.open.load(Ordering::SeqCst) <= 0,
+            None => self.child.as_mut().is_none_or(|c| c.try_wait().is_ok_and(|e| e.is_some())),
+        };
         if over && self.wins.is_empty() {
             let since = *self.alone.get_or_insert_with(Instant::now);
             if matches!(self.state, State::Running) {
@@ -670,6 +712,21 @@ impl Native for XApp {
     }
     fn process(&self) -> Option<u32> {
         self.child.as_ref().map(|c| c.id())
+    }
+    fn caller(&mut self, group: i32, s: UnixStream) -> Option<UnixStream> {
+        let there = self.x.is_some();
+        match &mut self.typed {
+            Some(t) if t.group == group && !matches!(self.state, State::Failed(..)) => {
+                if there {
+                    t.open.fetch_add(1, Ordering::SeqCst);
+                    crate::gate::relay(s, self.display, self.cookie, t.open.clone());
+                } else {
+                    t.waiting.push(s);
+                }
+                None
+            }
+            _ => Some(s),
+        }
     }
     fn lively(&self) -> bool {
         self.changed || matches!(self.state, State::Server(_))

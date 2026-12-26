@@ -1041,10 +1041,15 @@ session_panel() {
 
 # With an X server or without (kb-session x): for everybody, from the next login on.
 xserver_panel() {
-    local S="$KB_LIB/kb-session" now sel said
+    local S="$KB_LIB/kb-session" now sel said why=""
     now=$("$S" x)
+    # (switched on, and still not there: megabyte/src/xserver.rs says why)
+    if [ "$now" = on ] && [ -z "${KB_X_DESK:-}" ]; then
+        why=$(cat "${XDG_RUNTIME_DIR:-$HOME/.cache}/megabyte-no-x" 2>/dev/null)
+        why="\Z1It is switched on, but does not run at the moment.\Zn${why:+\n$why}\n\n"
+    fi
     sel=$(kb_dialog --title " X server " --default-item "$now" --no-tags --ok-label "Use" --cancel-label "Back" --menu \
-        "How the desktop draws on the screen. The programs are the same in both, and so are your files.\n\nIt counts for everybody on this computer, after the next login." 0 74 0 \
+        "${why}How the desktop draws on the screen. The programs are the same in both, and so are your files.\n\nIt counts for everybody on this computer, after the next login." 0 74 0 \
         on  "With X: the Browser, office and others are fast and smooth$([ "$now" != on ] || echo "   (now)")" \
         off "Without X (noX): less memory, but those programs are slower$([ "$now" != off ] || echo "   (now)")") || return
     [ "$sel" != "$now" ] || return

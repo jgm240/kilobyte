@@ -57,6 +57,7 @@ impl Seat {
             return Ok(());
         }
         self.wm.on = true;
+        self.x.may_press();
         self.wm.saver = ext(self, "MIT-SCREEN-SAVER").map(|e| e.0);
         self.wm.randr = ext(self, "RANDR").map(|e| e.0);
         self.wm.xkb = ext(self, "XKEYBOARD");

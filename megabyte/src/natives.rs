@@ -106,6 +106,11 @@ pub trait Native {
     fn closing(&mut self) -> bool {
         true
     }
+    /// A program of this group wants another connection to an X server (gate.rs);
+    /// given back if that is not here.
+    fn caller(&mut self, _group: i32, s: std::os::unix::net::UnixStream) -> Option<std::os::unix::net::UnixStream> {
+        Some(s)
+    }
     /// It moves: draw it as often as possible.
     fn lively(&self) -> bool {
         false

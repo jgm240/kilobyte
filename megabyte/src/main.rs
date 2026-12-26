@@ -25,6 +25,7 @@ mod font;
 mod forecast;
 mod form;
 mod games;
+mod gate;
 mod gfx;
 mod glass;
 mod guest;
@@ -154,9 +155,15 @@ fn session() -> i32 {
                 if rc != NOT_HERE {
                     return rc;
                 }
+                xserver::without("It started, but the desktop could not use it.");
             }
-            Err(e) => eprintln!("megabyte: no X server: {} (going on without)", e),
+            Err(e) => {
+                eprintln!("megabyte: no X server: {} (going on without)", e);
+                xserver::without(&e.to_string());
+            }
         }
+    } else if let Some(why) = xserver::why_not() {
+        xserver::without(why);
     }
     let opened = Console::open().and_then(|c| Screen::open().map(|s| (c, s)));
     let (mut con, mut screen) = match opened {
@@ -473,6 +480,7 @@ fn script(text: &str) -> i32 {
             }
             ("start", _) => desk.start(rest),
             ("greet", _) => desk.greet(),
+            ("login", _) => desk.at_start(),
             ("sh", _) => {
                 desk.open_term("Terminal", rest, "M", &["bash".into(), "-c".into(), rest.into()], None);
             }

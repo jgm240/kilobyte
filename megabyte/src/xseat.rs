@@ -443,7 +443,8 @@ pub fn meaning(v: u32) -> Sym {
         0xff55 | 0xff9a => Sym::PageUp,
         0xff56 | 0xff9b => Sym::PageDown,
         0xff57 | 0xff9c => Sym::End,
-        0xff61 => Sym::Print,
+        // (with Shift it is the other meaning of the same key)
+        0xff61 | 0xff15 => Sym::Print,
         0xff63 | 0xff9e => Sym::Insert,
         0xffff | 0xff9f => Sym::Delete,
         0xffaa..=0xffb9 => Sym::Char(b"*+,-./0123456789"[(v - 0xffaa) as usize] as char),

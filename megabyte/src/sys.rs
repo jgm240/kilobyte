@@ -39,6 +39,10 @@ extern "C" {
     fn getuid() -> u32;
     fn statvfs64(path: *const c_char, out: *mut c_void) -> c_int;
     fn umask(m: u32) -> u32;
+    fn getpgid(pid: c_int) -> c_int;
+    fn getsockopt(fd: c_int, level: c_int, what: c_int, out: *mut c_void, n: *mut u32) -> c_int;
+    fn recvmsg(fd: c_int, m: *mut Msg, flags: c_int) -> isize;
+    fn sendmsg(fd: c_int, m: *const Msg, flags: c_int) -> isize;
     fn prctl(what: c_int, a: c_ulong, ...) -> c_int;
 }
 
@@ -309,6 +313,106 @@ pub fn end_group(mut c: Child) {
         unsafe { killpg(pid, SIGKILL) };
         let _ = c.wait();
     });
+}
+
+// --- between programs ------------------------------------------------------------
+#[repr(C)]
+struct Iov {
+    at: *mut c_void,
+    n: usize,
+}
+#[repr(C)]
+struct Msg {
+    name: *mut c_void,
+    name_n: u32,
+    iov: *mut Iov,
+    iov_n: usize,
+    control: *mut c_void,
+    control_n: usize,
+    flags: c_int,
+}
+/// At most so many open files come along with one piece.
+const FILES: usize = 28;
+const WORD: usize = std::mem::size_of::<usize>();
+/// The head of a control message: its length, and two numbers.
+const HEAD: usize = (WORD + 8).div_ceil(WORD) * WORD;
+
+/// Who is at the other end of a socket: the process and its user.
+pub fn peer(fd: RawFd) -> Option<(i32, u32)> {
+    let (mut v, mut n) = ([0i32; 3], 12u32);
+    let r = unsafe { getsockopt(fd, 1, 17, v.as_mut_ptr() as *mut c_void, &mut n) };
+    (r == 0 && n == 12 && v[0] > 0).then_some((v[0], v[1] as u32))
+}
+/// A program and what it starts belong together: the number of the group.
+pub fn group(pid: i32) -> i32 {
+    unsafe { getpgid(pid) }
+}
+/// Read what comes, and the open files that come along.
+pub fn receive_with(fd: RawFd, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd>)> {
+    let mut control = [0usize; (HEAD + FILES * 4) / WORD + 2];
+    let mut iov = Iov { at: buf.as_mut_ptr() as *mut c_void, n: buf.len() };
+    let mut m = Msg { name: std::ptr::null_mut(), name_n: 0, iov: &mut iov, iov_n: 1, control: control.as_mut_ptr() as *mut c_void, control_n: std::mem::size_of_val(&control), flags: 0 };
+    let n = loop {
+        let n = unsafe { recvmsg(fd, &mut m, 0x4000_0000) }; // (closed for programs that are started)
+        if n >= 0 {
+            break n as usize;
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    };
+    let b: &[u8] = unsafe { std::slice::from_raw_parts(control.as_ptr() as *const u8, m.control_n.min(std::mem::size_of_val(&control))) };
+    let int = |i: usize| b.get(i..i + 4).map_or(0, |v| i32::from_ne_bytes([v[0], v[1], v[2], v[3]]));
+    let mut files = vec![];
+    // (only one kind is ever sent here: open files)
+    if b.len() >= HEAD && int(WORD) == 1 && int(WORD + 4) == 1 {
+        let len = control[0].min(b.len());
+        files = (HEAD..len).step_by(4).filter(|i| i + 4 <= len).map(|i| unsafe { OwnedFd::from_raw_fd(int(i)) }).collect();
+    }
+    Ok((n, files))
+}
+/// Send all of `d`, with these open files.
+pub fn send_with(fd: RawFd, d: &[u8], files: &[RawFd]) -> io::Result<()> {
+    let (mut at, mut files) = (0, &files[..files.len().min(FILES)]);
+    while at < d.len() {
+        let mut control = [0usize; (HEAD + FILES * 4) / WORD + 2];
+        let len = HEAD + files.len() * 4;
+        if !files.is_empty() {
+            control[0] = len;
+            let b = unsafe { std::slice::from_raw_parts_mut(control.as_mut_ptr() as *mut u8, std::mem::size_of_val(&control)) };
+            for (i, v) in [1, 1].iter().enumerate() {
+                b[WORD + i * 4..WORD + i * 4 + 4].copy_from_slice(&i32::to_ne_bytes(*v));
+            }
+            for (i, f) in files.iter().enumerate() {
+                b[HEAD + i * 4..HEAD + i * 4 + 4].copy_from_slice(&f.to_ne_bytes());
+            }
+        }
+        let mut iov = Iov { at: d[at..].as_ptr() as *mut c_void, n: d.len() - at };
+        let m = Msg { name: std::ptr::null_mut(), name_n: 0, iov: &mut iov, iov_n: 1, control: if files.is_empty() { std::ptr::null_mut() } else { control.as_mut_ptr() as *mut c_void }, control_n: if files.is_empty() { 0 } else { len.div_ceil(WORD) * WORD }, flags: 0 };
+        let n = unsafe { sendmsg(fd, &m, 0x4000) }; // (an error, not a signal, if nobody is there)
+        if n < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(e);
+        }
+        at += n as usize;
+        files = &[];
+    }
+    Ok(())
+}
+/// Everything from one to the other, until the first one ends.
+pub fn pass_on(from: RawFd, to: RawFd) -> io::Result<()> {
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let (n, files) = receive_with(from, &mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        send_with(to, &buf[..n], &files.iter().map(|f| f.as_raw_fd()).collect::<Vec<_>>())?;
+    }
 }
 
 /// SIGTERM.

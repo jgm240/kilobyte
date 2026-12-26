@@ -3,3 +3,6 @@
 [ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
 [ -r ~/.bashrc ] && . ~/.bashrc
 bind -x '"\C-@": /usr/lib/kilobyte/apps/kbfind' 2>/dev/null
+# Megabyte without an X server: X programs typed here get a window all the same
+# (megabyte/src/gate.rs).
+[ -n "${DISPLAY:-}" ] || [ -z "${KB_X_DISPLAY:-}" ] || export DISPLAY="$KB_X_DISPLAY"

@@ -531,6 +531,10 @@ impl X {
     pub fn button(&mut self, b: u8, down: bool) {
         self.fake(if down { 4 } else { 5 }, b, 0, 0);
     }
+    /// So that `key` works on a server whose windows we do not look after alone.
+    pub fn may_press(&mut self) {
+        self.test = self.extension("XTEST").map_or(0, |e| e.0);
+    }
     /// No key ends the X server.
     pub fn disarm(&mut self) {
         const END: u32 = 0xfed5;
@@ -569,6 +573,9 @@ impl X {
         Some((c, false, false))
     }
     pub fn key(&mut self, k: &Key) {
+        if self.test == 0 {
+            return;
+        }
         let Some(sym) = keysym(k.sym) else { return };
         let letter = matches!(k.sym, Sym::Char(_));
         let short = k.mods & (CTRL | ALT | SUPER) != 0;

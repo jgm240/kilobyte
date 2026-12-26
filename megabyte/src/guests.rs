@@ -213,6 +213,33 @@ impl Desk {
         let _ = g.tick();
         self.add(app, name.to_string(), r, Body::Native(Box::new(g)));
     }
+    /// X programs that were typed into the Terminal, without an X server: each
+    /// gets a window like those from the menus, as soon as it has one to show.
+    fn gate_tick(&mut self) {
+        for (s, pid) in self.gate.as_ref().map(|g| g.callers()).unwrap_or_default() {
+            let group = sys::group(pid);
+            let here = self.windows.iter_mut().filter_map(|w| w.native()).try_fold(s, |s, n| n.caller(group, s));
+            let Some(s) = here else { continue };
+            if let Some(s) = self.behind.iter_mut().try_fold(s, |s, a| a.caller(group, s)) {
+                self.behind.push(crate::xapp::XApp::typed(&gate::name_of(pid), group, s));
+            }
+        }
+        let mut i = 0;
+        while i < self.behind.len() {
+            let a = &mut self.behind[i];
+            let _ = a.tick();
+            if a.shows() {
+                let g = self.behind.remove(i);
+                let ((w, h), name) = (g.size(), g.title());
+                let r = self.spot(w, h);
+                self.add("mb:x", name, r, Body::Native(Box::new(g)));
+            } else if a.over() {
+                self.behind.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
     fn browse(&mut self, page: Option<&Path>) {
         let argv = crate::xapp::browser_command(page);
         let open = self.windows.iter().any(|w| w.app == "mb:browser");
