@@ -33,6 +33,14 @@ fn helper() -> Option<&'static str> {
     ["/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"].into_iter().find(|p| Path::new(p).exists())
 }
 
+/// For the login screen: nobody gets in unchecked there.
+pub fn can_check() -> bool {
+    helper().is_some()
+}
+pub fn may_log_in(user: &str, password: &str) -> bool {
+    can_check() && right(user, password)
+}
+
 fn right(user: &str, password: &str) -> bool {
     // (nothing to check with: nobody is locked out)
     // (somebody of a domain: PAM asks it, see py/pamcheck.py)
@@ -54,6 +62,41 @@ fn right(user: &str, password: &str) -> bool {
 fn user() -> String {
     let id = Command::new("id").arg("-un").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     if id.is_empty() { std::env::var("USER").unwrap_or_default() } else { id }
+}
+
+/// The wallpaper gone dark, with the clock at `y` (less than 0: none) and the day under it; gives
+/// the line where they end.
+pub fn backdrop(c: &mut Canvas, wall: &Canvas, l: &Look, blink: bool, y: i32) -> i32 {
+    let all = c.all();
+    c.blit(&wall.px, wall.w, wall.h, 0, 0);
+    c.shade(all, l.line, 120);
+    // and darker still towards the bottom
+    for i in 0..32 {
+        let y = all.h / 2 + all.h * i / 64;
+        c.shade(Rect::new(0, y, all.w, all.h / 2 + all.h * (i + 1) / 64 - y), l.line, i as u32 * 5);
+    }
+    if y < 0 {
+        return y;
+    }
+    let (white, dim) = (0xffffff, 0xd8d3e6);
+    let t = sys::now();
+    let n = (all.w / 130).clamp(4, 14);
+    let hour = if crate::look::twelve() { (t.hour + 11) % 12 + 1 } else { t.hour };
+    let time = format!("{:02}{}{:02}", hour, if blink { ":" } else { " " }, t.min);
+    // (the colon keeps its room while it is away)
+    let cw = |s: &str| text_width(s) * n + n;
+    let wide = cw(&format!("{:02}", hour)) + cw(":") + cw(&format!("{:02}", t.min)) - n;
+    let mut x = (all.w - wide) / 2;
+    for ch in time.chars() {
+        let w = if ch == ' ' { cw(":") } else { cw(&ch.to_string()) };
+        c.text_big(x + n / 2, y + n / 2, &ch.to_string(), l.line, n);
+        c.text_big(x, y, &ch.to_string(), white, n);
+        x += w;
+    }
+    let day = format!("{}, {} {}", DAYS[t.weekday.clamp(0, 6) as usize], t.day, MONTHS[t.month.clamp(0, 11) as usize]);
+    let y = y + 16 * n + 6;
+    c.text_big((all.w - text_width(&day) * 2) / 2, y, &day, dim, 2);
+    y
 }
 
 impl Lock {
@@ -110,33 +153,9 @@ impl Lock {
     }
 
     pub fn draw(&self, c: &mut Canvas, wall: &Canvas, l: &Look, status: &[String; 5]) {
-        let all = Rect::new(0, 0, c.w, c.h);
-        c.blit(&wall.px, wall.w, wall.h, 0, 0);
-        c.shade(all, l.line, 120);
-        // and darker still towards the bottom
-        for i in 0..32 {
-            let y = all.h / 2 + all.h * i / 64;
-            c.shade(Rect::new(0, y, all.w, all.h / 2 + all.h * (i + 1) / 64 - y), l.line, i as u32 * 5);
-        }
-        let (white, dim) = (0xffffff, 0xd8d3e6);
-        let t = sys::now();
-        let n = (all.w / 130).clamp(4, 14);
-        let hour = if crate::look::twelve() { (t.hour + 11) % 12 + 1 } else { t.hour };
-        let time = format!("{:02}{}{:02}", hour, if self.blink { ":" } else { " " }, t.min);
-        // (the colon keeps its room while it is away)
-        let cw = |s: &str| text_width(s) * n + n;
-        let wide = cw(&format!("{:02}", hour)) + cw(":") + cw(&format!("{:02}", t.min)) - n;
-        let y = all.h * 15 / 100;
-        let mut x = (all.w - wide) / 2;
-        for ch in time.chars() {
-            let w = if ch == ' ' { cw(":") } else { cw(&ch.to_string()) };
-            c.text_big(x + n / 2, y + n / 2, &ch.to_string(), l.line, n);
-            c.text_big(x, y, &ch.to_string(), white, n);
-            x += w;
-        }
-        let day = format!("{}, {} {}", DAYS[t.weekday.clamp(0, 6) as usize], t.day, MONTHS[t.month.clamp(0, 11) as usize]);
-        let y = y + 16 * n + 6;
-        c.text_big((all.w - text_width(&day) * 2) / 2, y, &day, dim, 2);
+        let all = c.all();
+        let dim = 0xd8d3e6;
+        let y = backdrop(c, wall, l, self.blink, all.h * 15 / 100);
 
         // who it is, and the password
         let k = Rect::new((all.w - 320) / 2, (all.h * 60 / 100).max(y + 50), 320, 168);

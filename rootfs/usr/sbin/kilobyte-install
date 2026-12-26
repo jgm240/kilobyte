@@ -396,6 +396,7 @@ EOF
         echo "UUID=$WIN_UUID  /media/windows  vfat  nofail,uid=$(chroot "$TARGET" id -u "$NAME"),gid=$(chroot "$TARGET" id -g "$NAME"),umask=022,utf8  0  0" >> "$TARGET/etc/fstab"
     fi
     [ "$AUTOLOGIN" = yes ] && write_autologin "$TARGET" "$NAME"
+    in_target /usr/lib/kilobyte/boot-style config      # Megabyte's login screen
 
     in_target setupcon --save-only --force    # font and keyboard at boot
 

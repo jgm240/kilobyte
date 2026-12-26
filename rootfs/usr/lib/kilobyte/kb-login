@@ -1,0 +1,42 @@
+#!/bin/sh
+# Who logs in on the computer's own screen (getty@tty1, when nobody is logged
+# in by itself): Megabyte's login screen, or the text login.
+#
+#   kb-login TTY TERM     (root, on that console) ask, then log in
+#   kb-login screen       status 0: it will be the one with pictures
+#
+# Megabyte's screen only says who it is and has checked the password; the
+# session is started by agetty and login, as with the automatic login. If
+# anything about it does not work, it is the text login: nobody is locked out.
+KEEP=/var/lib/kilobyte/last-login
+
+pictures() {
+    [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && [ -x /usr/bin/megabyte ] || return 1
+    # (these are used with the text login, which is read aloud)
+    [ ! -e /etc/kilobyte/speech-on ] && [ ! -e /etc/kilobyte/braille-on ] || return 1
+    ! grep -qE 'kilobyte\.(login=text|speech=1|braille=1)|(^| )(single|emergency|rescue)( |$)' /proc/cmdline
+}
+
+if [ "${1:-}" = screen ]; then
+    pictures
+    exit
+fi
+tty=${1:?which console} term=${2:-linux}
+if pictures; then
+    dir=$(mktemp -d /run/kb-login.XXXXXX) || dir=
+    if [ -n "$dir" ]; then
+        TERM=$term /usr/bin/megabyte --login "$dir/who" 2> "$dir/why"
+        rc=$?
+        who=$(cat "$dir/who" 2>/dev/null)
+        [ ! -s "$dir/why" ] || logger -t kb-login < "$dir/why" 2>/dev/null
+        rm -rf "$dir"
+        case $who in -* | *[[:space:]:/]*) who= ;; esac
+        if [ $rc = 0 ] && [ -n "$who" ] && getent passwd "$who" >/dev/null; then
+            mkdir -p "${KEEP%/*}" && printf '%s\n' "$who" > "$KEEP"
+            exec /sbin/agetty --autologin "$who" --noclear "$tty" "$term"
+        fi
+        case $rc in 0 | 3 | 5) ;; *) /usr/bin/megabyte --restore-console 2>/dev/null; stty sane 2>/dev/null ;; esac
+    fi
+fi
+/usr/lib/kilobyte/boot-style over 2>/dev/null
+exec /sbin/agetty --noclear "$tty" "$term"

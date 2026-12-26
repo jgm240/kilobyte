@@ -7,9 +7,9 @@
 # (systemd stops printing its status lines to the console).
 kill -s RTMIN+21 1 2>/dev/null || true
 # Megabyte's boot animation goes on until the desktop is there; only when
-# somebody has to log in first it ends here.
+# somebody has to log in as text first it ends here.
 if [ "$(/usr/lib/kilobyte/boot-style)" = animation ]; then
-    grep -qs -- --autologin /etc/systemd/system/getty@tty1.service.d/*.conf || /usr/lib/kilobyte/boot-style over
+    grep -qs -- --autologin /etc/systemd/system/getty@tty1.service.d/*.conf || /usr/lib/kilobyte/kb-login screen || /usr/lib/kilobyte/boot-style over
     exit 0
 fi
 [ -e /etc/kilobyte/post-off ] && { printf '\033[r\033[0m\033[2J\033[H'; exit 0; }

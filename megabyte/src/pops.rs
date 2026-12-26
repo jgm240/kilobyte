@@ -28,6 +28,14 @@ const ARROW: &str = "\
 #     #++#
       #++#
        ##";
+/// The usual pointer, for the login screen.
+pub fn arrow(c: &mut Canvas, x: i32, y: i32, n: i32) {
+    for (j, row) in ARROW.lines().enumerate() {
+        for (i, ch) in row.bytes().enumerate().filter(|(_, b)| *b != b' ') {
+            c.fill(Rect::new(x + i as i32 * n, y + j as i32 * n, n, n), if ch == b'#' { 0x0f0d1c } else { 0xffffff });
+        }
+    }
+}
 const WIDE: &str = "\
     #         #
    ##         ##

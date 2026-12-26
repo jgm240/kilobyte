@@ -1,0 +1,35 @@
+# The login screen (kb-login, megabyte/src/greet.rs): who gets in, and on a
+# whole computer that is typed at.
+name: Login
+on:
+  push:
+    branches: [megabyte, megabyte-test]
+    paths: ["tests/login/**", "rootfs/usr/lib/kilobyte/kb-login", "rootfs/usr/lib/kilobyte/boot-style", "megabyte/src/greet.rs", "megabyte/src/lock.rs", ".github/workflows/login.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  choice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/login/run.sh
+  computer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: What it needs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 seabios vgabios ipxe-qemu socat xorriso mtools dosfstools ffmpeg > /dev/null 2>&1 ||
+              sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 seabios ipxe-qemu socat xorriso mtools dosfstools ffmpeg > /dev/null
+          sudo chmod 666 /dev/kvm
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/../t:/t" debian:trixie sh -c 'apt-get update -qq; apt-get install -y -qq --no-install-recommends cargo rustc gcc libc6-dev > /dev/null 2>&1; cp -r /src/megabyte /m; cd /m; CARGO_TARGET_DIR=/t cargo build -q --release --offline'
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download megabyte-v1.5 -p megabyte-1.5-amd64.iso
+          tests/login/pc.sh megabyte-1.5-amd64.iso ../t/release/megabyte pictures
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: login-pictures, path: pictures }

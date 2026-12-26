@@ -17,6 +17,21 @@ megabyte() { [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] && [ -x /
 config() {
     # the text login says whose it is
     [ ! -f /etc/issue ] || sed -i 's/Kilobyte/Megabyte/g' /etc/issue
+    # Who is not logged in by itself gets Megabyte's login screen. (The names
+    # of autologin.conf and firstboot.conf come later, so those win. Should
+    # kb-login be gone, after the way back to an older version, it is the
+    # text login.)
+    d=/etc/systemd/system/getty@tty1.service.d
+    if [ -x /usr/lib/kilobyte/kb-login ]; then
+        mkdir -p $d
+        cat > $d/10-megabyte.conf <<'CFG'
+# Megabyte's login screen (made by /usr/lib/kilobyte/boot-style)
+[Service]
+ExecStart=
+ExecStart=-/bin/sh -c 'l=/usr/lib/kilobyte/kb-login; [ ! -x $$l ] || exec $$l "$$0" "$$1"; exec /sbin/agetty --noclear "$$0" "$$1"' %I $TERM
+CFG
+        [ ! -d /run/systemd/system ] || systemctl daemon-reload 2>/dev/null || true
+    fi
     more="quiet loglevel=3 vt.global_cursor_default=0"
     [ ! -e $OFF ] || more=""
     if [ -d /etc/default ] && [ -e /etc/default/grub ]; then
@@ -38,7 +53,8 @@ CFG
 
 case ${1:-} in
     config)
-        megabyte && config ;;
+        # (not a mistake where this is not Megabyte)
+        ! megabyte || config ;;
     set)
         megabyte || exit 1
         case ${2:-} in

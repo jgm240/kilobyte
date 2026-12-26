@@ -27,10 +27,15 @@ fn current() -> Option<Vec<Color>> {
     let when = std::fs::metadata(file()).and_then(|m| m.modified()).ok()?;
     let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if k.as_ref().map(|k| k.0) != Some(when) {
-        let (w, h, px) = crate::natives::ppm(&std::fs::read(file()).ok()?)?;
-        *k = (w == SIDE && h == SIDE).then_some((when, px));
+        *k = parse(&std::fs::read(file()).ok()?).map(|px| (when, px));
     }
     k.as_ref().map(|k| k.1.clone())
+}
+
+/// The dots of a picture that was kept.
+pub fn parse(d: &[u8]) -> Option<Vec<Color>> {
+    let (w, h, px) = crate::natives::ppm(d)?;
+    (w == SIDE && h == SIDE && px.len() == (SIDE * SIDE) as usize).then_some(px)
 }
 
 fn keep(px: &[Color]) -> bool {

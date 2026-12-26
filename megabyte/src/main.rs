@@ -8,6 +8,7 @@
 //!   megabyte --start ID           start a program or open a page ("Settings:Wi-Fi")
 //!   megabyte --set KEY VALUE      change a setting of the desktop (Looks)
 //!   megabyte --splash             the picture while the computer starts (root)
+//!   megabyte --login FILE         the login screen (root; kb-login starts it)
 //!   megabyte --script FILE        without a screen: do what FILE says (tests)
 mod appicon;
 mod apps;
@@ -28,6 +29,7 @@ mod games;
 mod gate;
 mod gfx;
 mod glass;
+mod greet;
 mod guest;
 mod icons;
 mod json;
@@ -121,6 +123,8 @@ fn main() {
             }
         },
         Some("--splash") => splash::run(),
+        Some("--login") if args.len() == 2 => greet::run(&args[1]),
+        Some("--login-picture") => greet::picture(&args[1..]),
         Some("--sound") if args.len() == 2 => tones::alone(&args[1]),
         Some("--dialog") => ask::dialog(&args[1..]),
         Some("--native") if args.len() > 1 => ask::native(&args[1], args.get(2).map(String::as_str)),
