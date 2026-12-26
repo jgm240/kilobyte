@@ -1039,6 +1039,25 @@ session_panel() {
     done
 }
 
+# With an X server or without (kb-session x): for everybody, from the next login on.
+xserver_panel() {
+    local S="$KB_LIB/kb-session" now sel said
+    now=$("$S" x)
+    sel=$(kb_dialog --title " X server " --default-item "$now" --no-tags --ok-label "Use" --cancel-label "Back" --menu \
+        "How the desktop draws on the screen. The programs are the same in both, and so are your files.\n\nIt counts for everybody on this computer, after the next login." 0 74 0 \
+        on  "With X: the Browser, office and others are fast and smooth$([ "$now" != on ] || echo "   (now)")" \
+        off "Without X (noX): less memory, but those programs are slower$([ "$now" != off ] || echo "   (now)")") || return
+    [ "$sel" != "$now" ] || return
+    kb_sudo || return
+    if ! said=$(sudo "$S" x "$sel" 2>&1); then
+        kb_msg "X server" "\Z1It could not be changed.\Zn\n\n$said"
+        return
+    fi
+    kb_dialog --title " X server " --yes-label "Log out" --no-label "Later" --yesno \
+        "Done. It is used after you log out and in again.\n\nLog out now? Save your work first." 0 60 || return
+    /usr/bin/megabyte --start Logout
+}
+
 login_screen_panel() { # login_screen_panel "on|off NAME"
     local name=${1#* }
     if [ "${1%% *}" = on ]; then
@@ -1058,13 +1077,11 @@ channel_panel() {
     now=$("$KB_LIB/kb-update" channel)
     sel=$(kb_dialog --title " Update channel " --default-item "$now" --ok-label "Use" --cancel-label "Back" --menu \
         "Which Megabyte this computer gets (now: $now).\n\nChanging it is at your own risk. Your files and settings stay, but make a backup first if you cannot do without this computer." 0 72 0 \
-        normal "Megabyte: programs like the Browser have real windows" \
-        nox    "Megabyte noX: the desktop alone, never on an X server" \
+        normal "What most people have" \
         test   "Test versions: the newest things first, and their mistakes") || return 1
     [ "$sel" != "$now" ] || return 1
     case $sel in
         test) warn="Test versions are tried out much less. Something may not work, or the desktop may not start at all.\n\nBack again: choose \"normal\" here. If the desktop does not start, take \"Undo the last update\" in the boot menu." ;;
-        nox)  warn="Without an X server the desktop needs less memory. Programs such as the Browser still open in windows, but more slowly." ;;
         *)    warn="This is the Megabyte most people have. If you come from a test version, some things from it will be gone again." ;;
     esac
     kb_dialog --title " At your own risk " --defaultno --yes-label "Change" --no-label "Cancel" --yesno "$warn\n\nChange to \"$sel\"?" 0 66 || return 1
@@ -1074,11 +1091,6 @@ channel_panel() {
         return 1
     fi
     rm -f "$KB_CONF/update-latest"
-    # (the same programs, only started in another way)
-    if [ "$sel$now" = noxnormal ] || [ "$sel$now" = normalnox ]; then
-        kb_msg "Update channel" "Done. Log out and in again (Programs > Log out) to use it." 8 56
-        return 1
-    fi
 }
 
 update_panel() {
@@ -1087,7 +1099,7 @@ update_panel() {
     local name=Kilobyte items=()
     [ "$KB_VARIANT" != megabyte ] || name=Megabyte
     items=(Check "Look for a newer $name")
-    [ "$name" != Megabyte ] || items+=(Channel "Normal, noX or test versions (now: $("$KB_LIB/kb-update" channel))")
+    [ "$name" != Megabyte ] || items+=(Channel "Normal or test versions (now: $("$KB_LIB/kb-update" channel))")
     [ -z "$prev" ] || items+=(Undo "Undo the last update (back to ${prev:0:7})")
     if [ ${#items[@]} -gt 2 ]; then
         sel=$(kb_dialog --title " $name Update " --ok-label "Select" --cancel-label "Back" --menu \
@@ -1770,7 +1782,8 @@ settings_items() {
         About      "About this computer"           "Processor, memory, disk and version"
     )
     case $(uname -m) in x86_64 | i?86) items+=(Graphics "Graphics" "Your graphics card and its driver") ;; esac
-    [ -z "${KB_MEGABYTE:-}" ] || items+=(Session "Other desktops" "Xfce, KDE, GNOME and others from APT, and back")
+    [ -z "${KB_MEGABYTE:-}" ] || items+=(Session "Other desktops" "Xfce, KDE, GNOME and others from APT, and back" \
+        XServer "X server: $([ -e /etc/kilobyte/nox ] && echo "off (noX)" || echo on)" "The desktop with X or without (noX)")
     # Megabyte: its desktop has pages of its own for colours, wallpaper, text
     # size and screen saver (megabyte/src/easy.rs); what is only about the
     # text-mode desktop is not there at all.
@@ -1891,6 +1904,7 @@ while true; do
         SwitchUser) switch_user_panel ;;
         Remote)     remote_panel ;;
         Session)    session_panel ;;
+        XServer)    xserver_panel ;;
         Graphics)   graphics_panel ;;
         Desktop)    desktop_panel ;;
         Defaults)   defaults_panel ;;

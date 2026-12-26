@@ -1,5 +1,5 @@
 //! The X server the desktop runs on, on the console somebody logged in on.
-use crate::look::{home, no_x, Settings};
+use crate::look::{home, no_x};
 use crate::x11::authority;
 use std::io::{self, Read};
 use std::os::unix::fs::DirBuilderExt;
@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 const XORG: &str = "/usr/bin/Xorg";
 
-/// Not in the noX edition, not if somebody does not want it, and not when the
+/// Not if it is switched off (Settings, X server; so the noX edition comes), and not when the
 /// desktop had to be started again: then the simpler way is the safer one.
 pub fn wanted() -> bool {
-    !no_x() && Path::new(XORG).exists() && console().is_some() && std::env::var_os("KB_MEGABYTE_AGAIN").is_none() && Settings::load().get("on_x", crate::tune::usual("on_x")) == "1"
+    !no_x() && Path::new(XORG).exists() && console().is_some() && std::env::var_os("KB_MEGABYTE_AGAIN").is_none()
 }
 
 /// The number of the console this runs on.

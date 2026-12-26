@@ -411,7 +411,9 @@ stage_rootfs() {
     if [ -n "$NOX" ]; then
         : > "$r/etc/kilobyte/nox"
     fi
-    [ -n "$MEGA" ] && [ -z "$NOX" ] || rm -rf "$r/usr/share/xsessions"
+    [ -n "$MEGA" ] || rm -rf "$r/usr/share/xsessions"
+    # (kb-session x: put aside, for whoever switches X on later)
+    [ -z "$NOX" ] || mv "$r/usr/share/xsessions/megabyte.desktop" "$r/usr/share/xsessions/megabyte.desktop.off"
     cp /src/image/customize.sh "$r/tmp/customize.sh"
     # customize.sh runs in the system: it needs /proc, /sys and /dev there,
     # and no service may be started by a package script.

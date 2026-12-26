@@ -1,0 +1,17 @@
+# Wireless screens (py/cast.py), when the other one leads the Wi-Fi Direct
+# connection: only an address, the Internet stays where it is.
+[Match]
+WLANInterfaceType=p2p-client
+
+[Network]
+DHCP=ipv4
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+
+[DHCPv4]
+UseDNS=no
+UseNTP=no
+UseRoutes=no
+UseGateway=no
+UseDomains=no
+UseHostname=no

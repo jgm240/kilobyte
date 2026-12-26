@@ -57,5 +57,14 @@ ok "there is one" "$($S screen)" "on gdm3"
 $A screen off 2> /dev/null; ok "not for everybody" "$? $($S screen)" "1 on gdm3"
 $S screen off; ok "off" "$? $($S screen)" "0 off gdm3"
 $S screen on; ok "on again" "$? $($S screen) $(readlink /etc/systemd/system/display-manager.service)" "0 on gdm3 /usr/lib/systemd/system/gdm3.service"
+# with an X server or without (what the noX edition is)
+mkdir -p /etc/kilobyte; [ -e /usr/bin/Xorg ] || ln -s /bin/true /usr/bin/Xorg
+ok "with X at first" "$($S x)" on
+$A x off 2> /dev/null; ok "not for everybody" "$? $($S x)" "1 on"
+$S x off; ok "without X" "$? $($S x) $(ls /etc/kilobyte/nox) $(ls /usr/share/xsessions | grep megabyte)" "0 off /etc/kilobyte/nox megabyte.desktop.off"
+$S x off; ok "twice is no mistake" "$? $($S x)" "0 off"
+like "the others are still there" "$($A list)" "x11:icewm"
+$S x on; ok "with X again" "$? $($S x) $(ls /usr/share/xsessions | grep megabyte)" "0 on megabyte.desktop"
+mv /usr/bin/Xorg /tmp/; $S x off; $S x on 2> /dev/null; ok "no X server, no X" "$? $($S x)" "1 off"; mv /tmp/Xorg /usr/bin/
 [ $bad = 0 ] && echo "All right."
 exit $bad

@@ -793,13 +793,66 @@ impl Desk {
     pub fn compose(&mut self) -> Vec<Rect> {
         let todo = std::mem::take(&mut self.damage);
         let mut c = std::mem::replace(&mut self.canvas, Canvas::new(1, 1));
-        for r in &todo {
-            c.set_clip(*r);
-            self.draw(&mut c);
+        let todo = if self.glass.on { self.compose_glass(&mut c, todo) } else { todo };
+        if !self.glass.on {
+            for r in &todo {
+                c.set_clip(*r);
+                self.draw(&mut c);
+            }
         }
         c.set_clip(c.all());
         self.canvas = c;
         todo
+    }
+    /// The same with glass. What changes is seen through every pane near it, so
+    /// those places change as well; and to draw a pane, what is around the place
+    /// has to be there. So more is drawn, aside, and only the place is taken.
+    fn compose_glass(&mut self, c: &mut Canvas, todo: Vec<Rect>) -> Vec<Rect> {
+        let panes = self.panes();
+        let far = self.glass.reach();
+        let near = |r: Rect| panes.iter().filter(|p| p.hits(r)).count() as i32;
+        for r in todo {
+            let wide = r.inset(-far);
+            self.hurt(if near(wide) > 0 { wide } else { r });
+        }
+        let todo = std::mem::take(&mut self.damage);
+        let mut aside = std::mem::replace(&mut self.aside, Canvas::new(1, 1));
+        if (aside.w, aside.h) != (c.w, c.h) {
+            aside = Canvas::new(c.w, c.h);
+        }
+        for r in &todo {
+            let n = near(r.inset(-far)).min(5);
+            if n == 0 {
+                c.set_clip(*r);
+                self.draw(c);
+                continue;
+            }
+            aside.set_clip(r.inset(-far * n));
+            self.draw(&mut aside);
+            c.set_clip(*r);
+            c.blit(&aside.px, aside.w, aside.h, 0, 0);
+        }
+        self.aside = aside;
+        todo
+    }
+    /// Everything that is glass just now.
+    fn panes(&self) -> Vec<Rect> {
+        if self.saver.is_some() || self.lock.is_some() {
+            return vec![];
+        }
+        let mut v: Vec<Rect> = self.windows.iter().filter(|w| self.visible(w)).map(|w| w.ground(&self.look, &self.theme, false, self.glass.windows).0).filter(|r| !r.empty()).collect();
+        v.push(self.rail_box());
+        v.extend(self.pop_rect());
+        v.extend(self.tip_rect());
+        v.extend(self.note_rects());
+        v.extend(self.tile_rects().into_iter().map(|t| t.0));
+        v
+    }
+    fn lift(&self, c: &Canvas, r: Rect) -> Option<Pane> {
+        self.glass.lift(c, r, corner(r), r)
+    }
+    fn lay(&self, c: &mut Canvas, p: Option<Pane>, l: &Look) {
+        self.glass.lay(c, p, &[l.panel, l.well], rim(l), [l.text, l.dim]);
     }
 
     fn draw(&mut self, c: &mut Canvas) {
@@ -815,7 +868,12 @@ impl Desk {
         // What lies wholly under a window is not drawn.
         let space = self.space;
         let clip = c.clip();
-        let bottom = self.windows.iter().rposition(|w| !w.minimised && w.space == space && w.rect.inset(crate::gfx::radius().max(2)).and(clip) == clip);
+        let (glass, theme) = (self.glass, self.theme);
+        let bottom = self.windows.iter().rposition(|w| {
+            // (glass hides nothing)
+            let solid = if !glass.on { w.rect } else if w.ground(&l, &theme, false, glass.windows).0 == w.rect { Rect::default() } else { w.inside() };
+            !w.minimised && w.space == space && solid.inset(crate::gfx::radius().max(2)).and(clip) == clip
+        });
         if bottom.is_none() {
             c.blit(&self.wall.px, self.wall.w, self.wall.h, 0, 0);
             if let Some(f) = self.valley.as_ref().and_then(|v| v.falling.as_ref()) {
@@ -828,7 +886,10 @@ impl Desk {
         let layers: Vec<usize> = self.pets.iter().map(|p| self.layer(p)).collect();
         for (i, w) in self.windows.iter_mut().enumerate().skip(bottom.unwrap_or(0)).filter(|(_, w)| !w.minimised && w.space == space) {
             let on = Some(w.id) == self.focus;
-            w.draw(c, &l, &self.theme, on, hover.filter(|(id, _)| *id == w.id).map(|(_, p)| p));
+            let (part, ground) = if glass.on { w.ground(&l, &theme, on, glass.windows) } else { (Rect::default(), vec![]) };
+            let under = glass.lift(c, w.rect, w.corner(), part);
+            w.draw(c, &l, &theme, on, hover.filter(|(id, _)| *id == w.id).map(|(_, p)| p));
+            glass.lay(c, under, &ground, rim(&l), if on { [l.text, l.dim] } else { [l.dim; 2] });
             living::cover(c, w.rect, snow[&w.id], w.id as i32);
             if let Some(i) = &self.inside {
                 Desk::draw_inside(i, w, c);
@@ -847,16 +908,19 @@ impl Desk {
         self.draw_inside_all(c, &l);
         if let Some(r) = self.pop_rect() {
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
+                let glass = self.lift(c, r);
                 c.shadow(r, corner(r), SHADOW, l.line);
                 let under = c.corners(r, corner(r));
                 self.raised(c, r, &l);
                 self.draw_pop(c, r, &l);
                 c.cut(&under, rim(&l));
+                self.lay(c, glass, &l);
             }
         } else {
             self.draw_tip(c, &l);
         }
         for (n, r) in self.notes.iter().zip(self.note_rects()) {
+            let glass = self.lift(c, r);
             c.shadow(r, corner(r), SHADOW, l.line);
             let under = c.corners(r, corner(r));
             self.raised(c, r, &l);
@@ -869,6 +933,7 @@ impl Desk {
             if let Some((t, _)) = &n.act {
                 button(c, Rect::new(r.x + 17, r.bottom() - 37, text_width(t) + 28, 27), t, &l, true);
             }
+            self.lay(c, glass, &l);
         }
         if let Some(Drag::Icon { i, started: true, .. }) = self.drag {
             if let Some(k) = self.icons.get(i) {
@@ -922,29 +987,45 @@ impl Desk {
         self.draw_prints(c);
         self.pets.iter().filter(|k| self.layer(k) == 0).for_each(|k| k.draw(c, l));
         // the weather and the news
-        let a = self.work();
-        let mut y = a.y + 14;
-        for (title, lines) in &self.tiles {
-            let w = 280;
-            let text: Vec<String> = lines.iter().flat_map(|t| { let mut v = wrap(t, w - 28); v.truncate(2); v }).take(14).collect();
-            let r = Rect::new(a.right() - w - 16, y, w, 34 + 17 * text.len() as i32);
-            if r.bottom() > a.bottom() - 10 {
-                break;
-            }
+        for (r, title, text) in self.tile_rects() {
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(c.clip()) {
+                let glass = self.lift(c, r);
                 c.shadow(r, corner(r), SHADOW, l.line);
                 self.raised(c, r, l);
                 c.text(r.x + 14, r.y + 7, title, l.accent);
                 for (i, t) in text.iter().enumerate() {
                     c.text(r.x + 14, r.y + 26 + 17 * i as i32, t, l.text);
                 }
+                self.lay(c, glass, l);
+            }
+        }
+    }
+    /// The weather and the news: where, the heading and the lines.
+    fn tile_rects(&self) -> Vec<(Rect, &String, Vec<String>)> {
+        let (a, w, mut v) = (self.work(), 280, vec![]);
+        let mut y = a.y + 14;
+        for (title, lines) in &self.tiles {
+            let text: Vec<String> = lines.iter().flat_map(|t| { let mut v = wrap(t, w - 28); v.truncate(2); v }).take(14).collect();
+            let r = Rect::new(a.right() - w - 16, y, w, 34 + 17 * text.len() as i32);
+            if r.bottom() > a.bottom() - 10 {
+                break;
             }
             y = r.bottom() + 14;
+            v.push((r, title, text));
         }
+        v
     }
 
     fn draw_rail(&self, c: &mut Canvas, l: &Look) {
         let b = self.rail_box();
+        // (as glass, it is one that goes on beyond the screen: only the side towards the windows is an edge)
+        let on = |b: Rect, n: i32| match self.side {
+            Side::Left => Rect::new(b.x - n, b.y - n, b.w + n, b.h + 2 * n),
+            Side::Right => Rect::new(b.x, b.y - n, b.w + n, b.h + 2 * n),
+            Side::Top => Rect::new(b.x - n, b.y - n, b.w + 2 * n, b.h + n),
+            Side::Bottom => Rect::new(b.x - n, b.y, b.w + 2 * n, b.h + n),
+        };
+        let glass = self.glass.lift(c, on(b, 60), 0, b);
         c.fill(b, l.panel);
         // a light and a dark line towards the windows
         let edge = |n: i32, w: i32| match self.side {
@@ -1024,6 +1105,7 @@ impl Desk {
                 }
             }
         }
+        self.glass.lay(c, glass, &[l.panel], rim(l), [l.text, l.dim]);
     }
 
     /// Network, battery and loudness, 14 pixels each.
@@ -1067,10 +1149,12 @@ impl Desk {
             c.text(b.x + 9, b.y + 4, &t, l.on_accent);
             return;
         }
+        let glass = self.lift(c, b);
         c.chip_line(b, l.line, l.panel);
         c.fill(Rect::new(b.x + 1, b.y + corner(b).max(3), 3, b.h - 2 * corner(b).max(3)), l.accent);
         c.text(b.x + 11, b.y + 4, &t, l.text);
         c.text(b.x + 11, b.y + 21, &more, l.dim);
+        self.glass.lay(c, glass, &[l.panel], l.line, [l.text, l.dim]);
     }
     fn tip_rect(&self) -> Option<Rect> {
         self.tip().filter(|_| self.pop.is_none()).map(|t| t.0)
@@ -1416,6 +1500,48 @@ mod tests {
 
     fn sh(d: &mut Desk, cmd: &str) -> u32 {
         d.open_term("Test", "Test", "S", &["sh".into(), "-c".into(), cmd.into()], None)
+    }
+
+    /// Glass: off until somebody wants it, and a part that is drawn again looks
+    /// as if all of it had been.
+    #[test]
+    fn glass_fits_together() {
+        let (mut d, _one) = desk(900, 700);
+        assert!(!d.glass.on);
+        d.open_native("mb:files", None);
+        d.open_native("mb:calc", None);
+        d.note("Hello", "Something to read", 60);
+        for w in &mut d.windows {
+            w.rect = w.rect.shift(30, 20);
+        }
+        d.hurt_all();
+        d.compose();
+        let solid = d.canvas.px.clone();
+        for how in ["bars", "all"] {
+            d.change("glass", how);
+            assert!(d.glass.on && d.glass.windows == (how == "all"));
+            d.compose();
+            assert!(d.canvas.px != solid);
+            let all = d.canvas.px.clone();
+            // (the clock may have gone on in the meantime: not where it is)
+            for r in [Rect::new(300, 200, 9, 16), Rect::new(60, 300, 300, 40), Rect::new(780, 560, 60, 60), Rect::new(0, 100, 80, 200), Rect::new(420, 90, 200, 300)] {
+                d.canvas.px[(r.y * 900 + r.x) as usize] = 0xff00ff;
+                d.hurt(r);
+                let done = d.compose();
+                assert!(done.iter().any(|q| q.and(r) == r));
+                let wrong = (0..all.len()).find(|i| all[*i] != d.canvas.px[*i]);
+                assert!(wrong.is_none(), "{} {:?}: {:?}", how, r, wrong.map(|i| (i % 900, i / 900)));
+            }
+        }
+        d.change("glass", "0");
+        d.compose();
+        assert!(d.canvas.px == solid);
+        // the look for those who need contrast stays solid
+        d.change("glass", "all");
+        d.change("look", "contrast");
+        assert!(!d.glass.on);
+        d.settings.unset("glass");
+        d.settings.unset("look");
     }
 
     #[test]

@@ -171,6 +171,11 @@ case "${1:-} ${2:-}" in
         [ "$(findmnt -no FSTYPE "$mnt" 2>/dev/null)" = cifs ] || { echo "not a network drive: $mnt" >&2; exit 1; }
         umount "$mnt"
         ;;
+    "screen sound")
+        # A sound card that is only a pipe: what programs play there goes to
+        # another screen (py/cast.py). Its number leaves the real ones alone.
+        [ -d /proc/asound/Screen ] || modprobe snd-aloop index=7 id=Screen pcm_substreams=1
+        ;;
     "vt switch")
         # kb-root vt switch N: show console N (another user's session, or a
         # free one with a login prompt). Consoles 1 to 6 only.

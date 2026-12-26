@@ -180,13 +180,15 @@ jobs:
           # (the 32-bit ISO has 32-bit UEFI only, which this emulator's firmware is not)
           case $iso in *i386*) ;; *) tools/boot-pictures.sh "$iso" pictures uefi & ;; esac
           wait
+          case $iso in *drivers* | *nox*) ;; *) KB_RUN=tests/cast/inside.sh KB_CARD=std tools/boot-pictures.sh "$iso" pictures card ;; esac
           # The version with graphics drivers: other cards, and NVIDIA's own driver
           # asked for where it cannot work (the free one has to take over).
           case $iso in *drivers*)
               KB_CARD=std KB_OPTIONS=kilobyte.graphics=nvidia tools/boot-pictures.sh "$iso" pictures card &
-              KB_CARD=vmware tools/boot-pictures.sh "$iso" pictures card & wait
+              KB_CARD=bochs-display tools/boot-pictures.sh "$iso" pictures card & wait
               KB_CARD=ati-vga tools/boot-pictures.sh "$iso" pictures card &
-              KB_CARD=virtio tools/boot-pictures.sh "$iso" pictures card & wait ;;
+              # (and there: the screen and its sound sent to itself, tests/cast)
+              KB_RUN=tests/cast/inside.sh KB_CARD=virtio tools/boot-pictures.sh "$iso" pictures card & wait ;;
           esac
       - uses: actions/upload-artifact@v4
         if: startsWith(matrix.name, 'megabyte') && matrix.name != 'megabyte-pi'

@@ -328,12 +328,14 @@ own.
   windows like the desktop's own, and draw into the screen themselves. The desktop's picture is one
   window; each program's lies in it, with holes where the desktop shows something above it.
 - **Without an X server** (none is installed, it does not start, the desktop had to be started again,
-  or it is switched off in Settings, Desktop and windows) it draws on the framebuffer or through the
+  or it is switched off in Settings, X server) it draws on the framebuffer or through the
   graphics driver (KMS). Each X program then runs in an X server that draws into memory (Xvfb), and
   the desktop shows its picture (`xapp.rs`).
 - **On another desktop** `megabyte --x` is a window (F11 fills the screen; `--x 1280x800`, `--x full`),
   and for login managers there is `/usr/share/xsessions/megabyte.desktop`.
-- **The noX edition** (`./build.sh --nox`): always without an X server, on the computer's own screen. X programs open in its windows all the same.
+- **The noX edition** (`./build.sh --nox`): always without an X server, on the computer's own screen. X programs open in its windows all the same. On an installed system, Settings, X server (`kb-session x on|off`) switches between the two; the update channel (normal, test) is independent of it.
+- **Glass** (`megabyte/src/glass.rs`, off unless switched on in Settings): the dock, menus and, if wanted, windows let through what is behind them. How clear, how thick (light and bent edges) and how frosted is adjustable; behind text it is less clear by itself where that is needed to read it.
+- **Wireless screens** (`megabyte/src/cast.rs`, `py/cast.py`): Miracast in both directions, over Wi-Fi Direct (wpa_supplicant, systemd-networkd) or the network (port 7250). The picture is H.264 from ffmpeg, sound AAC through `snd-aloop`. `tests/cast` has a sender and a receiver talk to each other, also with pretended Wi-Fi adapters.
 - **The icons of installed programs** (`megabyte/src/appicon.rs`): PNG, XPM and SVG (`vector.rs`) from
   the icon folders, and what an X window says about its icon.
 - **Programs with windows of their own:** Files, Editor, Spreadsheet (CSV, SC,

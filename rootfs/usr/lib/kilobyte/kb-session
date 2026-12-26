@@ -15,6 +15,9 @@ APT, instead of Megabyte's own: once, or always after the login.
     kb-session screen        the login screen another desktop brought along: on NAME,
                              off NAME, or nothing if there is none
     kb-session screen on|off (as root) whether it comes when the computer starts
+    kb-session x             whether Megabyte's desktop runs on an X server: on, or
+                             off (then it is what the noX edition is)
+    kb-session x on|off      (as root) the same for everybody, from the next login on
 
 They are described by the files in /usr/share/xsessions and wayland-sessions,
 as for every login screen. One that ends at once does not come again by itself.
@@ -28,6 +31,9 @@ import subprocess
 import sys
 import time
 
+# Megabyte itself in the lists of login screens; and there is no X for it.
+OURS = "/usr/share/xsessions/megabyte.desktop"
+NO_X = "/etc/kilobyte/nox"
 DIRS = (("x11", "/usr/share/xsessions"), ("wayland", "/usr/share/wayland-sessions"))
 HOME = os.path.expanduser("~")
 CONF = os.path.join(os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config", "kilobyte")
@@ -272,6 +278,23 @@ def switch_screen(on):
         subprocess.run(["systemctl", "daemon-reload"], check=False, stderr=subprocess.DEVNULL)
 
 
+def switch_x(on):
+    """The edition with an X server and the one without have the same programs;
+    this file is the difference (megabyte/src/look.rs, kb-update). Without X,
+    Megabyte is not in the lists of login screens either."""
+    if os.geteuid() != 0:
+        sys.exit("kb-session: only root may do that")
+    if on and not os.path.exists("/usr/bin/Xorg"):
+        sys.exit("The X server is not installed. (Terminal: sudo apt install xserver-xorg-core)")
+    if on:
+        remove(NO_X)
+    else:
+        write(NO_X, "")
+    have, want = (OURS + ".off", OURS) if on else (OURS, OURS + ".off")
+    if os.path.exists(have):
+        os.replace(have, want)
+
+
 def main(args):
     if args == ["list"]:
         for d in sessions().values():
@@ -294,6 +317,10 @@ def main(args):
         screen()
     elif args in (["screen", "on"], ["screen", "off"]):
         switch_screen(args[1] == "on")
+    elif args == ["x"]:
+        print("off" if os.path.exists(NO_X) else "on")
+    elif args in (["x", "on"], ["x", "off"]):
+        switch_x(args[1] == "on")
     else:
         sys.exit(__doc__)
 

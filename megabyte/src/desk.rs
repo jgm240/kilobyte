@@ -9,6 +9,7 @@ use crate::pets::{self, On, Pet, World};
 use crate::visit;
 use crate::drives::{self, Drive};
 use crate::form::Form;
+use crate::glass::{Glass, Pane};
 use crate::guest::{without, Guest, Info, Plan, Spot};
 use crate::x11::Id;
 use crate::icons;
@@ -298,6 +299,9 @@ pub struct Desk {
     scale: i32,
     /// A new wallpaper in all the screen's pixels (None: there is none).
     pub fine_wall: Option<Option<Canvas>>,
+    glass: Glass,
+    /// With glass, everything is drawn here first: more than what changed.
+    aside: Canvas,
     /// Settings pages and recent files, found by the search in Programs.
     extra: Vec<App>,
     pets: Vec<Pet>,
@@ -339,6 +343,7 @@ impl Desk {
             let _ = s.set_nonblocking(true);
         }
         let pins = settings.get("pins", USUAL_PINS).split_whitespace().map(|p| natives::instead(p).unwrap_or(p).to_string()).collect();
+        let glass = Glass::wanted(&settings, &l);
         let now = Instant::now();
         let mut d = Desk {
             canvas: Canvas::new(w, h),
@@ -382,6 +387,8 @@ impl Desk {
             saver_at: (0, 0),
             scale: 1,
             fine_wall: None,
+            glass,
+            aside: Canvas::new(1, 1),
             extra: vec![],
             pets: vec![],
             valley: None,
@@ -810,6 +817,7 @@ impl Desk {
     pub fn at_start(&mut self) {
         crate::look::TWELVE.store(self.set_on("clock12"), std::sync::atomic::Ordering::Relaxed);
         crate::gfx::set_shadows(self.set_on("shadows"));
+        self.glass = Glass::wanted(&self.settings, &self.look);
         tones::listen(&self.settings);
         self.light();
         if !self.settings.get("key_delay", "").is_empty() || !self.settings.get("key_rate", "").is_empty() {
@@ -1276,7 +1284,7 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "on_x" | "plug" | "disc" => {}
+            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
                 tones::listen(&self.settings);
                 // (so that one hears what was chosen)
@@ -1285,7 +1293,7 @@ impl Desk {
                 }
             }
             "night" | "warmth" | "night_from" | "night_to" => self.light(),
-            "clock12" | "shadows" => {
+            "clock12" | "shadows" | "glass" | "glass_clear" | "glass_depth" | "glass_frost" => {
                 self.at_start();
                 self.hurt_all();
             }

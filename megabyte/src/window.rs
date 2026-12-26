@@ -431,17 +431,39 @@ impl Window {
         }
     }
 
+    /// How round its corners are.
+    pub fn corner(&self) -> i32 {
+        // (a window that fills a side of the screen keeps square corners)
+        if self.restore.is_some() { 0 } else { corner(self.rect) }
+    }
+    fn tint(l: &Look, active: bool) -> Color {
+        mix(l.panel, l.line, if active { 70 } else { 110 })
+    }
+    /// What of it can be glass, and the colours of its ground. `whole`: not
+    /// only its title bar.
+    pub fn ground(&self, l: &Look, theme: &[u32; 16], active: bool, whole: bool) -> (Rect, Vec<Color>) {
+        let r = self.rect;
+        let bar = Rect::new(r.x, r.y, r.w, FRAME.1);
+        let tint = Window::tint(l, active);
+        match &self.body {
+            Body::Native(n) if n.bare() => (Rect::default(), vec![]),
+            // (the picture of a program with its own X window is not ours)
+            Body::Native(n) if n.x_id() == 0 && whole => (r, vec![l.panel, l.well, tint]),
+            Body::Term(t) if whole => (r, vec![l.panel, l.well, tint, t.colours(theme)[0]]),
+            _ => (bar, vec![tint]),
+        }
+    }
+
     pub fn draw(&mut self, c: &mut Canvas, l: &Look, theme: &[u32; 16], active: bool, hover: Option<Part>) {
         let r = self.rect;
         if !self.with_shadow().hits(c.clip()) {
             return;
         }
-        // (a window that fills a side of the screen keeps square corners)
-        let rad = if self.restore.is_some() { 0 } else { corner(r) };
+        let rad = self.corner();
         c.shadow(r, rad, SHADOW, l.line);
         let under = c.corners(r, rad);
         let rim = crate::desk::rim(l);
-        let tint = if active { mix(l.panel, l.line, 70) } else { mix(l.panel, l.line, 110) };
+        let tint = Window::tint(l, active);
         c.round(r, rad, rim);
         c.round(r.inset(1), (rad - 1).max(0), tint);
         let bar = Rect::new(r.x + 1, r.y + 1, r.w - 2, TITLE_H);

@@ -1,0 +1,18 @@
+# Wireless screens (py/cast.py): sender and receiver, over a network and over
+# Wi-Fi Direct with pretended adapters (tests/cast).
+name: Wireless screens
+on:
+  push:
+    branches: [megabyte, megabyte-test]
+    paths: ["tests/cast/**", "rootfs/usr/lib/kilobyte/py/cast.py", "rootfs/etc/systemd/network/**", "rootfs/etc/alsa/**", ".github/workflows/cast.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq iw > /dev/null
+      - run: tests/cast/run.sh

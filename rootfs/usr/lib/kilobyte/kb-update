@@ -4,7 +4,7 @@
 #   kb-update check     print "INSTALLED LATEST" commit ids (any user)
 #   kb-update changes   list the changes between them, one per line (any user)
 #   kb-update apply SHA install that commit (root; run through kb-root)
-#   kb-update channel [normal|nox|test]
+#   kb-update channel [normal|test]
 #                       which Megabyte this is, or shall be from the next
 #                       update on (changing it needs root)
 #   kb-update undo      go back to the Kilobyte from before the last update
@@ -49,21 +49,17 @@ latest() {
     curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "$API/commits/$USUAL"
 }
 
-# Which Megabyte updates bring: normal, nox (the desktop never on an X server)
-# or test. The new one comes with the next update.
+# Which Megabyte updates bring: normal or test. The new one comes with the next
+# update. (With or without an X server is another matter: kb-session x.)
 cmd_channel() {
     local now=normal
-    [ ! -e /etc/kilobyte/nox ] || now=nox
     [ "$(cat /etc/kilobyte/channel 2>/dev/null)" != test ] || now=test
     [ -n "${1:-}" ] || { echo "$now"; return 0; }
     [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ] || { echo "kb-update: only Megabyte has channels" >&2; exit 1; }
     [ "$(id -u)" -eq 0 ] || { echo "kb-update: channel needs root" >&2; exit 1; }
-    case $1 in normal | nox | test) ;; *) echo "usage: kb-update channel [normal | nox | test]" >&2; exit 2 ;; esac
-    rm -f /etc/kilobyte/nox /etc/kilobyte/channel
-    case $1 in
-        nox)  : > /etc/kilobyte/nox; rm -f /usr/share/xsessions/megabyte.desktop ;;
-        test) echo test > /etc/kilobyte/channel ;;
-    esac
+    case $1 in normal | test) ;; *) echo "usage: kb-update channel [normal | test]" >&2; exit 2 ;; esac
+    rm -f /etc/kilobyte/channel
+    [ "$1" = normal ] || echo test > /etc/kilobyte/channel
     echo "$1"
 }
 
@@ -286,12 +282,14 @@ install_tree() {
              etc/systemd/system/kilobyte-bbs-update.service etc/systemd/system/kilobyte-bbs-update.path \
              etc/systemd/system/kilobyte-fan.service etc/systemd/system/megabyte-splash.service \
              etc/systemd/system/kilobyte-graphics.service \
+             etc/systemd/network/15-kilobyte-screen-go.network etc/systemd/network/15-kilobyte-screen-client.network \
+             etc/alsa/conf.d/60-kilobyte-screen.conf \
              etc/X11/Xwrapper.config etc/X11/xorg.conf.d/10-kilobyte.conf; do
         [ -f "$src/$f" ] && install -D -m 644 "$src/$f" "/$f"
     done
-    # Megabyte as a session of login managers (not its noX edition).
+    # Megabyte as a session of login managers (put aside in the noX edition).
     f=usr/share/xsessions/megabyte.desktop
-    [ "$variant" != megabyte ] || [ -e /etc/kilobyte/nox ] || [ ! -f "$src/$f" ] || install -D -m 644 "$src/$f" "/$f"
+    [ "$variant" != megabyte ] || [ ! -f "$src/$f" ] || install -D -m 644 "$src/$f" "/$f$([ ! -e /etc/kilobyte/nox ] || echo .off)"
     # The way back in the menus of other desktops (kb-session).
     f=usr/share/applications/megabyte-back.desktop
     [ "$variant" != megabyte ] || [ ! -f "$src/$f" ] || install -D -m 644 "$src/$f" "/$f"
@@ -329,6 +327,9 @@ install_tree() {
             /etc/systemd/system/kilobyte-bbs.socket.d
     fi
     systemctl daemon-reload 2>/dev/null || true
+
+    # (new kinds of connections only: those that are there stay as they are)
+    networkctl reload 2>/dev/null || true
 
     # Programs added to the image since this system was built. Only new
     # names count, so programs the owner removed are not brought back.

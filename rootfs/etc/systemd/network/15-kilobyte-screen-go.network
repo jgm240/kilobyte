@@ -1,0 +1,16 @@
+# Wireless screens (py/cast.py), when this computer leads the Wi-Fi Direct
+# connection: the other one gets its address from here, and nothing else.
+[Match]
+WLANInterfaceType=p2p-go
+
+[Network]
+Address=192.168.173.1/24
+DHCPServer=yes
+LinkLocalAddressing=no
+
+[DHCPServer]
+PoolOffset=10
+PoolSize=20
+EmitDNS=no
+EmitNTP=no
+EmitRouter=no

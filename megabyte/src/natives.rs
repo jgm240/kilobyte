@@ -196,6 +196,7 @@ mb:journal|main|Journal|A page for every day, and how it was|Jo|M
 mb:weather|main|Weather|Now and the next days|We|M
 mb:news|main|News|What happened, from the sites you like: whole articles|Ne|L
 mb:podcasts|media|Podcasts|Find podcasts, follow them and listen|Po|L
+mb:cast|internet|Wireless Screen|This screen on a television, or a telephone's here (Miracast)|Ws|M
 mb:remote|internet|Remote Computer|Windows or another computer in a window (remote desktop, SSH)|Rm|M
 mb:convert|accessories|Converter|Metres to feet, cups to litres, Celsius to Fahrenheit|Cv|M
 mb:world|accessories|World Clock|What time is it for the people you know?|WC|M
@@ -332,6 +333,7 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:todo" => Box::new(more::Todo::new()),
         "mb:journal" => Box::new(more::Journal::new()),
         "mb:weather" => Box::new(crate::forecast::Forecast::new()),
+        "mb:cast" => Box::new(crate::cast::Cast::new()),
         "mb:remote" => Box::new(crate::remote::Remote::new(path)),
         "mb:news" => Box::new(crate::news::News::new()),
         "mb:podcasts" => Box::new(crate::podcasts::Podcasts::new()),

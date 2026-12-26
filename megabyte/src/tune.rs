@@ -88,9 +88,14 @@ pub const TABS: &[Tab] = &[
         row("rewind", "Keep versions of my files", "For Rewind: Documents, Desktop and Pictures, once an hour", "1", Switch),
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
         row("shadows", "Shadows", "Under windows and menus", "1", Switch),
-        row("on_x", "Windows of all programs", "Browser, office and others have real windows of their own. Counts from the next login", "1", Switch),
         row("first", "Programs opens with", "", "start", Choice(&[("start", "Start here"), ("all", "All programs")])),
         row("recent", "Recent files in Programs", "What you worked on lately", "1", Switch),
+    ] },
+    Tab { id: "Glass", title: "Glass", help: "See through the dock, menus and windows", rows: &[
+        row("glass", "Glass", "What lies behind shines through. It needs a computer that is not too slow", "0", Choice(&[("0", "Off"), ("bars", "Dock and menus"), ("all", "Windows, too")])),
+        row("glass_clear", "How clear", "0%: nothing is seen through it. Text can always be read", "65", Slider(0, 100, 5, "%")),
+        row("glass_depth", "3D effect", "How thick the glass is: light on its edges, which bend what is behind", "60", Slider(0, 100, 5, "%")),
+        row("glass_frost", "Frosted", "0%: as clear as a window", "50", Slider(0, 100, 10, "%")),
     ] },
     Tab { id: "Dock", title: "Dock", help: "Where it is and what it says", rows: &[
         row("dock", "The dock is", "", "left", Choice(&[("left", "Left"), ("bottom", "Bottom"), ("right", "Right"), ("top", "Top")])),

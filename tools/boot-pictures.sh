@@ -5,8 +5,8 @@
 #
 #   tools/boot-pictures.sh IMAGE.iso OUT-DIR [bios|uefi|arm|arm-disk|card]
 #
-# card: with another graphics card, KB_CARD (one of QEMU's: vmware, qxl,
-# virtio, cirrus, or a device such as ati-vga) and KB_OPTIONS for the kernel;
+# card: with another graphics card, KB_CARD (one of QEMU's: std,
+# virtio, cirrus, or a device such as ati-vga, bochs-display) and KB_OPTIONS for the kernel;
 # the kernel is started without the boot menu, and its messages are kept.
 #
 # Needs qemu-system-x86_64 (and OVMF for uefi); quick only with /dev/kvm.
@@ -28,6 +28,11 @@ if [ "$how" = card ]; then
           -append "boot=live consoleblank=0 console=ttyS0 console=tty0 ${KB_OPTIONS:-}")
     case $KB_CARD in *-*) args+=(-vga none -device "$KB_CARD") ;; *) args+=(-vga "$KB_CARD") ;; esac
     [ ! -w /dev/kvm ] || args+=(-enable-kvm -cpu host)
+    # (KB_RUN: a script that is run there, from a disk of its own)
+    if [ -n "${KB_RUN:-}" ]; then
+        run_disk=$(mktemp); truncate -s 4M "$run_disk"; mkfs.vfat -n KBRUN "$run_disk" > /dev/null; mcopy -i "$run_disk" "$KB_RUN" ::run.sh
+        args+=(-drive "file=$run_disk,format=raw,if=virtio")
+    fi
 fi
 # (something to plug in while it runs)
 stick="" disc=""
@@ -102,6 +107,9 @@ if [ "$how" = card ]; then
     keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
     words "/usr/lib/kilobyte/kb-graphics cards; /usr/lib/kilobyte/kb-graphics trouble"; keys ret; sleep 1
     words "tail -n 5 .cache/megabyte-x.log; glxinfo -B"; keys ret; sleep 4; shot "$(now)"
+    if [ -n "${KB_RUN:-}" ]; then
+        words "clear; sudo mount /dev/vda /mnt; bash /mnt/run.sh"; keys ret; sleep 45; shot "$(now)"
+    fi
     words "clear; sudo cp /var/log/Xorg.0.log /dev/ttyS0; systemctl --failed; systemctl status kilobyte-graphics --no-pager"; keys ret; sleep 4; shot "$(now)"
 fi
 if [ "$how" = bios ] || [ "$how" = uefi ]; then

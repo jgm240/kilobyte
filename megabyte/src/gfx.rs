@@ -343,7 +343,7 @@ pub fn corner(r: Rect) -> i32 {
 }
 
 /// How far a round corner goes in, `d` pixels from the edge: in steps of two.
-fn step(rad: i32, d: i32) -> i32 {
+pub fn step(rad: i32, d: i32) -> i32 {
     if d < 0 || d >= rad {
         return 0;
     }
