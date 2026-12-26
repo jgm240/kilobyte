@@ -19,7 +19,7 @@ if (!/[?&]graphical\b/.test(location.search) &&
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preload" href="fonts/megabyte.woff" as="font" type="font/woff" crossorigin>
-<link rel="stylesheet" href="megabyte.css?v=4b8b39a">
+<link rel="stylesheet" href="megabyte.css?v=8cdf73e">
 </head>
 <body>
 <a class="sr" href="html/megabyte-download.html">Text version of this page</a>
@@ -85,8 +85,16 @@ if (!/[?&]graphical\b/.test(location.search) &&
     <p><b>This is an experiment.</b> It starts and installs in an emulator, on a disk like a Mac's. Nobody has tried it on a
       real Mac yet, so graphics, Wi-Fi, sound and the keyboard may not work. Do not use a Mac you need, and have a
       backup. M3 and later are not supported.</p>
-    <p>First write the ISO for M1 and M2 Macs to a USB stick, as above. Then make room for Megabyte with the installer of
-      Asahi Linux. In macOS (13.5 or newer), open Terminal and run:</p>
+    <h3>Without a stick</h3>
+    <p>In macOS (13.5 or newer), open Terminal and run:</p>
+    <pre data-copy>curl -fL https://github.com/jgm240/megabyte-mac-installer/releases/latest/download/install | sh</pre>
+    <p>It asks how much room Megabyte gets, puts it next to macOS, and explains how to finish in the Mac's start-up options.
+      Read that to the end. The first start asks for your name and a password. This is our
+      <a href="https://github.com/jgm240/megabyte-mac-installer">modified copy</a> of the Asahi Linux installer; the Asahi
+      Linux project did not make it and does not support it.</p>
+    <h3>With a stick</h3>
+    <p>First write the ISO for M1 and M2 Macs to a USB stick, as above. Then make room for Megabyte with the original
+      installer of Asahi Linux. In macOS, open Terminal and run:</p>
     <pre data-copy>curl https://alx.sh | sh</pre>
     <p>Let it make macOS smaller, choose the <b>UEFI environment only</b>, and leave at least 12 GB of the new space free.
       Read what it says to the end. Then put the stick in, start the new entry, and choose “Install Megabyte”.</p>
@@ -128,6 +136,6 @@ cd kilobyte
     <a href="https://github.com/jgm240/kilobyte/tree/megabyte">Source code</a> · <a href="html/megabyte-download.html">Text version</a></p>
   <p><a class="btn" href="./">← Back to Kilobyte</a></p>
 </footer>
-<script src="mbdownload.js?v=4b8b39a"></script>
+<script src="mbdownload.js?v=8cdf73e"></script>
 </body>
 </html>
