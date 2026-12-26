@@ -218,6 +218,20 @@ impl Screen {
         }
     }
 
+    /// What `c` looks like on it, with all its pixels (without the night light).
+    pub fn picture(&mut self, c: &Canvas) -> Canvas {
+        let mut m = Screen::memory(self.xres, self.yres, 32);
+        m.scale = self.scale;
+        std::mem::swap(&mut m.wall, &mut self.wall);
+        m.show(c, c.all());
+        std::mem::swap(&mut m.wall, &mut self.wall);
+        let mut o = Canvas::new(self.xres, self.yres);
+        if let Target::Memory(d, _) = &m.map {
+            o.px = d.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], 0])).collect();
+        }
+        o
+    }
+
     /// After the last `show` of a picture: drivers with memory of their own copy it.
     pub fn flush(&mut self) {
         if let Some(c) = &mut self.card {

@@ -30,6 +30,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -97,6 +98,8 @@ enum Job {
     Ejected(Drive, Result<(), String>),
     /// The living valley in full resolution, for a screen of that size.
     Valley(Canvas),
+    /// A picture of the screen: its file, the same as bytes, a small one.
+    Shot(Result<PathBuf, String>, Vec<u8>, Canvas),
 }
 
 /// What a click on the rail means.
@@ -129,6 +132,8 @@ enum Do {
     Night,
     Reset,
     Shot,
+    /// What was copied lately.
+    Clips,
     Set(&'static str, &'static str),
     With(&'static str, PathBuf),
     /// A program's picture on the desktop.
@@ -178,6 +183,8 @@ enum Pop {
     Calendar(i32),
     Question(Question),
     Switcher(Vec<u32>, usize),
+    /// What was copied; which one is chosen.
+    Clips(usize),
 }
 
 struct Note {
@@ -211,6 +218,10 @@ pub enum Want {
     Warm(i32),
     /// A held key: after how long, how often.
     Repeat(u32, u32),
+    /// The screen's own pixels (`Desk::looked`).
+    Look(Shoot),
+    /// Ctrl+V for the X program that has the keyboard.
+    Paste,
 }
 
 struct DeskIcon {
@@ -272,6 +283,12 @@ pub struct Desk {
     last_click: (Instant, i32, i32, u8),
     super_alone: bool,
     clip: String,
+    /// The same as a picture, when that was copied last.
+    clip_png: Option<Rc<Vec<u8>>>,
+    clips: Vec<Clip>,
+    /// Somebody chooses a part of the screen.
+    frozen: Option<Frozen>,
+    shoot_at: Option<Instant>,
     icons: Vec<DeskIcon>,
     icon_sel: Option<usize>,
     icons_seen: Option<SystemTime>,
@@ -372,6 +389,10 @@ impl Desk {
             last_click: (now, -99, -99, 0),
             super_alone: false,
             clip: std::fs::read_to_string(clipboard_file()).unwrap_or_default(),
+            clips: vec![],
+            clip_png: None,
+            frozen: None,
+            shoot_at: None,
             icons: vec![],
             icon_sel: None,
             icons_seen: None,
@@ -1142,7 +1163,8 @@ impl Desk {
                 self.settings.set("night", if self.warm > 0 { "0" } else { "1" });
                 self.light();
             }
-            Do::Shot => self.screenshot(),
+            Do::Shot => self.shoot(Shoot::Part),
+            Do::Clips => self.show_clips(),
             Do::Pet(i, what) => {
                 if let Some(p) = self.pets.get_mut(i) {
                     p.act(what);
@@ -1167,7 +1189,9 @@ impl Desk {
             Do::Paste(id) => {
                 let t = self.clip.clone();
                 if let Some(n) = self.win(id).and_then(|w| w.native()) {
-                    n.paste(&t);
+                    if !n.paste(&t) {
+                        n.key(&Key { sym: Sym::Char('v'), mods: CTRL, repeat: false });
+                    }
                     return self.hurt_window(id);
                 }
                 if let Some(v) = self.win(id).and_then(|w| w.term()) {
@@ -1293,6 +1317,7 @@ impl Desk {
                 }
             }
             "night" | "warmth" | "night_from" | "night_to" => self.light(),
+            "clips" => self.clips.clear(),
             "clock12" | "shadows" | "glass" | "glass_clear" | "glass_depth" | "glass_frost" => {
                 self.at_start();
                 self.hurt_all();
@@ -1573,7 +1598,8 @@ impl Desk {
 
     /// What was copied last.
     pub fn copied(&self) -> &str {
-        &self.clip
+        // (a picture was copied after it)
+        if self.clip_png.is_some() { "" } else { &self.clip }
     }
     /// Somebody closed the window that all this is in.
     pub fn wish_logout(&mut self) {
@@ -1585,7 +1611,8 @@ impl Desk {
             let _ = std::fs::create_dir_all(d);
         }
         let _ = sys::private(|| std::fs::write(f, &t));
-        self.clip = t;
+        self.remember(Clip::Text(t.clone()));
+        (self.clip, self.clip_png) = (t, None);
     }
 
     fn copy_from(&mut self, id: u32) {
@@ -1828,6 +1855,7 @@ impl Desk {
     }
 
     pub fn tick(&mut self) {
+        self.shoot_tick();
         let ids: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
         for id in ids {
             let shown = self.win(id).map(|w| (w.space, w.minimised)).is_some_and(|(s, m)| s == self.space && !m);
@@ -2009,6 +2037,7 @@ impl Desk {
                 }
                 Job::Wall(..) => {}
                 Job::Valley(c) => self.fine_valley(c),
+                Job::Shot(r, d, small) => self.shot_kept(r, d, small),
                 Job::Drives(sign, v) => self.new_drives(sign, v),
                 Job::Opened(d, r) => self.drive_opened(d, r),
                 Job::Ejected(d, r) => self.drive_ejected(d, r),
@@ -2107,7 +2136,7 @@ impl Desk {
                     }
                 }
                 Input::Released(_) | Input::Button(_, false) => {}
-                Input::Key(k) if k.sym == Sym::Print => self.screenshot(),
+                Input::Key(k) if k.sym == Sym::Print => self.shoot(Shoot::All),
                 _ => self.end_saver(),
             }
             return;
@@ -2122,6 +2151,9 @@ impl Desk {
                 _ => {}
             }
             return self.hurt_all();
+        }
+        if self.frozen.is_some() {
+            return self.frozen_input(i);
         }
         match i {
             Input::Move(x, y) => self.moved(x, y),
@@ -2378,7 +2410,7 @@ impl Desk {
                             }
                             2 => self.act(Do::Paste(id)),
                             _ => {
-                                let items = vec![("Copy".to_string(), Do::Copy(id)), ("Paste".to_string(), Do::Paste(id))];
+                                let items = vec![("Copy".to_string(), Do::Copy(id)), ("Paste".to_string(), Do::Paste(id)), ("Paste something older…".to_string(), Do::Clips)];
                                 self.open_menu(items, x, y);
                             }
                         }
@@ -2474,7 +2506,7 @@ impl Desk {
             return;
         }
         match k.sym {
-            Sym::Print => return self.screenshot(),
+            Sym::Print => return self.shoot(if k.mods & SHIFT != 0 { Shoot::Part } else if k.mods & ALT != 0 { Shoot::Window } else { Shoot::All }),
             Sym::Mute => return self.volume("mute"),
             Sym::VolumeUp => return self.volume_step(5),
             Sym::VolumeDown => return self.volume_step(-5),
@@ -2587,6 +2619,7 @@ impl Desk {
                 ('i', _) if !k.repeat => self.look_inside(),
                 ('i', _) => if let Some(i) = &mut self.inside { i.stays = true },
                 ('f', _) => self.start("Find"),
+                ('v', _) => self.show_clips(),
                 ('d', _) => {
                     // the desktop alone, and back
                     let all = self.windows.iter().filter(|w| self.visible(w)).map(|w| w.id).collect::<Vec<_>>();
@@ -2629,25 +2662,6 @@ impl Desk {
             self.end_pop();
             self.set_focus(Some(id));
         }
-    }
-
-    pub fn screenshot(&mut self) {
-        let dir = home().join("Pictures");
-        let _ = std::fs::create_dir_all(&dir);
-        self.compose();
-        let t = sys::now();
-        let name = format!("Screenshot-{:04}-{:02}-{:02}-{:02}{:02}{:02}.png", t.year + 1900, t.month + 1, t.day, t.hour, t.min, t.sec);
-        match png::save(&dir.join(&name), &self.canvas.px, self.canvas.w, self.canvas.h) {
-            Ok(()) => {
-                tones::play("shot");
-                self.note_with("Screenshot", "It is in your folder Pictures.", 10, Some(("Look at it".into(), Do::Open(dir.join(&name), false))))
-            }
-            Err(e) => {
-                tones::play("error");
-                self.note("Screenshot", &format!("Not saved: {}", e), 8);
-            }
-        }
-        self.hurt_all();
     }
 
     fn volume(&mut self, how: &str) {
@@ -2751,3 +2765,4 @@ include!("around.rs");
 include!("guests.rs");
 include!("plugged.rs");
 include!("pops.rs");
+include!("snap.rs");

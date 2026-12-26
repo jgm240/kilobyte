@@ -308,7 +308,7 @@ impl Seat {
             }
             c if self.wm.fixes.is_some_and(|f| f.1 != 0 && c == f.1) => {
                 if w(8) != self.x.me && w(8) != 0 {
-                    self.x.ask_clip()?;
+                    self.ask_clip()?;
                 }
             }
             _ => return Ok(false),

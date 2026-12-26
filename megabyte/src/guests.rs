@@ -138,7 +138,7 @@ impl Desk {
 
     /// Where all of them are now, and what of them can be seen.
     pub fn x_plan(&mut self) -> Plan {
-        let hidden = self.saver.is_some() || self.lock.is_some() || self.inside.is_some();
+        let hidden = self.saver.is_some() || self.lock.is_some() || self.inside.is_some() || self.frozen.is_some();
         let all = self.all();
         // what the desktop draws over its windows
         let mut over: Vec<Rect> = self.pop_rect().into_iter().chain(self.note_rects()).collect();

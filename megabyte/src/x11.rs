@@ -427,9 +427,43 @@ impl X {
         self.request(24, 0, &[self.me, c, t, p, 0]);
         Ok(())
     }
+    /// The pixels of a window, with what lies on it.
+    pub fn look(&mut self, w: Id, r: crate::gfx::Rect) -> io::Result<Vec<u32>> {
+        let mut out = Vec::with_capacity((r.w * r.h) as usize);
+        let two = |a: i32, b: i32| (a as u32 & 0xffff) | (b as u32) << 16;
+        for y in (0..r.h).step_by(64) {
+            let h = 64.min(r.h - y);
+            self.request(73, 2, &[w, two(r.x, r.y + y), two(r.w, h), !0]);
+            let p = self.reply()?;
+            let wide = (r.w as usize * self.bpp as usize / 8).div_ceil(4) * 4;
+            for row in p.get(32..32 + wide * h as usize).ok_or_else(|| bad("too little of a picture"))?.chunks_exact(wide) {
+                out.extend(match self.bpp {
+                    16 => row.chunks_exact(2).take(r.w as usize).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32).map(|v| (v & 0xf800) << 8 | (v & 0x07e0) << 5 | (v & 0x1f) << 3).collect::<Vec<_>>(),
+                    _ => row.chunks_exact(4).take(r.w as usize).map(|b| u32::from_le_bytes([b[0], b[1], b[2], 0])).collect(),
+                });
+            }
+        }
+        Ok(out)
+    }
+    /// Is this a password (some managers say so)? Asked before `ask_clip`.
+    pub fn ask_secret(&mut self) -> io::Result<()> {
+        let (c, t, p) = (self.atom("CLIPBOARD")?, self.atom("x-kde-passwordManagerHint")?, self.atom("MEGABYTE_SECRET")?);
+        self.request(24, 0, &[self.me, c, t, p, 0]);
+        Ok(())
+    }
+    /// Tell the one who asked for the clipboard where it is; 0: not there.
+    pub fn told_clip(&mut self, e: &[u8], prop: u32) {
+        let (who, sel, target) = (u32_at(e, 12), u32_at(e, 16), u32_at(e, 20));
+        let mut a = vec![31u8, 0, 0, 0];
+        a.extend(&e[4..8]);
+        for v in [who, sel, target, prop] {
+            a.extend(v.to_le_bytes());
+        }
+        self.send(who, 0, a);
+    }
     /// Give `text` to the one who asked for it (`Event::Wanted`).
     pub fn give_clip(&mut self, e: &[u8], text: &str) -> io::Result<()> {
-        let (who, sel, target, mut prop) = (u32_at(e, 12), u32_at(e, 16), u32_at(e, 20), u32_at(e, 24));
+        let (who, target, mut prop) = (u32_at(e, 12), u32_at(e, 20), u32_at(e, 24));
         let (utf8, targets) = (self.atom("UTF8_STRING")?, self.atom("TARGETS")?);
         if prop == 0 {
             prop = target;
@@ -442,12 +476,7 @@ impl X {
         } else {
             prop = 0;
         }
-        let mut a = vec![31u8, 0, 0, 0];
-        a.extend(&e[4..8]);
-        for v in [who, sel, target, prop] {
-            a.extend(v.to_le_bytes());
-        }
-        self.send(who, 0, a);
+        self.told_clip(e, prop);
         Ok(())
     }
 

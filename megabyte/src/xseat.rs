@@ -9,6 +9,7 @@ use crate::keys::{Key, Mods, Sym, ALT, CTRL, SHIFT, SUPER};
 use crate::x11::{u16_at, u32_at, Id, X, ATOM};
 use crate::wm::Wm;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::io;
 
 /// How it should look on the X server.
@@ -34,6 +35,12 @@ pub struct Seat {
     pub closed: bool,
     pub copied: Option<String>,
     pub clip: String,
+    /// What was copied is a password.
+    pub secret: bool,
+    /// A picture that others may have, and those who are getting it in pieces:
+    /// window, property, kind, the picture, how far.
+    png: Option<Rc<Vec<u8>>>,
+    gives: Vec<(u32, u32, u32, Rc<Vec<u8>>, usize)>,
     /// The windows of the others, if they are ours to look after.
     pub wm: Wm,
 }
@@ -87,7 +94,7 @@ impl Seat {
         }
         x.flush()?;
         let bpp = x.bpp as usize;
-        let mut s = Seat { x, win, gc, screen: Screen::memory(w, h, bpp), dead: None, held: vec![], full, resized: None, closed: false, copied: None, clip: String::new(), wm: Wm::default() };
+        let mut s = Seat { x, win, gc, screen: Screen::memory(w, h, bpp), dead: None, held: vec![], full, resized: None, closed: false, copied: None, clip: String::new(), secret: false, png: None, gives: vec![], wm: Wm::default() };
         if alone && full {
             s.look_after()?;
         }
@@ -135,6 +142,10 @@ impl Seat {
         let mut out = vec![];
         let mut q: VecDeque<Vec<u8>> = self.x.packets()?.into();
         while let Some(p) = q.pop_front() {
+            // (a piece was taken: the next one)
+            if p[0] & 0x7f == 28 && p[16] == 1 && self.give_more(u32_at(&p, 4), u32_at(&p, 8)) {
+                continue;
+            }
             if self.wm_event(&p)? {
                 continue;
             }
@@ -180,7 +191,7 @@ impl Seat {
                 8 => out.push(Input::Move(at.0, at.1)),
                 // (a key of ours that was pressed there is no change)
                 9 | 10 if matches!(p[8], 1 | 2) => {}
-                9 => self.x.ask_clip()?,
+                9 => self.ask_clip()?,
                 10 => {
                     self.held.clear();
                     out.push(Input::Released(Sym::None));
@@ -198,11 +209,18 @@ impl Seat {
                 }
                 30 => {
                     let clip = self.clip.clone();
-                    self.x.give_clip(&p, &clip)?;
+                    match self.png.clone() {
+                        Some(d) => self.give_picture(&p, d)?,
+                        None => self.x.give_clip(&p, &clip)?,
+                    }
                 }
                 31 if u32_at(&p, 20) != 0 => {
                     let (me, prop, utf8) = (self.x.me, u32_at(&p, 20), self.x.atom("UTF8_STRING")?);
                     let (kind, b) = self.x.get(me, prop, true)?;
+                    if prop == self.x.atom("MEGABYTE_SECRET")? {
+                        self.secret = b.starts_with(b"secret");
+                        continue;
+                    }
                     let t = String::from_utf8_lossy(&b).into_owned();
                     if kind == utf8 && !t.is_empty() && t != self.clip {
                         self.clip.clone_from(&t);
@@ -224,9 +242,72 @@ impl Seat {
     /// Something was copied on the desktop: the others may have it, too.
     pub fn offer(&mut self, t: &str) {
         if t != self.clip && !t.is_empty() {
-            self.clip = t.to_string();
+            (self.clip, self.png) = (t.to_string(), None);
             let _ = self.x.own_clip();
         }
+    }
+    /// The same with a picture.
+    pub fn offer_picture(&mut self, d: Option<&Rc<Vec<u8>>>) {
+        let Some(d) = d else { return };
+        if !self.png.as_ref().is_some_and(|p| Rc::ptr_eq(p, d)) {
+            (self.png, self.clip) = (Some(d.clone()), String::new());
+            let _ = self.x.own_clip();
+        }
+    }
+    pub fn ask_clip(&mut self) -> io::Result<()> {
+        // (somebody else copied something)
+        (self.secret, self.png) = (false, None);
+        self.x.ask_secret()?;
+        self.x.ask_clip()
+    }
+    fn give_picture(&mut self, e: &[u8], d: Rc<Vec<u8>>) -> io::Result<()> {
+        let (who, target, prop) = (u32_at(e, 12), u32_at(e, 20), u32_at(e, 24));
+        let (png, targets, incr) = (self.x.atom("image/png")?, self.x.atom("TARGETS")?, self.x.atom("INCR")?);
+        let prop = if prop == 0 { target } else { prop };
+        if target == targets {
+            self.x.request(18, 0, &[who, prop, ATOM, 32, 2, targets, png]);
+        } else if target != png {
+            self.x.told_clip(e, 0);
+            return Ok(());
+        } else if d.len() < 200_000 {
+            self.x.set_text(who, prop, png, &d);
+        } else {
+            // in pieces: each one when the last was taken
+            self.x.request(2, 0, &[who, 0x800, 0x400000 | 0x20000]);
+            self.x.request(18, 0, &[who, prop, incr, 32, 1, d.len() as u32]);
+            self.gives.retain(|g| (g.0, g.1) != (who, prop));
+            self.gives.push((who, prop, png, d, 0));
+        }
+        self.x.told_clip(e, prop);
+        Ok(())
+    }
+    fn give_more(&mut self, who: u32, prop: u32) -> bool {
+        let Some(i) = self.gives.iter().position(|g| (g.0, g.1) == (who, prop)) else { return false };
+        let (_, _, kind, d, at) = &mut self.gives[i];
+        let end = (*at + 200_000).min(d.len());
+        let (kind, piece) = (*kind, d[*at..end].to_vec());
+        *at = end;
+        self.x.set_text(who, prop, kind, &piece);
+        // (an empty one is the end)
+        if piece.is_empty() {
+            self.gives.remove(i);
+        }
+        true
+    }
+    /// The screen as it is, with the windows of all programs.
+    pub fn picture(&mut self, c: &crate::gfx::Canvas) -> crate::gfx::Canvas {
+        if self.wm.on {
+            let (w, h) = self.screen.full();
+            let root = self.x.root;
+            if let Ok(px) = self.x.look(root, Rect::new(0, 0, w, h)) {
+                let mut o = crate::gfx::Canvas::new(w, h);
+                if px.len() == o.px.len() {
+                    o.px = px;
+                    return o;
+                }
+            }
+        }
+        self.screen.picture(c)
     }
 
     fn key(&mut self, code: u8, state: u16, again: bool, out: &mut Vec<Input>) -> io::Result<()> {

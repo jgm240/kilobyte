@@ -231,6 +231,7 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
     (desk.on_x, desk.no_pointer) = (seat.wm.on, true);
     desk.set_scale(seat.screen.scale);
     let mut looked = Instant::now();
+    let (mut look, mut paste) = (None::<(desk::Shoot, Instant)>, false);
     desk.greet();
     desk.at_start();
     loop {
@@ -258,6 +259,8 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
                     desk.note("Not here", "This needs the computer's own console: start Megabyte without X for it.", 12);
                 }
                 Want::SwitchConsole(_) => {}
+                Want::Look(what) => look = Some((what, Instant::now())),
+                Want::Paste => paste = true,
             }
         }
         if let Some((w, h)) = seat.resized.take() {
@@ -274,6 +277,7 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
         }
         desk.render(|c, r| seat.screen.show(c, r));
         seat.offer(desk.copied());
+        seat.offer_picture(desk.copied_picture());
         let shown = seat.flush().and_then(|_| seat.point(desk.x_pointer())).and_then(|_| if seat.wm.on { seat.follow(&desk.x_plan()) } else { seat.x.flush() });
         if seat.wm.on && looked.elapsed() > Duration::from_secs(2) {
             // (typing in a program's window does not come here)
@@ -281,6 +285,17 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
             if seat.idle().is_some_and(|ms| ms < 2500) {
                 desk.x_awake();
             }
+        }
+        // (after all of that is on the screen; what a menu covered needs a moment)
+        if let Some((what, _)) = look.filter(|l| l.1.elapsed() > Duration::from_millis(if l.0 == desk::Shoot::Part { 220 } else { 60 })) {
+            look = None;
+            let p = seat.picture(desk.picture());
+            desk.looked(what, p);
+        }
+        if std::mem::take(&mut paste) {
+            std::thread::sleep(Duration::from_millis(40));
+            seat.x.key(&keys::Key { sym: keys::Sym::Char('v'), mods: keys::CTRL, repeat: false });
+            let _ = seat.x.flush();
         }
         if let Err(e) = shown {
             eprintln!("megabyte: the X server is gone: {}", e);
@@ -297,7 +312,7 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
         }
         std::mem::take(&mut seat.wm.news).into_iter().for_each(|f| f(&mut desk));
         if let Some(t) = seat.copied.take() {
-            desk.set_clip(t);
+            if seat.secret { desk.set_secret_clip(t) } else { desk.set_clip(t) }
         }
         if std::mem::take(&mut seat.closed) {
             desk.wish_logout();
@@ -306,6 +321,7 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
 }
 
 fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32) -> i32 {
+    let mut look = None;
     let (w, h) = screen.size();
     let mut desk = Desk::new(w, h, socket_path());
     desk.set_scale(screen.scale);
@@ -317,6 +333,8 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
             match want {
                 Want::Logout => return 0,
                 Want::SwitchConsole(n) => con.switch(n),
+                Want::Look(what) => look = Some(what),
+                Want::Paste => {}
                 Want::Speed(n) => inputs.speed = speed(n),
                 Want::Warm(n) => screen.warm = n,
                 Want::Repeat(delay, rate) => inputs.repeat(delay, rate),
@@ -350,6 +368,10 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
         if con.active {
             desk.render(|c, r| screen.show(c, r));
             screen.flush();
+        }
+        if let Some(what) = look.take() {
+            let p = screen.picture(desk.picture());
+            desk.looked(what, p);
         }
         inputs.look();
         let mut fds: Vec<PollFd> = vec![PollFd { fd: signals, events: POLLIN, revents: 0 }];
@@ -555,6 +577,11 @@ fn script(text: &str) -> i32 {
         }
         for w in std::mem::take(&mut desk.wants) {
             println!("wants {:?}", w);
+            if let Want::Look(what) = w {
+                desk.render(|_, _| ());
+                let p = desk.picture().clone();
+                desk.looked(what, p);
+            }
             if matches!(w, Want::Console(..)) {
                 desk.console_done(125);
             }

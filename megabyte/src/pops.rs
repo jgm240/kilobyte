@@ -211,6 +211,7 @@ impl Desk {
                 let n = wrap(&q.text, 340).len() as i32;
                 Rect::new((w - 380) / 2, h / 3 - 50, 380, 96 + 17 * n)
             }
+            Pop::Clips(sel) => self.clips_rect(*sel),
             Pop::Switcher(v, _) => {
                 let n = (v.len() as i32).min((h - 60) / 40);
                 Rect::new((w - 400) / 2, (h - n * 40 - 16) / 2, 400, n * 40 + 16)
@@ -425,6 +426,17 @@ impl Desk {
     }
 
     fn pop_moved(&mut self, x: i32, y: i32) {
+        if let (Some(Pop::Clips(sel)), Some(r)) = (&self.pop, self.pop_rect()) {
+            let sel = *sel;
+            if let Some(i) = self.clip_at(r, sel, x, y).filter(|i| *i != sel && *i < self.clips.len()) {
+                // (the list stays where it is under the pointer)
+                if self.clip_rows(i).1 == self.clip_rows(sel).1 {
+                    self.pop = Some(Pop::Clips(i));
+                    self.hurt_pop();
+                }
+            }
+            return;
+        }
         let (grid, tile) = (self.launcher_grid(), self.tile());
         let n = if let Some(Pop::Launcher(l)) = &self.pop { self.found(l).len() } else { 0 };
         let again = match &mut self.pop {
@@ -465,6 +477,11 @@ impl Desk {
         if matches!(self.pop, Some(Pop::Launcher(_))) && r.bottom() - 64 - self.me_box().y > 92 && self.me_box().contains(x, y) {
             self.end_pop();
             self.start("Settings:Face");
+            return true;
+        }
+        if let Some(Pop::Clips(sel)) = &self.pop {
+            let sel = *sel;
+            self.clips_pressed(r, sel, x, y);
             return true;
         }
         let (grid, tile) = (self.launcher_grid(), self.tile());
@@ -551,7 +568,7 @@ impl Desk {
                 *i = (((y - r.y - 8) / 40).max(0) as usize).min(v.len() - 1);
                 self.finish_switch();
             }
-            None => {}
+            Some(Pop::Clips(_)) | None => {}
         }
         true
     }
@@ -628,6 +645,7 @@ impl Desk {
                 }
                 self.hurt_pop();
             }
+            Some(Pop::Clips(_)) => self.clips_key(k),
             Some(Pop::Calendar(m)) => {
                 match k.sym {
                     Sym::Left | Sym::PageUp => *m -= 1,
@@ -837,7 +855,7 @@ impl Desk {
     }
     /// Everything that is glass just now.
     fn panes(&self) -> Vec<Rect> {
-        if self.saver.is_some() || self.lock.is_some() {
+        if self.saver.is_some() || self.lock.is_some() || self.frozen.is_some() {
             return vec![];
         }
         let mut v: Vec<Rect> = self.windows.iter().filter(|w| self.visible(w)).map(|w| w.ground(&self.look, &self.theme, false, self.glass.windows).0).filter(|r| !r.empty()).collect();
@@ -864,6 +882,9 @@ impl Desk {
         }
         if let Some(k) = &self.lock {
             return k.draw(c, &self.wall, &l, &self.status);
+        }
+        if self.frozen.is_some() {
+            return self.draw_frozen(c, &l);
         }
         // What lies wholly under a window is not drawn.
         let space = self.space;
@@ -1192,6 +1213,7 @@ impl Desk {
     fn draw_pop(&self, c: &mut Canvas, r: Rect, l: &Look) {
         match &self.pop {
             Some(Pop::Launcher(p)) => self.draw_launcher(c, r, p, l),
+            Some(Pop::Clips(sel)) => self.draw_clips(c, r, *sel, l),
             Some(Pop::Menu(m)) => {
                 for (i, (t, _)) in m.items.iter().enumerate() {
                     let q = Rect::new(r.x + 5, r.y + 5 + i as i32 * ROW, r.w - 10, ROW);
@@ -1422,6 +1444,11 @@ impl Desk {
         Rect::new(o.0, o.1, tw * n, th * n).and(self.all())
     }
 
+    /// What was drawn last, without the pointer.
+    pub fn picture(&self) -> &Canvas {
+        &self.canvas
+    }
+
     /// Everything new on the screen: `show` gets the picture with the pointer
     /// in it, and each place that changed.
     pub fn render(&mut self, mut show: impl FnMut(&Canvas, Rect)) {
@@ -1500,6 +1527,122 @@ mod tests {
 
     fn sh(d: &mut Desk, cmd: &str) -> u32 {
         d.open_term("Test", "Test", "S", &["sh".into(), "-c".into(), cmd.into()], None)
+    }
+
+    #[test]
+    fn what_was_copied_comes_back() {
+        let (mut d, _one) = desk(900, 700);
+        let v = Key { sym: Sym::Char('v'), mods: SUPER, repeat: false };
+        d.input(Input::Key(v));
+        assert!(d.pop.is_none() && d.notes.iter().any(|n| n.title == "Copied"));
+        for t in ["one", "two", "  ", "three", "one"] {
+            d.set_clip(t.into());
+        }
+        let all = |d: &Desk| d.clips.iter().map(|c| match c { Clip::Text(t) => t.clone(), Clip::Shot(..) => "shot".into() }).collect::<Vec<_>>();
+        // (the same twice is one, nothing is nothing)
+        assert_eq!(all(&d), ["one", "three", "two"]);
+        d.open_native("mb:notes", None);
+        d.open_native("mb:edit", None);
+        // the third one goes where somebody types, and is the newest then
+        d.input(Input::Key(v));
+        d.compose();
+        for k in ["down", "down", "enter"] {
+            key(&mut d, k);
+        }
+        assert!(d.pop.is_none());
+        assert_eq!((d.clip.as_str(), all(&d)), ("two", vec!["two".to_string(), "one".into(), "three".into()]));
+        let id = d.focus.unwrap();
+        assert!(d.win(id).unwrap().native().unwrap().dump().contains("two"));
+        // with its number, with the mouse, and gone
+        d.input(Input::Key(v));
+        key(&mut d, "3");
+        assert_eq!(d.clip, "three");
+        d.input(Input::Key(v));
+        key(&mut d, "delete");
+        assert_eq!(all(&d), ["two", "one"]);
+        let r = d.pop_rect().unwrap();
+        click(&mut d, r.x + 60, r.y + 34 + CLIP_ROW + 9, 1);
+        assert_eq!(d.clip, "one");
+        d.input(Input::Key(v));
+        let q = Desk::forget_box(d.pop_rect().unwrap());
+        click(&mut d, q.x + 5, q.y + 5, 1);
+        assert!(d.clips.is_empty() && d.pop.is_none());
+        // a password can be put in, and is kept nowhere
+        d.set_secret_clip("hunter2".into());
+        assert!(d.copied() == "hunter2" && d.clips.is_empty() && !clipboard_file().exists());
+        // so many and no more; and nothing at all if nobody wants it
+        (0..50).for_each(|i| d.set_clip(format!("n{}", i)));
+        assert_eq!(d.clips.len(), CLIPS);
+        d.input(Input::Key(v));
+        key(&mut d, "end");
+        d.compose();
+        key(&mut d, "esc");
+        d.change("clips", "0");
+        d.set_clip("x".into());
+        assert!(d.clips.is_empty() && d.clip == "x");
+        d.settings.unset("clips");
+    }
+
+    #[test]
+    fn a_part_of_the_screen() {
+        let (mut d, _one) = desk(900, 700);
+        d.open_native("mb:calc", None);
+        let wants = |d: &mut Desk| std::mem::take(&mut d.wants).into_iter().find_map(|w| match w { Want::Look(s) => Some(s), _ => None });
+        for (mods, what) in [(0, Shoot::All), (ALT, Shoot::Window), (SHIFT, Shoot::Part)] {
+            d.input(Input::Key(Key { sym: Sym::Print, mods, repeat: false }));
+            assert_eq!(wants(&mut d), Some(what));
+        }
+        // a screen with two pixels for each of the desktop's
+        let mut real = Canvas::new(1800, 1400);
+        for (i, p) in real.px.iter_mut().enumerate() {
+            *p = (i % 1800) as u32 | ((i / 1800) as u32) << 12;
+        }
+        let shot = |d: &mut Desk| {
+            assert!(until(d, |d| d.clip_png.is_some() && d.notes.iter().any(|n| n.title == "Screenshot")));
+            d.notes.clear();
+            let b = d.clip_png.take().unwrap();
+            // (the file is the same as what the others get)
+            assert!(matches!(&d.clips[0], Clip::Shot(p, small) if std::fs::read(p).unwrap() == *b && small.w <= 48 && small.h <= 28));
+            let n = |i: usize| i32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+            (n(16), n(20))
+        };
+        let win = d.windows[0].rect;
+        d.looked(Shoot::Window, real.clone());
+        assert_eq!(shot(&mut d), (win.w * 2, win.h * 2));
+        let part = cut_out(&real, Rect::new(602, 502, 200, 100));
+        assert_eq!((part.w, part.h, part.px[0], part.px[200]), (200, 100, 602 | 502 << 12, 602 | 503 << 12));
+        // dragged, from the lower right to the upper left
+        d.looked(Shoot::Part, real.clone());
+        d.compose();
+        d.input(Input::Move(400, 300));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(301, 251));
+        d.compose();
+        d.input(Input::Button(1, false));
+        assert!(d.frozen.is_none());
+        assert_eq!(shot(&mut d), (200, 100));
+        // a click on a window is that window, one beside it everything
+        for (at, size) in [((win.x + 20, win.y + 60), (win.w * 2, win.h * 2)), ((890, 690), (1800, 1400))] {
+            d.looked(Shoot::Part, real.clone());
+            click(&mut d, at.0, at.1, 1);
+            assert_eq!(shot(&mut d), size);
+        }
+        // not at all, and later
+        d.looked(Shoot::Part, real.clone());
+        key(&mut d, "esc");
+        assert!(d.frozen.is_none() && d.clip_png.is_none());
+        d.looked(Shoot::Part, real);
+        let q = d.frozen_bar().1[1].0;
+        click(&mut d, q.x + 3, q.y + 3, 1);
+        assert!(d.frozen.is_none() && d.shoot_at.is_some());
+        d.shoot_at = Some(Instant::now());
+        d.tick();
+        assert_eq!(wants(&mut d), Some(Shoot::All));
+        // text that is copied afterwards counts again
+        d.clip_png = Some(Rc::new(vec![1]));
+        assert_eq!(d.copied(), "");
+        d.set_clip("text".into());
+        assert_eq!((d.copied(), d.copied_picture().is_none()), ("text", true));
     }
 
     /// Glass: off until somebody wants it, and a part that is drawn again looks
