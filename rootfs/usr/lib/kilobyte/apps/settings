@@ -961,6 +961,44 @@ version 3 or later: /usr/share/kilobyte/COPYING. The Debian
 programs it is built on keep their own licences." 24 74
 }
 
+# --- Graphics (kb-graphics) -----------------------------------------------
+
+graphics_panel() {
+    local G="$KB_LIB/kb-graphics" id name drv text="" now sel trouble nvidia="" plain=""
+    while IFS=$'\t' read -r id name drv; do
+        [[ $id != 10de:* ]] || nvidia=1
+        case $drv in
+            nvidia)          drv="NVIDIA's own driver" ;;
+            nouveau)         drv="the free driver for NVIDIA cards (nouveau)" ;;
+            amdgpu | radeon) drv="AMD's free driver ($drv)" ;;
+            i915 | xe)       drv="Intel's free driver ($drv)" ;;
+            "")              drv="no driver: only the simple picture of the start" plain=1 ;;
+        esac
+        text+="\Zb$name\Zn\n  $drv\n"
+    done < <("$G" cards)
+    [ -n "$text" ] || text="No graphics card was found.\n"
+    trouble=$("$G" trouble)
+    [ -z "$trouble" ] || text+="\n\Z1NVIDIA's own driver did not start, so the free one is used.\Zn\n  $trouble\n"
+    if [ ! -e /etc/kilobyte/drivers ] || [ ! -e /usr/lib/nvidia/current ]; then
+        [ -z "$nvidia$plain" ] || text+="\nThere is a version of this system with more graphics drivers, for faster 3D and for cards that have none here."
+        kb_msg "Graphics" "$text"
+        return
+    fi
+    if [ -z "$nvidia" ]; then
+        kb_msg "Graphics" "$text\nThe right driver is chosen when the computer starts. Only NVIDIA's cards have a second one to choose."
+        return
+    fi
+    now=$("$G" chosen)
+    sel=$(kb_dialog --title " Graphics " --default-item "$now" --no-tags --ok-label "Use" --cancel-label "Back" --menu \
+        "$text\nWhich driver, from the next start on?" 0 74 0 \
+        auto   "Choose by the card$([ "$now" != auto ] || echo "   (now)")" \
+        nvidia "NVIDIA's own: faster, for cards from 2014 to 2024$([ "$now" != nvidia ] || echo "   (now)")" \
+        free   "The free one: if the other makes trouble$([ "$now" != free ] || echo "   (now)")") || return
+    [ "$sel" != "$now" ] || return
+    kb_sudo && sudo "$G" set "$sel" &&
+        kb_msg "Graphics" "It is used after the computer is restarted.\n\nIf the picture then stays black: \"free graphics driver\" in the boot menu starts without NVIDIA's."
+}
+
 # --- Other desktops (kb-session) ------------------------------------------
 
 session_panel() {
@@ -1731,6 +1769,7 @@ settings_items() {
         Tasks      "Task manager"                  "What runs, and how busy the computer is" \
         About      "About this computer"           "Processor, memory, disk and version"
     )
+    case $(uname -m) in x86_64 | i?86) items+=(Graphics "Graphics" "Your graphics card and its driver") ;; esac
     [ -z "${KB_MEGABYTE:-}" ] || items+=(Session "Other desktops" "Xfce, KDE, GNOME and others from APT, and back")
     # Megabyte: its desktop has pages of its own for colours, wallpaper, text
     # size and screen saver (megabyte/src/easy.rs); what is only about the
@@ -1852,6 +1891,7 @@ while true; do
         SwitchUser) switch_user_panel ;;
         Remote)     remote_panel ;;
         Session)    session_panel ;;
+        Graphics)   graphics_panel ;;
         Desktop)    desktop_panel ;;
         Defaults)   defaults_panel ;;
         Password)   kb_run_pause passwd ;;

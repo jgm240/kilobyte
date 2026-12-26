@@ -1,0 +1,21 @@
+# Which graphics driver computers get (kb-graphics), with made-up cards. The
+# image itself is started with several by the workflow Images.
+name: Graphics
+on:
+  push:
+    branches: [megabyte, megabyte-test]
+    paths: ["tests/graphics/**", "rootfs/usr/lib/kilobyte/kb-graphics", ".github/workflows/graphics.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  choice:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/src:ro" debian:trixie bash /src/tests/graphics/pick.sh
+  debian:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker run --rm -v "$PWD:/src:ro" debian:trixie bash /src/tests/graphics/debian.sh

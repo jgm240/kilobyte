@@ -20,6 +20,9 @@
 #   ./build.sh --nox ...        Megabyte's noX edition: the desktop runs only on the
 #                               computer's own screen, never on an X server (X programs
 #                               open in its windows all the same)
+#   ./build.sh --drivers ...    (amd64, also with --megabyte or --nox) more for the
+#                               graphics card: NVIDIA's own driver, firmware for
+#                               AMD, Intel and NVIDIA, 3D for Windows games
 #   ./build.sh --apple ...      (arm64, with --megabyte) for Macs with Apple's M1 and
 #                               M2 chips: an ISO that starts from the boot part
 #                               Asahi Linux's installer makes. On Debian testing,
@@ -45,6 +48,7 @@ MAC=
 MEGA=
 NOX=
 APPLE=
+DRIVERS=
 FRESH=
 FAST=
 while [ $# -gt 0 ]; do
@@ -57,11 +61,12 @@ while [ $# -gt 0 ]; do
         --megabyte) MEGA=1 ;;
         --nox) MEGA=1 NOX=1 ;;
         --apple) APPLE=1 ARCHES=arm64 ;;
+        --drivers) DRIVERS=1 ;;
         --fresh) FRESH=1 ;;
         --fast) FAST=1 ;;
         --arch) shift; ARCHES=$1 ;;
         --arch=*) ARCHES=${1#--arch=} ;;
-        *) echo "usage: $0 [--arch amd64|i386|arm64|armhf|armel|all] [--lite] [--cd] [--mac] [--megabyte] [--nox] [--apple] [--kindle] [--wsl] [--fresh] [--fast]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--arch amd64|i386|arm64|armhf|armel|all] [--lite] [--cd] [--mac] [--megabyte] [--nox] [--drivers] [--apple] [--kindle] [--wsl] [--fresh] [--fast]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -87,10 +92,10 @@ for ARCH in $ARCHES; do
         *) echo "unknown architecture: $ARCH" >&2; exit 2 ;;
     esac
     [ -z "$APPLE" ] || SUITE=forky
-    echo "######## ${MEGA:+Megabyte, }${NOX:+noX, }Kilobyte for $ARCH${APPLE:+ (Apple)}"
+    echo "######## ${MEGA:+Megabyte, }${NOX:+noX, }Kilobyte for $ARCH${APPLE:+ (Apple)}${DRIVERS:+, with graphics drivers}"
     # A variant has a work area of its own (its base system differs); the
     # first time, it starts with the downloads and packages of the usual one.
-    VOL="kilobyte-work-$ARCH${CD:+-cd}${MAC:+-mac}${MEGA:+-megabyte}${APPLE:+-apple}${KINDLE:+-kindle}${WSL:+-wsl}"
+    VOL="kilobyte-work-$ARCH${CD:+-cd}${MAC:+-mac}${MEGA:+-megabyte}${APPLE:+-apple}${DRIVERS:+-drivers}${KINDLE:+-kindle}${WSL:+-wsl}"
     if ! docker volume inspect "$VOL" >/dev/null 2>&1; then
         docker volume create "$VOL" >/dev/null
         if [ "$VOL" != "kilobyte-work-$ARCH" ] && docker volume inspect "kilobyte-work-$ARCH" >/dev/null 2>&1; then
@@ -102,7 +107,7 @@ for ARCH in $ARCHES; do
     stage() { # stage NAME [docker options...]
         name=$1
         shift
-        docker run --rm "$@" -e ARCH="$ARCH" -e LITE="$LITE" -e CD="$CD" -e KINDLE="$KINDLE" -e WSL="$WSL" -e MAC="$MAC" -e MEGA="$MEGA" -e APPLE="$APPLE" -e NOX="$NOX" -e KB_COMMIT="$KB_COMMIT" \
+        docker run --rm "$@" -e ARCH="$ARCH" -e LITE="$LITE" -e CD="$CD" -e KINDLE="$KINDLE" -e WSL="$WSL" -e MAC="$MAC" -e MEGA="$MEGA" -e APPLE="$APPLE" -e NOX="$NOX" -e DRIVERS="$DRIVERS" -e KB_COMMIT="$KB_COMMIT" \
             -e FRESH="$FRESH" -e FAST="$FAST" \
             -v "$PWD:/src:ro" -v "$VOL:/work" -v "$PWD/out:/out" \
             "debian:$SUITE" bash /src/image/build-in-container.sh "$name"

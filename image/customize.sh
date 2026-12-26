@@ -155,6 +155,12 @@ systemctl enable kilobyte-backup.timer kilobyte-access.service 2>/dev/null || tr
 # Speech and braille are off until Settings > Accessibility switches them on
 # (Debian would start them as soon as they are installed).
 systemctl disable espeakup.service brltty.service 2>/dev/null || true
+# NVIDIA's driver or the free one, by the card (the drivers version). Until the
+# first start it is the free one.
+if [ -e /etc/kilobyte/drivers ]; then
+    systemctl enable kilobyte-graphics.service
+    update-alternatives --set glx /usr/lib/mesa-diverted
+fi
 systemctl disable wpa_supplicant.service hostapd.service 2>/dev/null || true   # started on demand
 # Remote login is off until Settings > Remote login switches it on; every
 # computer makes its own host keys then (none are in the image).

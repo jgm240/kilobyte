@@ -427,6 +427,7 @@ without a screen, for tests; `cargo test` in `megabyte/` has the others.
 | `kilobyte-1.5-amd64.iso` | 64-bit PCs (BIOS, UEFI, and 32-bit EFI such as early Intel Macs) | `./build.sh` |
 | `kilobyte-1.5-amd64-usb.img` | USB stick for UEFI PCs and Intel Macs | `./build.sh` |
 | `kilobyte-1.5-amd64-mac-usb.img`, `kilobyte-1.5-amd64-mac.iso` | The Mac version, for Intel Macs (2006-2015): Broadcom's Wi-Fi driver, F1-F12 as F-keys, fan control, and boot entries for Macs whose graphics stay on the boot menu's picture (see below) | `./build.sh --mac` |
+| `megabyte-1.5-amd64-drivers.iso`, `megabyte-1.5-amd64-drivers-usb.img` | 64-bit PCs with a graphics card that wants more: NVIDIA's own driver, firmware for AMD, Intel and NVIDIA, 3D for Windows games (see below) | `./build.sh --megabyte --drivers` |
 | `kilobyte-1.5-i386.iso` | 32-bit PCs, from the Pentium 4 era on (BIOS and 32-bit UEFI); Debian 13 with Debian 12's kernel | `./build.sh --arch i386` |
 | `kilobyte-1.5-i386-cd.iso` | The same for a 650 MB CD (PCs and laptops that only start from CDs): DOSBox for DOS programs instead of Wine; starts without windows | `./build.sh --arch i386 --cd` |
 | `kilobyte-1.5-raspberrypi-arm64.img.xz` | Raspberry Pi 3, 4, 400, 5, 500, Zero 2 W (with Raspberry Pi's own kernel) | `./build.sh --arch arm64` |
@@ -461,6 +462,24 @@ driver off" (`nouveau.modeset=0 radeon.modeset=0`) and "firmware screen
 only" (`nomodeset`). Installing keeps the options the Mac was started with.
 Start a Mac from the stick by holding Option (⌥) at the chime and choosing
 "EFI Boot".
+
+**The drivers version** (`./build.sh --drivers`, also with `--megabyte` or
+`--nox`; 64-bit PCs) has `image/packages-drivers.txt` as well, about 450 MB:
+the firmware that the kernel's drivers for AMD, Intel and NVIDIA cards ask
+for (the other images leave it out: AMD cards from the HD 2000 on then have
+only the plain picture of the start), OpenGL and Vulkan for 64-bit and
+32-bit programs, decoding of videos on the card, and NVIDIA's own driver 550
+from Debian's non-free section (NVIDIA's licence), built for the kernel with
+DKMS. `kb-graphics` (`kilobyte-graphics.service`) decides at every start,
+before the first graphics driver is loaded: NVIDIA's own driver if it knows
+the card (GTX 750 of 2014 to RTX 40), otherwise the free one, nouveau; and
+nouveau, too, if NVIDIA's does not start. Settings, Graphics shows the cards
+and their drivers and has the choice; `kilobyte.graphics=free` on the
+kernel's command line (an entry of the boot menu) does without NVIDIA's.
+`tests/graphics/` tests the choice with made-up cards and with Debian's
+packages, and `tools/boot-pictures.sh` starts the image with several emulated ones.
+Not in it: older drivers of NVIDIA (Debian 13 has none; nouveau is for
+those cards) and a driver for the RTX 50 series.
 
 The long part of a build, installing Debian and some 1,500 packages in an
 emulated container, is **cached**: the base system of each architecture is

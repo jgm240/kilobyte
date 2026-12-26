@@ -1,0 +1,25 @@
+# The drivers version (./build.sh --drivers, 64-bit PC): more for the graphics
+# card than the other images have. Which driver a computer gets is decided
+# at every start (rootfs/usr/lib/kilobyte/kb-graphics).
+
+# --- firmware the kernel's own drivers ask for: AMD and ATI from the HD 2000
+# on (without it only the plain picture of the start), Intel, and NVIDIA for
+# the free driver (nouveau) ---
+firmware-amd-graphics firmware-intel-graphics firmware-intel-misc firmware-nvidia-graphics
+
+# --- 3D (OpenGL and Vulkan) for 64-bit programs, and for 32-bit ones, which
+# is what most Windows games in Wine are ---
+libgl1-mesa-dri mesa-vulkan-drivers
+libgl1:i386 libegl1:i386 libgl1-mesa-dri:i386 mesa-vulkan-drivers:i386
+
+# --- videos decoded by the graphics card ---
+mesa-va-drivers i965-va-driver-shaders intel-media-va-driver-non-free
+
+# --- NVIDIA's own driver, for GeForce 745 and GTX 750 (2014) to RTX 40: built
+# for the kernel with DKMS, and again by itself for every new kernel (its
+# headers and the compiler stay). nvidia-detect has the list of its cards. ---
+nvidia-driver nvidia-kernel-dkms nvidia-driver-libs:i386 nvidia-smi nvidia-detect
+linux-headers-amd64
+
+# --- names of the cards, and what they can do ---
+pciutils mesa-utils

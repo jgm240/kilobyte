@@ -26,7 +26,7 @@ on:
   workflow_dispatch:
     inputs:
       versions:
-        description: "Versions, separated by spaces: pc-amd64 pc-i386 cd mac pi-arm64 pi-armhf pi-armel kindle wsl-amd64 wsl-arm64 megabyte megabyte-i386 megabyte-nox megabyte-nox-i386 megabyte-apple megabyte-pi"
+        description: "Versions, separated by spaces: pc-amd64 pc-i386 cd mac pi-arm64 pi-armhf pi-armel kindle wsl-amd64 wsl-arm64 megabyte megabyte-i386 megabyte-nox megabyte-nox-i386 megabyte-apple megabyte-pi megabyte-drivers pc-drivers"
         default: "pc-amd64"
         type: string
       release:
@@ -96,6 +96,8 @@ jobs:
                   megabyte-i386) e='"args":"--megabyte --arch i386","runner":"ubuntu-24.04","qemu":""' ;;
                   megabyte-nox) e='"args":"--nox","runner":"ubuntu-24.04","qemu":""' ;;
                   megabyte-nox-i386) e='"args":"--nox --arch i386","runner":"ubuntu-24.04","qemu":""' ;;
+                  megabyte-drivers) e='"args":"--megabyte --drivers","runner":"ubuntu-24.04","qemu":""' ;;
+                  pc-drivers) e='"args":"--drivers","runner":"ubuntu-24.04","qemu":""' ;;
                   megabyte-apple) e='"args":"--megabyte --apple","runner":"ubuntu-24.04-arm","qemu":""' ;;
                   megabyte-pi) e='"args":"--megabyte --arch arm64","runner":"ubuntu-24.04-arm","qemu":""' ;;
                   wsl-amd64) e='"args":"--wsl","runner":"ubuntu-24.04","qemu":""' ;;
@@ -158,7 +160,7 @@ jobs:
         continue-on-error: true
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf socat ffmpeg mtools dosfstools genisoimage fdisk > /dev/null
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf socat ffmpeg mtools dosfstools genisoimage fdisk xorriso > /dev/null
           sudo chmod 666 /dev/kvm || true
           iso=$(ls out/megabyte-*.iso)
           case $iso in *apple*)
@@ -178,6 +180,14 @@ jobs:
           # (the 32-bit ISO has 32-bit UEFI only, which this emulator's firmware is not)
           case $iso in *i386*) ;; *) tools/boot-pictures.sh "$iso" pictures uefi & ;; esac
           wait
+          # The version with graphics drivers: other cards, and NVIDIA's own driver
+          # asked for where it cannot work (the free one has to take over).
+          case $iso in *drivers*)
+              KB_CARD=std KB_OPTIONS=kilobyte.graphics=nvidia tools/boot-pictures.sh "$iso" pictures card &
+              KB_CARD=vmware tools/boot-pictures.sh "$iso" pictures card & wait
+              KB_CARD=ati-vga tools/boot-pictures.sh "$iso" pictures card &
+              KB_CARD=virtio tools/boot-pictures.sh "$iso" pictures card & wait ;;
+          esac
       - uses: actions/upload-artifact@v4
         if: startsWith(matrix.name, 'megabyte') && matrix.name != 'megabyte-pi'
         with:

@@ -1,0 +1,137 @@
+#!/bin/sh
+# Which graphics driver this computer uses.
+#
+#   kb-graphics start       before the drivers load (kilobyte-graphics.service,
+#                           drivers version only): NVIDIA's own driver or the
+#                           free one, by the card that is in the computer
+#   kb-graphics cards       what is in it: number, name, driver (tabs between)
+#   kb-graphics chosen      auto, free or nvidia
+#   kb-graphics set WHICH   the same from the next start on (root)
+#   kb-graphics trouble     why NVIDIA's driver was wanted and is not in use
+#
+# Only NVIDIA's cards have two drivers. All the others (AMD, Intel, the
+# screens of virtual machines...) are the kernel's own business: it loads what
+# fits, and the drivers version has the firmware for it.
+#
+# Debian can have both of NVIDIA's installed and switches between them with
+# its "glx" alternative: that decides what is loaded at the start, whether
+# nouveau keeps out of the way, and what X uses. This sets it before the
+# first driver is loaded. If NVIDIA's does not take the card, it is the free
+# one, still in the same start.
+#
+# On the kernel's command line (boot menu): kilobyte.graphics=free, =nvidia.
+set -u
+
+SYS=${KB_GRAPHICS_SYS:-/sys}             # (another one for tests/graphics)
+CMDLINE=${KB_GRAPHICS_CMDLINE:-/proc/cmdline}
+CONF=/etc/kilobyte/graphics
+STATE=/run/kilobyte
+IDS=/usr/share/nvidia/nvidia.ids         # the cards NVIDIA's driver knows
+TROUBLE=$STATE/graphics-trouble
+
+say() { echo "graphics: $*"; { echo "kb-graphics: $*" > /dev/kmsg; } 2>/dev/null || true; }
+
+have_nvidia() { [ -e /usr/lib/nvidia/current ] && [ -r "$IDS" ]; }
+
+# Every graphics card: its folder, vendor and device ("10de 1c82").
+cards() {
+    for d in "$SYS"/bus/pci/devices/*; do
+        case $(cat "$d/class" 2>/dev/null) in 0x03*) ;; *) continue ;; esac
+        v=$(cat "$d/vendor") i=$(cat "$d/device")
+        echo "$d ${v#0x} ${i#0x}"
+    done
+}
+
+# Is there a card that NVIDIA's driver can use?
+known_card() {
+    cards | while read -r _ v i; do
+        [ "$v" != 10de ] || ! grep -qix "10de$i" "$IDS" || echo yes
+    done | grep -q yes
+}
+
+chosen() {
+    c=""
+    [ ! -r "$CONF" ] || read -r c < "$CONF" || true
+    case $c in free | nvidia) echo "$c" ;; *) echo auto ;; esac
+}
+
+wanted() { # wanted: nvidia or free, and why
+    for o in $(cat "$CMDLINE"); do
+        case $o in
+            nomodeset | kilobyte.graphics=free) echo "free (asked for in the boot menu)"; return ;;
+            kilobyte.graphics=nvidia) echo "nvidia (asked for in the boot menu)"; return ;;
+        esac
+    done
+    case $(chosen) in
+        free)   echo "free (chosen in Settings)" ;;
+        nvidia) echo "nvidia (chosen in Settings)" ;;
+        *)      if known_card; then echo "nvidia (it knows this card)"; else echo "free (no card for NVIDIA's own driver)"; fi ;;
+    esac
+}
+
+use() { # use nvidia|free: what is loaded from now on
+    mkdir -p /run/modprobe.d
+    if [ "$1" = nvidia ]; then
+        # modeset, fbdev: it looks after the screen from the start, the
+        # console, the boot animation and Wayland desktops, too.
+        echo "options nvidia-current-drm modeset=1 fbdev=1" > /run/modprobe.d/kilobyte-graphics.conf
+        to=/usr/lib/nvidia
+    else
+        # (both name the same cards as theirs)
+        echo "blacklist nvidia-current" > /run/modprobe.d/kilobyte-graphics.conf
+        to=/usr/lib/mesa-diverted
+    fi
+    [ "$(readlink /etc/alternatives/glx)" = "$to" ] || update-alternatives --quiet --set glx "$to"
+}
+
+nvidia_has_a_card() {
+    for d in "$SYS"/bus/pci/drivers/nvidia/0*; do [ -e "$d" ] && return 0; done
+    return 1
+}
+
+start() {
+    have_nvidia || return 0
+    mkdir -p "$STATE"
+    rm -f "$TROUBLE"
+    w=$(wanted)
+    if [ "${w%% *}" = nvidia ]; then
+        use nvidia
+        # (-b: also when the blacklist of an owner names it, that counts)
+        why=$(modprobe -b nvidia-drm 2>&1) && nvidia_has_a_card && { say "$w"; return 0; }
+        why=$(echo "$why" | tail -n 1)
+        say "NVIDIA's driver does not work here, the free one is used (${why:-it took no card})"
+        echo "${why:-It did not take the card.}" > "$TROUBLE"
+        modprobe -r nvidia-current-drm nvidia-current-modeset nvidia-current-uvm nvidia-current 2>/dev/null || true
+        use free
+        return 0
+    fi
+    use free
+    say "$w"
+}
+
+name() { # name VENDOR DEVICE: as people know it
+    n=$(systemd-hwdb query "pci:v0000$(echo "$1" | tr a-f A-F)d0000$(echo "$2" | tr a-f A-F)sv*" 2>/dev/null |
+        sed -n 's/^ID_MODEL_FROM_DATABASE=//p' | head -n 1)
+    case $1 in 10de) b=NVIDIA ;; 1002) b=AMD ;; 8086) b=Intel ;; *) b="" ;; esac
+    # "GP107 [GeForce GTX 1050 Ti]": what is in the brackets, without the chip
+    case $n in *\[*\]*) n=${n##*\[}; n=${n%%\]*} ;; "") n="graphics ($1:$2)" ;; esac
+    case $n in "$b"*) echo "$n" ;; *) echo "${b:+$b }$n" ;; esac
+}
+
+case ${1:-} in
+    start)   start ;;
+    cards)
+        cards | while read -r d v i; do
+            drv=$(readlink "$d/driver" 2>/dev/null) || drv=""
+            printf '%s:%s\t%s\t%s\n' "$v" "$i" "$(name "$v" "$i")" "${drv##*/}"
+        done ;;
+    chosen)  chosen ;;
+    wanted)  wanted ;;
+    trouble) cat "$TROUBLE" 2>/dev/null || true ;;
+    set)
+        case ${2:-} in auto | free | nvidia) ;; *) echo "usage: kb-graphics set auto|free|nvidia" >&2; exit 2 ;; esac
+        [ "$(id -u)" -eq 0 ] || { echo "kb-graphics: set needs root" >&2; exit 1; }
+        mkdir -p "$(dirname "$CONF")"
+        echo "$2" > "$CONF" ;;
+    *) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

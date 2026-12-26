@@ -1,0 +1,20 @@
+[Unit]
+Description=The graphics driver for this computer's card (NVIDIA's own or the free one)
+Documentation=file:/usr/lib/kilobyte/kb-graphics
+# The drivers version only (./build.sh --drivers). After the disk is writable
+# and before udev loads the first graphics driver.
+DefaultDependencies=no
+ConditionPathExists=/usr/share/nvidia/nvidia.ids
+ConditionPathExists=/usr/lib/nvidia/current
+After=systemd-remount-fs.service
+Before=systemd-udev-trigger.service systemd-modules-load.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/kilobyte/kb-graphics start
+TimeoutStartSec=40
+
+[Install]
+WantedBy=sysinit.target

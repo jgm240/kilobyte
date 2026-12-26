@@ -3,7 +3,11 @@
 # whether it really starts (GitHub does this for Megabyte, see
 # .github/workflows/images.yml):
 #
-#   tools/boot-pictures.sh IMAGE.iso OUT-DIR [bios|uefi|arm|arm-disk]
+#   tools/boot-pictures.sh IMAGE.iso OUT-DIR [bios|uefi|arm|arm-disk|card]
+#
+# card: with another graphics card, KB_CARD (one of QEMU's: vmware, qxl,
+# virtio, cirrus, or a device such as ati-vga) and KB_OPTIONS for the kernel;
+# the kernel is started without the boot menu, and its messages are kept.
 #
 # Needs qemu-system-x86_64 (and OVMF for uefi); quick only with /dev/kvm.
 set -euo pipefail
@@ -14,6 +18,16 @@ args=(-m 3072 -smp 2 -cdrom "$iso" -boot d -vga std -display none -monitor "unix
 [ ! -w /dev/kvm ] || args+=(-enable-kvm -cpu host)
 if [ "$how" = uefi ]; then
     args+=(-drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd)
+fi
+label=$how
+if [ "$how" = card ]; then
+    label="card-$KB_CARD${KB_OPTIONS:+-forced}" boot=$(mktemp -d) times="20 35 55"
+    xorriso -osirrox on -indev "$iso" -extract /live/vmlinuz "$boot/k" -extract /live/initrd.img "$boot/i" 2> /dev/null
+    args=(-m 2500 -smp 2 -cdrom "$iso" -display none -monitor "unix:$sock,server,nowait" -nic user,model=virtio-net-pci
+          -usb -device usb-tablet -serial "file:$out/$label-serial.txt" -kernel "$boot/k" -initrd "$boot/i"
+          -append "boot=live consoleblank=0 console=ttyS0 console=tty0 ${KB_OPTIONS:-}")
+    case $KB_CARD in *-*) args+=(-vga none -device "$KB_CARD") ;; *) args+=(-vga "$KB_CARD") ;; esac
+    [ ! -w /dev/kvm ] || args+=(-enable-kvm -cpu host)
 fi
 # (something to plug in while it runs)
 stick="" disc=""
@@ -30,7 +44,7 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     args+=(-drive if=ide,index=3,media=cdrom,id=cd2)
 fi
 monitor() { echo "$1" | socat - "UNIX-CONNECT:$sock" > /dev/null || true; }
-run=qemu-system-x86_64 times="3 8 10 12 14 17 20 24 28 33 40 50 65 90"
+run=qemu-system-x86_64 times=${times:-3 8 10 12 14 17 20 24 28 33 40 50 65 90}
 if [ "$how" = arm ] || [ "$how" = arm-disk ]; then
     # A 64-bit ARM computer with UEFI, from a stick or from the disk of
     # tests/install-apple.sh. Without an accelerator it is slow.
@@ -52,7 +66,7 @@ start=$(date +%s)
 shot() { # shot SECONDS: the screen that long after the start
     local wait=$(($1 - ($(date +%s) - start)))
     [ $wait -le 0 ] || sleep $wait
-    echo "screendump $out/$how-$(printf %03d "$1").ppm" | socat - "UNIX-CONNECT:$sock" > /dev/null || true
+    echo "screendump $out/$label-$(printf %03d "$1").ppm" | socat - "UNIX-CONNECT:$sock" > /dev/null || true
 }
 for t in $times; do shot $t; done
 # Then somebody types: is the desktop on its X server, and does a program get a
@@ -83,8 +97,14 @@ words() { # words TEXT: type it (small and capital letters, digits, and /.- )
         esac
     done
 }
+now() { echo $(($(date +%s) - start)); }
+if [ "$how" = card ]; then
+    keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
+    words "/usr/lib/kilobyte/kb-graphics cards; /usr/lib/kilobyte/kb-graphics trouble"; keys ret; sleep 1
+    words "tail -n 5 .cache/megabyte-x.log; glxinfo -B"; keys ret; sleep 4; shot "$(now)"
+    words "clear; sudo cp /var/log/Xorg.0.log /dev/ttyS0; systemctl --failed; systemctl status kilobyte-graphics --no-pager"; keys ret; sleep 4; shot "$(now)"
+fi
 if [ "$how" = bios ] || [ "$how" = uefi ]; then
-    now() { echo $(($(date +%s) - start)); }
     keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
     words "ls /tmp/.X11-unix"; keys ret; sleep 0.5
     words "tail -n 8 .cache/megabyte-x.log .cache/megabyte.log"; keys ret; sleep 1.5
@@ -124,7 +144,7 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     words "pkill -KILL megabyte"; keys ret; sleep 14; shot "$(now)"
 fi
 sleep 1
-for f in "$out/$how"-*.ppm; do
+for f in "$out/$label"-*.ppm; do
     ffmpeg -loglevel error -y -i "$f" "${f%.ppm}.png" && rm "$f"
 done
 ls "$out"

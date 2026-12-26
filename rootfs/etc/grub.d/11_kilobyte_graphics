@@ -1,0 +1,23 @@
+#!/bin/sh
+# Kilobyte: where NVIDIA's own driver is installed, a boot menu entry that
+# does without it, for the day the picture stays black. Then Settings,
+# Graphics keeps it that way (see /usr/lib/kilobyte/kb-graphics).
+[ -e /usr/lib/nvidia/current ] && [ -e /etc/kilobyte/drivers ] || exit 0
+NAME=Kilobyte
+[ "$(cat /etc/kilobyte/variant 2>/dev/null)" != megabyte ] || NAME=Megabyte
+[ -r /usr/share/grub/grub-mkconfig_lib ] || exit 0
+. /usr/share/grub/grub-mkconfig_lib
+
+kernel=$(ls -1 /boot/vmlinuz-* 2>/dev/null | sort -V | tail -n 1)
+[ -n "$kernel" ] || exit 0
+version=${kernel#/boot/vmlinuz-}
+[ -e "/boot/initrd.img-$version" ] || exit 0
+[ -n "${GRUB_DEVICE_UUID:-}" ] || exit 0
+dir=$(make_system_path_relative_to_its_root /boot) || exit 0
+
+echo "menuentry '$NAME (free graphics driver)' {"
+prepare_grub_to_access_device "${GRUB_DEVICE_BOOT:-$GRUB_DEVICE}" | sed 's/^/\t/'
+printf '\tlinux\t%s/vmlinuz-%s root=UUID=%s ro %s %s kilobyte.graphics=free\n' \
+    "$dir" "$version" "$GRUB_DEVICE_UUID" "${GRUB_CMDLINE_LINUX:-}" "${GRUB_CMDLINE_LINUX_DEFAULT:-}"
+printf '\tinitrd\t%s/initrd.img-%s\n' "$dir" "$version"
+echo "}"

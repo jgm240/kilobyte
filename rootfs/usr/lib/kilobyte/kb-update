@@ -243,6 +243,8 @@ install_tree() {
         mac)          new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt" "$src/../image/packages-mac.txt")" | sort -u) ;;
         *)            new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt")" | sort -u) ;;
     esac
+    [ ! -e /etc/kilobyte/drivers ] ||              # the version with graphics drivers
+        new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-drivers.txt")" | sort -u)
     grep -qx firmware-iwlwifi <<< "$old_pkgs" &&   # not a --lite image
         new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-wifi.txt")" | sort -u)
 
@@ -283,6 +285,7 @@ install_tree() {
              etc/systemd/system/kilobyte-access.service etc/systemd/system/kilobyte-bbs.service \
              etc/systemd/system/kilobyte-bbs-update.service etc/systemd/system/kilobyte-bbs-update.path \
              etc/systemd/system/kilobyte-fan.service etc/systemd/system/megabyte-splash.service \
+             etc/systemd/system/kilobyte-graphics.service \
              etc/X11/Xwrapper.config etc/X11/xorg.conf.d/10-kilobyte.conf; do
         [ -f "$src/$f" ] && install -D -m 644 "$src/$f" "/$f"
     done
@@ -301,9 +304,9 @@ install_tree() {
         cmp -s "$src/$f" "/$f" || initramfs_changed=1
         install -D -m 755 "$src/$f" "/$f"
     done
-    if [ -f "$src/etc/grub.d/11_kilobyte_undo" ] && [ -d /etc/grub.d ]; then
-        install -m 755 "$src/etc/grub.d/11_kilobyte_undo" /etc/grub.d/11_kilobyte_undo
-    fi
+    for f in etc/grub.d/11_kilobyte_undo etc/grub.d/11_kilobyte_graphics; do
+        [ ! -f "$src/$f" ] || [ ! -d /etc/grub.d ] || install -m 755 "$src/$f" "/$f"
+    done
     # Installed PCs: Kilobyte's boot menu (not on the live system).
     if [ -f "$src/etc/default/grub" ] && [ ! -d /run/live/medium ] && command -v update-grub >/dev/null &&
        ! cmp -s "$src/etc/default/grub" /etc/default/grub; then
@@ -381,6 +384,7 @@ install_tree() {
     # New services and groups that came with the update.
     systemctl enable kilobyte-post.service kilobyte-bootlogo.service kilobyte-swap.service \
         kilobyte-undo.service kilobyte-access.service 2>/dev/null || true
+    [ ! -e /etc/kilobyte/drivers ] || systemctl enable kilobyte-graphics.service 2>/dev/null || true
     [ "$variant" = kindle ] || systemctl enable --now kilobyte-backup.timer 2>/dev/null || true
     if [ "$variant" = megabyte ]; then
         systemctl enable megabyte-splash.service 2>/dev/null || true

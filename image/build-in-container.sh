@@ -80,7 +80,14 @@ fi
 MEGA=${MEGA:-}
 # Its noX edition (NOX=1): the desktop never runs on an X server.
 NOX=${NOX:-}
-COMPONENTS="main${MAC:+ non-free} non-free-firmware"
+# The drivers version (DRIVERS=1, amd64): NVIDIA's own driver (Debian's
+# non-free and contrib sections, built for the kernel with DKMS) and more
+# firmware, see image/packages-drivers.txt.
+DRIVERS=${DRIVERS:-}
+if [ -n "$DRIVERS" ]; then
+    [ "$ARCH$MAC${CD:-}$WSL$KINDLE" = amd64 ] || { echo "the drivers version is built for amd64 PCs" >&2; exit 2; }
+fi
+COMPONENTS="main${DRIVERS:+ contrib non-free}${MAC:+ non-free} non-free-firmware"
 RPI_MIRROR=http://archive.raspberrypi.com/debian
 RPI_KEY=/usr/share/keyrings/raspberrypi-archive-keyring.pgp
 if [ $KIND = kindle ]; then
@@ -88,7 +95,7 @@ if [ $KIND = kindle ]; then
 elif [ $KIND = wsl ]; then
     NAME="kilobyte-$VERSION-wsl-$ARCH"
 elif [ $KIND = pc ]; then
-    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}${APPLE:+-apple}${NOX:+-nox}"
+    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}${APPLE:+-apple}${NOX:+-nox}${DRIVERS:+-drivers}"
 else
     NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-raspberrypi-$ARCH${LITE:+-lite}"
 fi
@@ -218,7 +225,7 @@ CONTROL
 # The key of a base system: everything that decides what is in it.
 base_key() {
     {
-        echo "v2 $ARCH $SUITE ${KERNEL_SUITE:-} ${FOREIGN:-} ${LITE:+lite}${RPI_REPO:+ rpi}${KINDLE:+ kindle}${WSL:+ wsl}${MAC:+ mac}${APPLE:+ apple}"
+        echo "v2 $ARCH $SUITE ${KERNEL_SUITE:-} ${FOREIGN:-} ${LITE:+lite}${RPI_REPO:+ rpi}${KINDLE:+ kindle}${WSL:+ wsl}${MAC:+ mac}${APPLE:+ apple}${DRIVERS:+ drivers}"
         echo "$1"                                   # the package list
         cat "$WORK/debs/.recipes" 2>/dev/null
         ls "$WORK/debs" 2>/dev/null
@@ -245,6 +252,7 @@ stage_base() {
     fi
     [ -n "$MAC" ] && lists+=(/src/image/packages-mac.txt)
     [ -n "$MEGA" ] && lists+=(/src/image/packages-megabyte.txt)
+    [ -n "$DRIVERS" ] && lists+=(/src/image/packages-drivers.txt)
     # The screen reader: not on the CD version (no room), see packages-accessibility.txt.
     [ $KIND = wsl ] || [ $KIND = kindle ] || [ -n "${CD:-}" ] || lists+=(/src/image/packages-accessibility.txt)
     packages="$(pkgs "${lists[@]}")${KERNEL:+,$KERNEL}${EFI:+,$EFI}${EFI32:+,$EFI32}"
@@ -341,6 +349,12 @@ stage_base() {
         ${KERNEL_SUITE:+"deb http://security.debian.org/debian-security $KERNEL_SUITE-security main non-free-firmware"} \
         ${RPI_REPO:+"deb [signed-by=$RPI_KEY] $RPI_MIRROR $SUITE main"} \
         ${BANANAS:+"deb [signed-by=$BANANAS_KEY] $BANANAS_MIRROR unstable-bananas main"}
+    # NVIDIA's driver was built for the kernel? (DKMS only warns if not.)
+    if [ -n "$DRIVERS" ] && ! ls "$WORK"/base/usr/lib/modules/*/updates/dkms/nvidia-current-drm.ko* 2>/dev/null; then
+        echo "NVIDIA's driver could not be built for the kernel:" >&2
+        tail -n 40 "$WORK"/base/var/lib/dkms/nvidia-current/*/build/make.log >&2 || true
+        return 1
+    fi
     # Old versions of packages pile up in the download cache: keep a month.
     find "$WORK/apt-cache" -name '*.deb' -mtime +30 -delete 2>/dev/null || true
     echo "$packages" | tr , '\n' | sort -u > "$WORK/base.packages"
@@ -391,6 +405,8 @@ stage_rootfs() {
     else rm -f "$r/etc/kilobyte/variant"; fi
     # (for Kilobyte Update: the package list of the Macs, not the Raspberry Pi's)
     if [ -n "$APPLE" ]; then : > "$r/etc/kilobyte/apple"; fi
+    # (for Kilobyte Update, and the driver is chosen at every start)
+    if [ -n "$DRIVERS" ]; then : > "$r/etc/kilobyte/drivers"; fi
     # (megabyte/src/look.rs and Kilobyte Update look for this)
     if [ -n "$NOX" ]; then
         : > "$r/etc/kilobyte/nox"
@@ -429,9 +445,9 @@ stage_squash() {
 # The theme of the boot menu.
 grub_theme() { echo "/src/rootfs/usr/share/kilobyte/grub${MEGA:+-megabyte}"; }
 
-# The boot menu; the Mac version's has more (image/grub-mac.cfg).
+# The boot menu; the Mac and drivers versions' have more (image/grub-*.cfg).
 grub_cfg() {
-    { cat /src/image/grub.cfg; [ -z "$MAC" ] || cat /src/image/grub-mac.cfg; } |
+    { cat /src/image/grub.cfg; [ -z "$MAC" ] || cat /src/image/grub-mac.cfg; [ -z "$DRIVERS" ] || cat /src/image/grub-drivers.cfg; } |
         if [ -n "$MEGA" ]; then
             # (with the boot animation; the entry that was quiet in Kilobyte
             # is the one with the start-up messages here)

@@ -430,7 +430,9 @@ EOF
     # version's "graphics driver off") are needed by the installed system too.
     local o gfx=""
     for o in $(cat /proc/cmdline); do
-        case $o in nomodeset | nouveau.modeset=0 | radeon.modeset=0) gfx+=" $o" ;; esac
+        case $o in nomodeset | nouveau.modeset=0 | radeon.modeset=0) gfx+=" $o" ;;
+            # (Settings can change this one again)
+            kilobyte.graphics=free) echo free > "$TARGET/etc/kilobyte/graphics" ;; esac
     done
     if [ -n "$gfx" ]; then
         mkdir -p "$TARGET/etc/default/grub.d"
