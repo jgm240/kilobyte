@@ -289,6 +289,9 @@ install_tree() {
     # Megabyte as a session of login managers (not its noX edition).
     f=usr/share/xsessions/megabyte.desktop
     [ "$variant" != megabyte ] || [ -e /etc/kilobyte/nox ] || [ ! -f "$src/$f" ] || install -D -m 644 "$src/$f" "/$f"
+    # The way back in the menus of other desktops (kb-session).
+    f=usr/share/applications/megabyte-back.desktop
+    [ "$variant" != megabyte ] || [ ! -f "$src/$f" ] || install -D -m 644 "$src/$f" "/$f"
     # The start-up logo in the initramfs.
     local initramfs_changed=
     for f in etc/initramfs-tools/hooks/kilobyte-logo etc/initramfs-tools/hooks/kilobyte-storage etc/initramfs-tools/hooks/zz-kilobyte-slim \

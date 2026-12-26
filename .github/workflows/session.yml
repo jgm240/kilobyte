@@ -1,0 +1,15 @@
+# Other desktops instead of Megabyte's (kb-session), with a real one (tests/session).
+name: Session
+on:
+  push:
+    branches: [megabyte, megabyte-test]
+    paths: ["tests/session/**", "rootfs/usr/lib/kilobyte/kb-session", ".github/workflows/session.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: tests/session/run.sh

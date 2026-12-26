@@ -47,6 +47,7 @@ mod play;
 mod png;
 mod podcasts;
 mod qr;
+mod remote;
 mod rewind;
 mod scenes;
 mod splash;

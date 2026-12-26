@@ -76,7 +76,7 @@ def command(d):
 
 def shown(d):
     return (d.get("Type", "Application") == "Application" and d.get("NoDisplay", "").lower() != "true" and
-            d.get("Hidden", "").lower() != "true" and not d.get("OnlyShowIn") and d.get("Name"))
+            d.get("Hidden", "").lower() != "true" and not d.get("OnlyShowIn") and "Megabyte" not in d.get("NotShowIn", "").split(";") and d.get("Name"))
 
 
 def all_entries():

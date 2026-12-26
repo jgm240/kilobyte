@@ -1,2 +1,2 @@
 FROM debian:trixie
-RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends samba-ad-dc samba-ad-provision samba winbind krb5-user python3 libpam-modules pamtester sudo procps bind9-dnsutils hostname smbclient login >/dev/null; which samba smbd pamtester
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends samba-ad-dc samba-ad-provision samba winbind krb5-user python3 libpam-modules pamtester sudo procps bind9-dnsutils hostname smbclient login freerdp3-x11 freerdp3-shadow-x11 winpr3-utils xrdp xorgxrdp xserver-xorg-core xvfb xterm xdotool netcat-openbsd dbus >/dev/null; which samba smbd pamtester

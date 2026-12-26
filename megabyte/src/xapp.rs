@@ -15,7 +15,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::process::Child;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -181,7 +181,11 @@ impl XApp {
         let p = path.map(|p| p.display().to_string()).unwrap_or_default();
         let text = std::fs::read_to_string(&p).unwrap_or_default();
         let name = text.lines().next().and_then(|l| l.strip_prefix("# ")).unwrap_or("Program").to_string();
-        let mut a = XApp::new(&name, vec!["bash".into(), p]);
+        XApp::command(&name, vec!["bash".into(), p])
+    }
+
+    pub fn command(name: &str, argv: Vec<String>) -> XApp {
+        let mut a = XApp::new(name, argv);
         if !has("Xvfb") {
             a.state = State::Failed("Showing graphical programs needs an X server that draws into memory (Xvfb), which is not installed.".into(), false);
         } else {
@@ -253,6 +257,11 @@ impl XApp {
 
     /// The server listens: take its windows over and start the program.
     fn begin(&mut self) -> std::io::Result<()> {
+        // (the keyboard as it is in Settings: programs can ask for it, and another
+        // computer at the end of a line gets the right keys)
+        if let Some((layout, variant)) = keyboard(&std::fs::read_to_string("/etc/default/keyboard").unwrap_or_default()) {
+            let _ = Command::new("setxkbmap").args(["-layout", &layout, "-variant", &variant]).env("DISPLAY", format!(":{}", self.display)).env("XAUTHORITY", self.dir.join("auth")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
         let mut x = X::connect(self.display, &self.cookie)?;
         let f = sys::open_ro(&self.dir.join("Xvfb_screen0").display().to_string())?;
         let len = std::fs::metadata(self.dir.join("Xvfb_screen0"))?.len() as usize;
@@ -468,6 +477,17 @@ impl XApp {
 }
 
 /// In the middle, and not bigger than what can be seen.
+/// The first layout in /etc/default/keyboard and its variant.
+fn keyboard(t: &str) -> Option<(String, String)> {
+    let get = |k: &str| {
+        let v = t.lines().rev().find_map(|l| l.trim().strip_prefix(k)?.strip_prefix('=')).unwrap_or("").trim_matches(['"', '\'']);
+        v.split(',').next().unwrap_or("").trim().to_string()
+    };
+    let (l, v) = (get("XKBLAYOUT"), get("XKBVARIANT"));
+    let ok = |s: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+    (!l.is_empty() && !l.starts_with('-') && ok(&l) && ok(&v) && !v.starts_with('-')).then_some((l, v))
+}
+
 fn centred(p: [i32; 4], (w, h): (i32, i32)) -> [i32; 4] {
     let (pw, ph) = (p[2].clamp(1, w.max(1)), p[3].clamp(1, h.max(1)));
     [(w - pw) / 2, (h - ph) / 2, pw, ph]
@@ -696,6 +716,15 @@ mod tests {
         assert_eq!(address(Path::new("https://debian.org/a?b=c")), "https://debian.org/a?b=c");
         assert_eq!(address(Path::new("/home/ann/a.html")), "/home/ann/a.html");
         assert_eq!(address(Path::new("about:config")), "about:config");
+    }
+
+    #[test]
+    fn the_keyboard_of_the_settings() {
+        let k = |t: &str| keyboard(t).map(|(a, b)| format!("{}/{}", a, b));
+        assert_eq!(k("XKBMODEL=\"pc105\"\nXKBLAYOUT=\"de\"\nXKBVARIANT=\"\"\n").as_deref(), Some("de/"));
+        assert_eq!(k("XKBLAYOUT=us,de\nXKBVARIANT=intl,\n").as_deref(), Some("us/intl"));
+        assert_eq!(k("# nothing\n"), None);
+        assert_eq!(k("XKBLAYOUT=\"-x\"\n"), None);
     }
 
     #[test]

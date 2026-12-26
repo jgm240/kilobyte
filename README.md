@@ -370,6 +370,14 @@ own.
   where you stopped; Weather (`forecast.rs`, `py/weather.py`) has the next hours, eight
   days and as many places as you like. The weather data is by
   [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+- **Remote Computer** (`remote.rs`, `py/rdp.py`): Windows, or Linux with xrdp, in a
+  window, with sound, copy and paste and a folder to exchange files, through
+  [FreeRDP](https://www.freerdp.com); Kilobyte and other computers with SSH in a
+  terminal. Passwords are not saved, and a computer whose certificate changed is not
+  given one without asking.
+- **Other desktops** (`kb-session`, Settings > Other desktops): Xfce, KDE Plasma, GNOME
+  and whatever else was installed with APT, once or always after the login. "Back to
+  Megabyte" is in their menus, and one that does not start gives way to Megabyte.
 - **A desktop pet** (`megabyte/src/pets.rs`): a cat, a dog, a penguin, a rabbit, a
   fox, a duck, a hedgehog or a turtle, each with its own coats and sayings. It
   has a name, a temperament and friends; it likes to be stroked, fed and played with. It puts up

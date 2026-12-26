@@ -201,6 +201,18 @@ impl Desk {
             Err(e) => self.note("Trash", &format!("{} did not start: {}", name, e), 10),
         }
     }
+    /// A graphical program that belongs to one of the desktop's own: a window of
+    /// the X server, or without one a window that has a server of its own.
+    fn window_for(&mut self, app: &str, name: &str, argv: &[String]) {
+        if self.on_x {
+            return self.run_x(app, name, argv);
+        }
+        let mut g = crate::xapp::XApp::command(name, std::iter::once("env".to_string()).chain(self.env(0).into_iter().filter(|(k, _)| k.starts_with("KB_DESK")).map(|(k, v)| format!("{}={}", k, v))).chain(argv.iter().cloned()).collect());
+        let (w, h) = g.size();
+        let r = self.spot(w, h);
+        let _ = g.tick();
+        self.add(app, name.to_string(), r, Body::Native(Box::new(g)));
+    }
     fn browse(&mut self, page: Option<&Path>) {
         let argv = crate::xapp::browser_command(page);
         let open = self.windows.iter().any(|w| w.app == "mb:browser");

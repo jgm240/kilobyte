@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Back to Megabyte
+Name[de]=Zurück zu Megabyte
+Comment=End this desktop and use Megabyte's own again
+Exec=/usr/lib/kilobyte/kb-session back
+Icon=system-log-out
+Categories=System;
+NotShowIn=Megabyte;

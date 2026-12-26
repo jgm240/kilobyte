@@ -520,11 +520,11 @@ impl X {
     pub fn codes(&self, sym: u32) -> Vec<u8> {
         self.keymap.chunks(self.per).enumerate().filter(|(_, c)| c.iter().take(2).any(|s| *s == sym)).map(|(i, _)| self.first_code + i as u8).collect()
     }
-    /// The key code with this meaning, and whether it needs Shift.
-    fn code(&mut self, sym: u32) -> Option<(u8, bool)> {
-        for col in 0..self.per.min(2) {
-            if let Some(i) = self.keymap.chunks(self.per).position(|c| c.get(col) == Some(&sym)) {
-                return Some((self.first_code + i as u8, col == 1));
+    /// The key code with this meaning, and whether it needs Shift and AltGr.
+    fn code(&mut self, sym: u32) -> Option<(u8, bool, bool)> {
+        for s in [Some(sym), old_name(sym)].into_iter().flatten() {
+            if let Some(k) = key_for(&self.keymap, self.per, self.first_code, s) {
+                return Some(k);
             }
         }
         // A letter this layout has not: a key without a meaning gets it.
@@ -537,7 +537,7 @@ impl X {
         let mut words = vec![u32::from_le_bytes([c, self.per as u8, 0, 0])];
         words.extend(&self.keymap[at..at + self.per]);
         self.request(100, 1, &words);
-        Some((c, false))
+        Some((c, false, false))
     }
     pub fn key(&mut self, k: &Key) {
         let Some(sym) = keysym(k.sym) else { return };
@@ -545,9 +545,9 @@ impl X {
         let short = k.mods & (CTRL | ALT | SUPER) != 0;
         // (Ctrl+Shift+T: the key is T, whatever the letter looks like)
         let sym = if letter && short && (0x41..=0x5a).contains(&sym) { sym + 0x20 } else { sym };
-        let Some((code, shifted)) = self.code(sym) else { return };
+        let Some((code, shifted, third)) = self.code(sym) else { return };
         let shift = if letter && !short { shifted } else { shifted || k.mods & SHIFT != 0 };
-        let mods: Vec<u8> = [(k.mods & CTRL != 0, 0xffe3), (k.mods & ALT != 0, 0xffe9), (k.mods & SUPER != 0, 0xffeb), (shift, 0xffe1)]
+        let mods: Vec<u8> = [(k.mods & CTRL != 0, 0xffe3), (k.mods & ALT != 0, 0xffe9), (k.mods & SUPER != 0, 0xffeb), (shift, 0xffe1), (third, 0xfe03)]
             .into_iter()
             .filter(|m| m.0)
             .filter_map(|m| self.code(m.1).map(|c| c.0))
@@ -597,6 +597,44 @@ fn event(p: Packet, damage: u8, fixes: u8, me: Id) -> Option<Event> {
         c if c == fixes && w(8) != me && w(8) != 0 => Event::Copied,
         _ => return None,
     })
+}
+
+/// The key that makes this, whether with Shift and with AltGr. Those that every
+/// keyboard has come first: "(" is Shift and a digit, not the key of a rare
+/// keypad, which another computer at the end of a line does not know.
+fn key_for(map: &[u32], per: usize, first: u8, sym: u32) -> Option<(u8, bool, bool)> {
+    const USUAL: usize = 108;
+    let find = |most: usize, col: usize| map.chunks(per.max(1)).take((most + 1).saturating_sub(first as usize)).position(|c| c.get(col) == Some(&sym)).map(|i| first + i as u8);
+    let has_third = find_sym(map, per, 0xfe03);
+    for (most, cols) in [(USUAL, &[0usize, 1, 4, 5][..]), (255, &[0, 1])] {
+        for col in cols.iter().filter(|c| **c < 2 || has_third) {
+            if let Some(k) = find(most, *col) {
+                return Some((k, col % 2 == 1, *col >= 4));
+            }
+        }
+    }
+    None
+}
+/// Letters of central Europe and the euro have numbers from before Unicode, which
+/// the keyboards still use: those of ISO 8859-2, and 256.
+fn old_name(sym: u32) -> Option<u32> {
+    const SMALL: &str = "ą\u{1b1}ł\u{1b3}ľ\u{1b5}ś\u{1b6}š\u{1b9}ş\u{1ba}ť\u{1bb}ź\u{1bc}ž\u{1be}ż\u{1bf}ŕ\u{1e0}ă\u{1e3}ĺ\u{1e5}ć\u{1e6}č\u{1e8}ę\u{1ea}ě\u{1ec}ď\u{1ef}đ\u{1f0}ń\u{1f1}ň\u{1f2}ő\u{1f5}ř\u{1f8}ů\u{1f9}ű\u{1fb}ţ\u{1fe}";
+    let c = char::from_u32(sym.checked_sub(0x0100_0000)?)?;
+    if c == '€' {
+        return Some(0x20ac);
+    }
+    let small = c.to_lowercase().next()?;
+    let mut v = SMALL.chars();
+    while let (Some(a), Some(n)) = (v.next(), v.next()) {
+        if a == small {
+            let n = n as u32;
+            return Some(if c == small { n } else if n < 0x1c0 { n - 0x10 } else { n - 0x20 });
+        }
+    }
+    None
+}
+fn find_sym(map: &[u32], per: usize, sym: u32) -> bool {
+    map.chunks(per.max(1)).any(|c| c.first() == Some(&sym))
 }
 
 /// The number X has for a key.
@@ -664,6 +702,29 @@ pub fn authority(cookie: &[u8; 16]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keys_everybody_has_come_first() {
+        // codes from 8: E with AltGr, 9, AltGr itself, and far away a keypad with a bracket
+        let mut map = vec![0u32; 6 * 200];
+        let mut set = |code: usize, v: &[u32]| map[(code - 8) * 6..(code - 8) * 6 + v.len()].copy_from_slice(v);
+        set(26, &[0x65, 0x45, 0x65, 0x45, 0x20ac, 0xa2]);
+        set(18, &[0x39, 0x28]);
+        set(108, &[0xfe03]);
+        set(187, &[0x28]);
+        set(188, &[0x29]);
+        let k = |m: &[u32], s| key_for(m, 6, 8, s);
+        assert_eq!(k(&map, 0x65), Some((26, false, false)));
+        assert_eq!(k(&map, 0x28), Some((18, true, false)));
+        assert_eq!(k(&map, 0x29), Some((188, false, false)));
+        assert_eq!(k(&map, 0x20ac), Some((26, false, true)));
+        assert_eq!(k(&map, 0xa2), Some((26, true, true)));
+        assert_eq!(k(&map, 0x1234), None);
+        let old = |c: char| old_name(keysym(Sym::Char(c)).unwrap());
+        assert_eq!([old('€'), old('ł'), old('Ł'), old('č'), old('Č'), old('a'), old('ж')], [Some(0x20ac), Some(0x1b3), Some(0x1a3), Some(0x1e8), Some(0x1c8), None, None]);
+        map[(108 - 8) * 6] = 0;
+        assert_eq!(k(&map, 0x20ac), None);
+    }
 
     #[test]
     fn keys_have_numbers() {

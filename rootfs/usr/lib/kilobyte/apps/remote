@@ -32,6 +32,12 @@ connect() { # connect USER@HOST WHAT
     kb_title "$T"
 }
 
+# remote --to USER@HOST kilobyte|shell: from Megabyte's window for it
+if [ "${1:-}" = --to ] && [[ ${2:-} =~ ^[^-[:space:]][^[:space:]]*@[^-[:space:]][^[:space:]]*$ ]]; then
+    connect "$2" "${3:-shell}"
+    exit 0
+fi
+
 sel=""
 while true; do
     items=(New "Connect to a computer")

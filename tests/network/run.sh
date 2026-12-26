@@ -1,5 +1,6 @@
 #!/bin/bash
-# Active Directory (kb-domain) and shared folders (kb-share) with real servers,
+# Active Directory (kb-domain), shared folders (kb-share) and remote desktops
+# (py/rdp.py) with real servers,
 # in Docker containers: tests/network/run.sh. GitHub does it for every change to
 # them (.github/workflows/network.yml).
 set -euo pipefail
@@ -11,6 +12,8 @@ export ADMINPW USERPW
 rc=0
 echo "Shared folders:"
 docker run --rm -e USERPW -v "$PWD/share.sh:/t.sh:ro" -v "$kb:/k:ro" kb-network bash /t.sh || rc=1
+echo "Remote desktops:"
+docker run --rm -e USERPW -v "$PWD/rdp.sh:/t.sh:ro" -v "$kb:/k:ro" kb-network bash /t.sh || rc=1
 echo "Active Directory:"
 trap 'docker rm -f kb-dc > /dev/null 2>&1; docker network rm kb-corp > /dev/null 2>&1' EXIT
 docker network create --subnet 172.29.7.0/24 kb-corp > /dev/null

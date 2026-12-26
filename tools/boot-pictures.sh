@@ -76,6 +76,9 @@ words() { # words TEXT: type it (small and capital letters, digits, and /.- )
             -)     keys minus ;;
             _)     keys shift-minus ;;
             \$)    keys shift-4 ;;
+            =)     keys equal ;;
+            :)     keys shift-semicolon ;;
+            ";")   keys semicolon ;;
             *)     keys "$c" ;;
         esac
     done
@@ -92,6 +95,14 @@ if [ "$how" = bios ] || [ "$how" = uefi ]; then
     keys meta_l; sleep 1.5; words weather; sleep 1; keys ret; sleep 9; shot "$(now)"
     keys meta_l; sleep 1.5; words news; sleep 1; keys ret; sleep 8; keys down; sleep 8; shot "$(now)"
     keys meta_l; sleep 1.5; words podcasts; sleep 1; keys ret; sleep 3; words history; keys ret; sleep 6; shot "$(now)"
+    keys meta_l; sleep 1.5; words "remote computer"; sleep 1; keys ret; sleep 3; words "192.168.1.20"; shot "$(now)"
+    # Another desktop from APT, once; after a while somebody chooses "Back to Megabyte".
+    keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
+    words "sudo apt-get -qq update; sudo apt-get -qq -y install icewm"; keys ret; sleep 50
+    words "clear; /usr/lib/kilobyte/kb-session list"; keys ret; sleep 2; shot "$(now)"
+    words "/usr/lib/kilobyte/kb-session next x11:icewm-session"; keys ret; sleep 1
+    words "systemd-run --user --on-active=30 --timer-property=AccuracySec=1s /usr/lib/kilobyte/kb-session back"; keys ret; sleep 2
+    words "megabyte --start Logout"; keys ret; sleep 14; shot "$(now)"; sleep 28; shot "$(now)"
     # The end of the session: the X server ends as well, the live system logs in
     # again and there is a new desktop.
     keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3

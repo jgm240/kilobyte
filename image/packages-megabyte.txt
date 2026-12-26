@@ -2,3 +2,5 @@
 # The Browser: Chromium in a window of the desktop (megabyte/src/xapp.rs),
 # with letters, signs and pictures for pages in many languages.
 chromium chromium-sandbox fonts-dejavu-core fonts-noto-color-emoji fonts-droid-fallback
+# Remote Computer: Windows and xrdp in a window (py/rdp.py).
+freerdp3-x11
