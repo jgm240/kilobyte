@@ -26,7 +26,19 @@ gone. So:
   refuses to go on when there is none, and it compares the partition table before
   and after. It never offers to erase the disk.
 
-## Installing
+## Two ways
+
+- **With a USB stick** (below), as the Asahi Linux project recommends for other
+  systems: its own installer makes room, and Megabyte's Setup does the rest.
+- **From macOS, without a stick**: with
+  [Megabyte's own installer](https://github.com/jgm240/megabyte-mac-installer), a
+  modified copy of Asahi Linux's. It makes room, puts Megabyte's image there and
+  sets up the Mac's start-up options. The Asahi Linux project did not make this
+  copy and does not support it. The first start asks for your name and a password.
+
+Both are experiments. So far they were only tried on pretended Macs.
+
+## Installing with a stick
 
 You need a Mac with an M1 or M2 chip and macOS 13.5 or newer, a USB stick of 2 GB or more, at least
 12 GB to spare on the disk (more is better), and an internet connection.
@@ -66,6 +78,9 @@ of Asahi Linux, with care.
 
 ## For developers
 
-`./build.sh --megabyte --apple` builds it. `tests/setup-apple.sh` and
-`tests/install-apple.sh` try Setup on a pretended Mac disk. The rules followed are
+`./build.sh --megabyte --apple` builds the ISO for the stick, and the ZIP for the
+installer in macOS with the list that describes it (`-installer_data.json`).
+`tests/setup-apple.sh` and `tests/install-apple.sh` try Setup on a pretended Mac
+disk, `tests/apple-image.sh` the ZIP with the installer's own code. On the first
+start from the ZIP, `rootfs/usr/lib/kilobyte/mac-first` settles in. The rules followed are
 the [distribution guidelines](https://asahilinux.org/docs/alt/policy/) of Asahi Linux.
