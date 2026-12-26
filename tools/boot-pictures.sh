@@ -111,7 +111,7 @@ now() { echo $(($(date +%s) - start)); }
 # somebody of that name who is logged in by itself; then the Terminal writes
 # down how it was started. (Slow: there is no accelerator.)
 if [ -n "${KB_ANSWERS:-}" ]; then
-    word=$(tr -dc a-z < /dev/urandom | head -c 12)
+    word=$(python3 -c 'import random, string; print("".join(random.choices(string.ascii_lowercase, k=12)))')
     keys ret; sleep 6; keys ret; sleep 6           # welcome, keyboard
     keys u; sleep 1; keys ret; sleep 6; keys ret; sleep 6      # UTC, the computer's name
     words "$KB_ANSWERS"; keys ret; sleep 6
