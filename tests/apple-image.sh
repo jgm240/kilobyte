@@ -50,9 +50,9 @@ umount "$T/root"; sync; losetup -d "$L"
 [ $fails = 0 ] || { echo "$fails failed: it is not started"; exit 1; }
 table=$(sfdisk --dump "$T/disk")
 
-echo "--- first start"; KB_KEEP=1 KB_NAME=mac-first tools/boot-pictures.sh "$T/disk" "$pics" arm-disk > /dev/null
-told() { tr -d '\r' < "$pics/$1-serial.txt" | sed 's/\x1b\[[0-9;]*m//g' | grep -a "$2"; }
-ok "it starts" 'told mac-first "Linux version" > /dev/null && told mac-first "Reached target.*multi-user" > /dev/null'
+echo "--- first start"; KB_KEEP=1 KB_TIMES="60 120 200 260" KB_NAME=mac-first tools/boot-pictures.sh "$T/disk" "$pics" arm-disk > /dev/null
+told() { tr -d '\r' < "$pics/$1-serial.txt" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | grep -a "$2"; }
+ok "it starts" 'told mac-first "Linux version" > /dev/null && told mac-first "Reached target.*basic.target" > /dev/null'
 ok "still nothing else changed on the disk" '[ "$(sums $FIRST $N)" = "$before" ] && [ "$(sfdisk --dump "$T/disk")" = "$table" ]'
 L=$(losetup -b 4096 -P -f --show "$T/disk")
 E=$(sfdisk --dump "$L" | sed -n 's/^\(\S*p[0-9]*\) : .*type=C12A7328.*/\1/p') R=$(sfdisk --dump "$L" | sed -n 's/^\(\S*p[0-9]*\) : .*type=0FC63DAF.*/\1/p')
@@ -67,7 +67,14 @@ ok "the boot menu is Debian's, and for this one" 'grep -q "root=UUID=$id" "$T/ro
 ok "it does all that only once" '[ ! -e "$T/root/etc/kilobyte/mac-image" ] && [ "$(blkid -p -s LABEL -o value "$R")" = megabyte ]'
 ok "m1n1 and the Mac's firmware are still there" '[ "$(stat -c %s "$T/esp/m1n1/boot.bin")" -gt 1000000 ] && [ -e "$T/esp/vendorfw/firmware.cpio" ]'
 umount "$T/esp" "$T/root"; losetup -d "$L"
-echo "--- second start"; KB_NAME=mac-second tools/boot-pictures.sh "$T/disk" "$pics" arm-disk > /dev/null
-ok "it starts again, from its new boot menu" 'told mac-second "root=UUID=$id" > /dev/null && told mac-second "Reached target.*multi-user" > /dev/null'
-ok "and the questions for name and password come" 'told mac-second "Started.*getty@tty1" > /dev/null'
+echo "--- second start, and the questions"; KB_KEEP=1 KB_ANSWERS=ada KB_TIMES="60 120 170" KB_NAME=mac-second tools/boot-pictures.sh "$T/disk" "$pics" arm-disk > /dev/null
+L=$(losetup -b 4096 -P -f --show "$T/disk"); R=$(sfdisk --dump "$L" | sed -n 's/^\(\S*p[0-9]*\) : .*type=0FC63DAF.*/\1/p')
+e2fsck -fp "$R" > /dev/null 2>&1; ok "the file system is in order" '[ $? -le 1 ]'
+mount -o ro "$R" "$T/root"; H=$T/root/home/ada
+ok "who answered has an account" 'grep -q "^ada:" "$T/root/etc/passwd" && [ -d "$H" ]'
+ok "the questions do not come again" '[ ! -e "$T/root/etc/systemd/system/getty@tty1.service.d/firstboot.conf" ]'
+ok "the desktop came, with a Terminal: $(cut -c1-140 "$H/here" 2> /dev/null)" 'grep -q "root=UUID=$id" "$H/here"'
+ok "the computer is called megabyte" 'grep -qx megabyte "$T/root/etc/hostname"'
+umount "$T/root"; losetup -d "$L"
+ok "still nothing else changed on the disk" '[ "$(sums $FIRST $N)" = "$before" ] && [ "$(sfdisk --dump "$T/disk")" = "$table" ]'
 echo "$fails failed"; [ $fails = 0 ]

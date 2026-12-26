@@ -39,7 +39,7 @@ ask_timezone() {
 
 ask_hostname() {
     while true; do
-        HOST=$(kb_input "Computer Name" "A name for this computer on the network:" "${HOST:-kilobyte}") || return 1
+        HOST=$(kb_input "Computer Name" "A name for this computer on the network:" "${HOST:-$([ "${KB_VARIANT:-}" = megabyte ] && echo megabyte || echo kilobyte)}") || return 1
         [[ $HOST =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] && return 0
         kb_msg "Computer Name" "Use only letters, digits and dashes." 7 50
     done

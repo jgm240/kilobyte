@@ -76,7 +76,7 @@ shot() { # shot SECONDS: the screen that long after the start
     [ $wait -le 0 ] || sleep $wait
     echo "screendump $out/$label-$(printf %03d "$1").ppm" | socat - "UNIX-CONNECT:$sock" > /dev/null || true
 }
-for t in $times; do shot $t; done
+for t in ${KB_TIMES:-$times}; do shot $t; done
 # Then somebody types: is the desktop on its X server, and does a program get a
 # window there? (US keyboard; ARM without an accelerator is too slow for it.)
 keys() { # keys NAME...: press keys, as QEMU calls them
@@ -100,12 +100,27 @@ words() { # words TEXT: type it (small and capital letters, digits, and /.- )
             \$)    keys shift-4 ;;
             =)     keys equal ;;
             :)     keys shift-semicolon ;;
+            ">")   keys shift-dot ;;
             ";")   keys semicolon ;;
             *)     keys "$c" ;;
         esac
     done
 }
 now() { echo $(($(date +%s) - start)); }
+# KB_ANSWERS=NAME (arm-disk): the questions of the first start are answered, for
+# somebody of that name who is logged in by itself; then the Terminal writes
+# down how it was started. (Slow: there is no accelerator.)
+if [ -n "${KB_ANSWERS:-}" ]; then
+    word=$(tr -dc a-z < /dev/urandom | head -c 12)
+    keys ret; sleep 6; keys ret; sleep 6           # welcome, keyboard
+    keys u; sleep 1; keys ret; sleep 6; keys ret; sleep 6      # UTC, the computer's name
+    words "$KB_ANSWERS"; keys ret; sleep 6
+    words "$word"; keys ret; sleep 6; words "$word"; keys ret; sleep 6
+    shot "$(now)"; keys left; sleep 1; keys ret; sleep 25; shot "$(now)"; keys ret
+    sleep 100; shot "$(now)"; sleep 60; shot "$(now)"
+    keys meta_l; sleep 12; words terminal; sleep 10; keys ret; sleep 25
+    words "cat /proc/cmdline > here"; keys ret; sleep 8; shot "$(now)"; words "sync"; keys ret; sleep 6
+fi
 if [ "$how" = card ]; then
     keys meta_l; sleep 1.5; words terminal; sleep 1; keys ret; sleep 3
     words "/usr/lib/kilobyte/kb-graphics cards; /usr/lib/kilobyte/kb-graphics trouble"; keys ret; sleep 1
