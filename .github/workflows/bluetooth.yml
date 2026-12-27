@@ -1,0 +1,21 @@
+# Sound over Bluetooth with pretended adapters and headphones (tests/bluetooth).
+name: Bluetooth sound
+on:
+  push:
+    branches: [megabyte, megabyte-test, try-bt]
+    paths: ["tests/bluetooth/**", "rootfs/usr/lib/kilobyte/lib.sh", ".github/workflows/bluetooth.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bluetooth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [pc, mac]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" > /dev/null
+      - run: sudo tests/bluetooth/run.sh ${{ matrix.kind }}

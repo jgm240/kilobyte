@@ -1416,6 +1416,18 @@ hotspot_panel() {
 
 bt() { bluetoothctl "$@" 2>/dev/null; }
 
+# Can it play sound? (Bluetooth's number for that)
+bt_plays() { bt info "$1" | grep -qi '0000110b-0000-1000-8000-00805f9b34fb'; }
+
+bt_sound() { # bt_sound MAC NAME: connected, and the sound goes there
+    kb_info "Sound goes to $2..."
+    if kb_sound_to "$1"; then
+        kb_msg "Bluetooth" "Sound now plays through \Zb$2\Zn." 7 56
+    else
+        kb_msg "Bluetooth" "\Z1$2 is connected, but takes no sound.\Zn\n\nSwitch it off and on again, and connect it once more. If that does not help, forget it here and pair it anew." 10 60
+    fi
+}
+
 bt_device() { # bt_device MAC NAME
     local mac=$1 name=$2 sel
     sel=$(kb_dialog --title " $name " --ok-label "Select" --cancel-label "Back" --menu "$mac" 14 60 5 \
@@ -1425,13 +1437,19 @@ bt_device() { # bt_device MAC NAME
         Local      "Play sound through this computer again" \
         Remove     "Forget this device") || return
     case $sel in
-        Connect)    kb_info "Connecting to $name..."; bt connect "$mac" >/dev/null ;;
-        Disconnect) bt disconnect "$mac" >/dev/null ;;
-        Sound)
-            printf 'defaults.bluealsa.device "%s"\ndefaults.bluealsa.profile "a2dp"\npcm.!default bluealsa\nctl.!default bluealsa\n' "$mac" > "$HOME/.asoundrc"
-            kb_msg "Bluetooth" "Sound now plays through \Zb$name\Zn." 7 56 ;;
-        Local)      rm -f "$HOME/.asoundrc"; kb_msg "Bluetooth" "Sound plays through this computer again." 7 56 ;;
-        Remove)     bt remove "$mac" >/dev/null ;;
+        Connect | Sound)
+            kb_info "Connecting to $name..."
+            bt info "$mac" | grep -q 'Connected: yes' || bt connect "$mac" >/dev/null
+            if ! bt info "$mac" | grep -q 'Connected: yes'; then
+                kb_msg "Bluetooth" "\Z1$name does not answer.\Zn\n\nIs it switched on, near, and not connected to another device?" 9 60
+            elif [ "$sel" = Sound ] || bt_plays "$mac"; then
+                bt_sound "$mac" "$name"
+            fi ;;
+        Disconnect) bt disconnect "$mac" >/dev/null; kb_sound_follow ;;
+        Local)
+            if kb_sound_to local; then kb_msg "Bluetooth" "Sound plays through this computer again." 7 56
+            else kb_msg "Bluetooth" "\Z1This computer has nothing to play sound with.\Zn" 7 56; fi ;;
+        Remove)     bt remove "$mac" >/dev/null; kb_sound_follow ;;
     esac
 }
 
@@ -1463,7 +1481,10 @@ bluetooth_panel() {
                 [ ${#items[@]} -gt 0 ] || { kb_msg "Bluetooth" "No devices found." 7 40; continue; }
                 mac=$(kb_dialog --title " Pair " --ok-label "Pair" --cancel-label "Back" --menu "Devices nearby:" 16 64 8 "${items[@]}") || continue
                 kb_run_pause sh -c "echo 'Pairing. If a code appears, type it on the device and press Enter there.'; echo;
-                    bluetoothctl --agent KeyboardDisplay pair $mac && bluetoothctl trust $mac && bluetoothctl connect $mac" ;;
+                    bluetoothctl --agent KeyboardDisplay pair $mac && bluetoothctl trust $mac && bluetoothctl connect $mac"
+                if bt info "$mac" | grep -q 'Connected: yes' && bt_plays "$mac"; then
+                    bt_sound "$mac" "$(bt info "$mac" | sed -n 's/.*Name: //p')"
+                fi ;;
             *)
                 bt_device "$sel" "$(bt info "$sel" | sed -n 's/.*Name: //p')" ;;
         esac
