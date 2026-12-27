@@ -51,7 +51,7 @@ start=2048, size=102400, type=7c3457ef-0000-11aa-aa11-00306543ecac, name=Contain
 start=104448, size=102400, type=0fc63daf-8483-4772-8e79-3d69d8477de4, name=other
 PART
 partx -u "$disk" >/dev/null 2>&1; sleep 1
-ok "the macOS partition is protected"     'protected "$(p 1)" | grep -qi apple'
+ok "the macOS partition is protected"     'protected "$(p 1)" | grep -qi macos'
 ok "a non-Megabyte Linux one is protected too" 'protected "$(p 2)" >/dev/null'
 no "formatting the macOS partition is refused" 'root_format "$(p 1)" ext4 X 2>/dev/null'
 no "erasing the macOS partition is refused"    'root_erase "$(p 1)" 2>/dev/null'

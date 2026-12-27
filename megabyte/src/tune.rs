@@ -95,6 +95,8 @@ pub const TABS: &[Tab] = &[
         row("shuffle", "Change the wallpaper by itself", "Another one of the scenes", "0", Choice(&[("0", "Never"), ("day", "Daily"), ("hour", "Hourly"), ("ten", "10 min")])),
         row("living_sky", "Weather in the living valley", "The wallpaper Living valley: as outside, or as you like it", "auto", Choice(&[("auto", "As outside"), ("sun", "Sun"), ("rain", "Rain"), ("snow", "Snow"), ("fog", "Fog")])),
         row("rewind", "Keep versions of my files", "For Rewind: Documents, Desktop and Pictures, once an hour", "1", Switch),
+        row("x_size", "Programs for other desktops", "How large X programs are drawn, such as Claude, GIMP, LibreOffice and the Browser. Windows opened after the change", "100", Choice(&[("50", "50%"), ("75", "75%"), ("100", "100%"), ("125", "125%"), ("150", "150%"), ("200", "200%")])),
+        row("x_sharp", "Sharp X programs", "In all the pixels of a large screen. Off: in the desktop's pixels, if a program is slow", "1", Switch),
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
         row("clips", "Remember what I copied", "Logo key and V shows the last 30. Only until you log out", "1", Switch),
         row("shadows", "Shadows", "Under windows and menus", "1", Switch),
@@ -116,6 +118,10 @@ pub const TABS: &[Tab] = &[
     Tab { id: "Keys", title: "Typing", help: "How soon a held key repeats", rows: &[
         row("key_delay", "A held key repeats after", "Longer helps if letters come twice", "400", Choice(&[("250", "Soon"), ("400", "Normal"), ("700", "Late"), ("1200", "Very late")])),
         row("key_rate", "and then", "", "33", Choice(&[("60", "Slowly"), ("33", "Normal"), ("18", "Fast")])),
+    ] },
+    Tab { id: "Monitors", title: "Two screens", help: "A second monitor or a television", rows: &[
+        row("screens", "With a second one", "Plug it in: it is used at once", "extend", Choice(&[("extend", "Side by side"), ("mirror", "The same on both"), ("one", "Only one")])),
+        row("screens_side", "The second one stands", "Side by side: where it is on your desk", "right", Choice(&[("right", "Right"), ("left", "Left")])),
     ] },
     Tab { id: "Light", title: "Brightness", help: "The screen of a laptop", rows: &[
         row("light", "Brightness", "", "", Slider(5, 100, 5, "%")),

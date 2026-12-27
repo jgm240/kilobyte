@@ -507,7 +507,7 @@ pub const LOOKS_PAGES: [(&str, &str, &str); 4] = [
 ];
 /// Parts of Settings: the name, the pages in it, its picture.
 const GROUPS: [(&str, &str, &str); 5] = [
-    ("Looks and sound", " Looks Glass Wallpaper Screen Saver Pet Desk Dock Night Light Off Sound Sounds Notes Access ", "mb:looks"),
+    ("Looks and sound", " Looks Glass Wallpaper Screen Monitors Saver Pet Desk Dock Night Light Off Sound Sounds Notes Access ", "mb:looks"),
     ("Connections", " Wi-Fi Bluetooth Network Printers Email Hotspot Remote ", "Settings:Wi-Fi"),
     ("Mouse, keys and time", " Mouse Haptics Keyboard Keys Date Clock Tiles Plugged ", "Settings:Mouse"),
     ("People", " Face Users Password Login Parental Domain Session ", "Users"),

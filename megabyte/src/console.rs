@@ -36,6 +36,16 @@ pub enum Input {
 // --- the screen ------------------------------------------------------------------
 /// Set in a pixel of the desktop's picture where the bare wallpaper is.
 pub const WALL: u32 = 1 << 24;
+/// A pixel of an X program's window: the screen shows its own pixels of it
+/// from `SHEET`, which has all of them (see xapp.rs).
+pub const FINE: u32 = 1 << 25;
+/// How many monitors there were when the graphics card could not show them
+/// (so that it is not tried again and again).
+static TRIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    /// X programs' windows in all the pixels of the screen (scale times the desktop).
+    pub static SHEET: std::cell::RefCell<Canvas> = std::cell::RefCell::new(Canvas::new(0, 0));
+}
 
 /// `n`: 1 a little to 3 very warm.
 fn warm(p: u32, n: i32) -> u32 {
@@ -100,11 +110,44 @@ fn taken_over(fb: &str, cards: &[String]) -> bool {
 
 impl Screen {
     pub fn open() -> io::Result<Screen> {
-        Screen::framebuffer().or_else(|e| {
-            let (card, fd, map) = crate::drm::open().map_err(|d| io::Error::other(format!("/dev/fb0: {}; /dev/dri: {}", e, d)))?;
-            let (xres, yres, stride) = (card.w, card.h, card.stride);
-            Ok(Screen { map: Target::Map(map), _fd: Some(fd), xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], wall: None, warm: 0, card: Some(card) })
-        })
+        // (/dev/fb0 shows one picture: with two monitors the graphics card itself)
+        let n = crate::drm::monitors_plugged();
+        if crate::drm::How::wanted() != crate::drm::How::One && n > 1 {
+            match Screen::card() {
+                Ok(s) => return Ok(s),
+                // (not again for as many monitors: see plugs_changed)
+                Err(_) => TRIED.store(n, std::sync::atomic::Ordering::Relaxed),
+            }
+        }
+        Screen::framebuffer().or_else(|e| Screen::card().map_err(|d| io::Error::other(format!("/dev/fb0: {}; /dev/dri: {}", e, d))))
+    }
+
+    fn card() -> io::Result<Screen> {
+        let (card, fd, map) = crate::drm::open()?;
+        let (xres, yres, stride) = (card.w, card.h, card.stride);
+        Ok(Screen { map: Target::Map(map), _fd: Some(fd), xres, yres, start: 0, stride, bpp: 32, swapped: false, scale: 1, row: vec![], wall: None, warm: 0, card: Some(card) })
+    }
+
+    /// Where each monitor's part of the picture is, in the screen's pixels,
+    /// the computer's own first.
+    pub fn screens(&self) -> Vec<Rect> {
+        match &self.card {
+            Some(c) => c.screens(),
+            None => vec![Rect::new(0, 0, self.xres, self.yres)],
+        }
+    }
+
+    /// Whether a monitor was plugged in or out, so that it has to be opened again.
+    pub fn plugs_changed(&self) -> bool {
+        match (&self.card, &self._fd) {
+            (Some(c), Some(_)) => c.plugs_changed(),
+            // (one picture for all: only a second monitor makes a difference)
+            (None, Some(_)) => {
+                let n = crate::drm::monitors_plugged();
+                n > 1 && n != TRIED.load(std::sync::atomic::Ordering::Relaxed) && crate::drm::How::wanted() != crate::drm::How::One
+            }
+            _ => false,
+        }
     }
 
     fn framebuffer() -> io::Result<Screen> {
@@ -189,18 +232,23 @@ impl Screen {
             return;
         }
         let n = self.scale as usize;
+        SHEET.with_borrow(|s| {
+        let sheet = (n > 1 && (s.w, s.h) == (c.w * n as i32, c.h * n as i32)).then_some(&s.px);
         let fine = self.wall.as_ref().filter(|f| (f.w, f.h) == (c.w * n as i32, c.h * n as i32));
+        let sw = c.w as usize * n;
         for y in r.y..r.bottom() {
             let i = (y * c.w + r.x) as usize;
             let line = &c.px[i..i + r.w as usize];
             let paper = fine.filter(|_| line.iter().any(|p| p & WALL != 0));
+            let sharp = sheet.as_ref().filter(|_| line.iter().any(|p| p & FINE != 0));
             for k in 0..n {
-                if k == 0 || paper.is_some() {
+                if k == 0 || paper.is_some() || sharp.is_some() {
                     self.row.clear();
                     for (x, p) in line.iter().enumerate() {
                         for q in 0..n {
-                            let p = match paper {
-                                Some(f) if p & WALL != 0 => f.px[(y as usize * n + k) * f.w as usize + (r.x as usize + x) * n + q],
+                            let p = match (paper, sharp) {
+                                (Some(f), _) if p & WALL != 0 => f.px[(y as usize * n + k) * f.w as usize + (r.x as usize + x) * n + q],
+                                (_, Some(s)) if p & FINE != 0 => s[(y as usize * n + k) * sw + (r.x as usize + x) * n + q] & 0xffffff,
                                 _ => *p,
                             };
                             let p = if self.warm > 0 { warm(p, self.warm) } else { p };
@@ -224,6 +272,7 @@ impl Screen {
                 }
             }
         }
+        });
         let k = self.scale;
         self.again(Rect::new(r.x * k, r.y * k, r.w * k, r.h * k));
         if let Some(c) = &mut self.card {

@@ -223,6 +223,8 @@ pub enum Want {
     Console(Vec<String>, String),
     SwitchConsole(i32),
     Rescale(i32),
+    /// Two screens: look at the monitors again (Settings > Two screens).
+    Screens,
     Speed(i32),
     /// Night light.
     Warm(i32),
@@ -373,6 +375,9 @@ pub struct Desk {
     asleep: bool,
     /// A lighter or firmer click of the trackpad, waiting to be pressed.
     click_trial: Option<Instant>,
+    /// Each monitor's part, in the screen's own pixels, the computer's own
+    /// first (empty: one screen).
+    screens: Vec<Rect>,
     quick: Quick,
 }
 
@@ -479,6 +484,7 @@ impl Desk {
             dark: false,
             asleep: false,
             click_trial: None,
+            screens: vec![],
             quick: Quick::default(),
         };
         d.find_notch();
@@ -492,6 +498,37 @@ impl Desk {
     fn all(&self) -> Rect {
         Rect::new(0, 0, self.size.0, self.size.1)
     }
+    /// The monitors: each one's part of the desktop, the computer's own first.
+    pub fn set_screens(&mut self, v: Vec<Rect>) {
+        if v != self.screens {
+            self.screens = v;
+            self.find_notch();
+            self.fit_windows();
+            self.hurt_all();
+        }
+    }
+    fn screens(&self) -> Vec<Rect> {
+        let n = self.scale.max(1);
+        let v: Vec<Rect> = self.screens.iter().map(|r| Rect::new(r.x / n, r.y / n, r.w / n, r.h / n).and(self.all())).filter(|r| !r.empty()).collect();
+        if v.is_empty() { vec![self.all()] } else { v }
+    }
+    /// The monitor at that point, or the nearest one.
+    fn screen_at(&self, x: i32, y: i32) -> Rect {
+        let v = self.screens();
+        let far = |r: &Rect| (x - x.clamp(r.x, r.right() - 1)).abs() + (y - y.clamp(r.y, r.bottom() - 1)).abs();
+        v.iter().copied().min_by_key(far).unwrap_or(self.all())
+    }
+    /// Where windows go on the monitor at that point.
+    fn work_at(&self, x: i32, y: i32) -> Rect {
+        let a = self.work().and(self.screen_at(x, y));
+        if a.empty() { self.work() } else { a }
+    }
+    /// Where windows go on the computer's own screen (notes, for example).
+    fn work_main(&self) -> Rect {
+        let s = self.screens()[0];
+        self.work_at(s.x + s.w / 2, s.y + s.h / 2)
+    }
+
     /// Where windows go: everything but the rail.
     /// (Below a Mac's notch: windows are not put under it.)
     fn work(&self) -> Rect {
@@ -517,11 +554,12 @@ impl Desk {
     /// Where a Mac's notch is, in the desktop's pixels, for this size.
     fn find_notch(&mut self) {
         let n = self.scale.max(1);
+        let s = self.screens()[0];
         self.notch = mac_notch().map_or(Rect::default(), |(part, high)| {
             // (a little room around it, so that nothing touches its edges)
-            let (w, h) = (((self.size.0 * n) as f32 * part) as i32 + 16, high + 4);
+            let (w, h) = (((s.w * n) as f32 * part) as i32 + 16, high + 4);
             let (w, h) = ((w + n - 1) / n, (h + n - 1) / n);
-            Rect::new((self.size.0 - w) / 2, 0, w, h)
+            Rect::new(s.x + (s.w - w) / 2, s.y, w, h)
         });
     }
     fn upright(&self) -> bool {
@@ -543,15 +581,17 @@ impl Desk {
     /// Windows go where there is room for them now.
     fn fit_windows(&mut self) {
         let a = self.work();
-        for win in &mut self.windows {
+        let full: Vec<Rect> = self.windows.iter().map(|w| self.work_at(w.rect.x + w.rect.w / 2, w.rect.y + w.rect.h / 2)).collect();
+        for (win, f) in self.windows.iter_mut().zip(full) {
             let r = win.rect;
-            let r = if win.restore.is_some() { a } else { Rect::new(r.x.min(a.right() - 80).max(a.x), r.y.min(a.bottom() - 60).max(a.y), r.w.min(a.w), r.h.min(a.h)) };
+            let r = if win.restore.is_some() && win.rect.w >= f.w - 2 { f } else if win.restore.is_some() { r.and(f) } else { Rect::new(r.x.min(a.right() - 80).max(a.x), r.y.min(a.bottom() - 60).max(a.y), r.w.min(a.w), r.h.min(a.h)) };
             win.place(r);
         }
     }
 
     /// How large the desktop's pixels are on the screen.
     pub fn set_scale(&mut self, n: i32) {
+        crate::xapp::set_sharp(n);
         if self.scale != n {
             self.scale = n;
             self.find_notch();
@@ -609,6 +649,9 @@ impl Desk {
     // --- windows ----------------------------------------------------------------------
     fn index(&self, id: u32) -> Option<usize> {
         self.windows.iter().position(|w| w.id == id)
+    }
+    fn win_ref(&self, id: u32) -> Option<&Window> {
+        self.windows.iter().find(|w| w.id == id)
     }
     fn win(&mut self, id: u32) -> Option<&mut Window> {
         self.windows.iter_mut().find(|w| w.id == id)
@@ -702,7 +745,7 @@ impl Desk {
 
     /// Where a new window of this inside size goes.
     fn spot(&self, w: i32, h: i32) -> Rect {
-        let a = self.work();
+        let a = self.work_at(self.pointer.0, self.pointer.1);
         let (w, h) = outer(w, h);
         let (w, h) = (w.min(a.w), h.min(a.h));
         let n = self.windows.iter().filter(|w| self.visible(w)).count() as i32 % 7;
@@ -728,7 +771,7 @@ impl Desk {
 
     /// A text-mode program in a window: size S, M or L.
     pub fn open_term(&mut self, app: &str, title: &str, size: &str, argv: &[String], cwd: Option<&str>) -> u32 {
-        let a = self.work();
+        let a = self.work_at(self.pointer.0, self.pointer.1);
         let most = ((a.w - FRAME.0 - FRAME.2 - 2 * PAD.0 - SHADOW) / CELL_W, (a.h - FRAME.1 - FRAME.3 - 2 * PAD.1 - SHADOW) / CELL_H);
         let (cols, rows) = match size {
             "S" => (76, 25),
@@ -1137,7 +1180,7 @@ impl Desk {
     }
 
     fn maximise(&mut self, id: u32) {
-        let a = self.work();
+        let a = self.win_ref(id).map_or(self.work(), |w| self.work_at(w.rect.x + w.rect.w / 2, w.rect.y + w.rect.h / 2));
         if let Some(w) = self.win(id) {
             let old = w.with_shadow();
             tones::play(if w.restore.is_some() { "small" } else { "large" });
@@ -1156,7 +1199,10 @@ impl Desk {
 
     /// Put a window at a side: 1 left half, 2 right half, 4 all, 8 its old place.
     fn dock(&mut self, id: u32, side: u8) {
-        let a = self.work();
+        let a = self.win_ref(id).map_or(self.work(), |w| self.work_at(w.rect.x + w.rect.w / 2, w.rect.y + w.rect.h / 2));
+        self.dock_in(id, side, a);
+    }
+    fn dock_in(&mut self, id: u32, side: u8, a: Rect) {
         let r = match side {
             1 => Rect::new(a.x, a.y, a.w / 2, a.h),
             2 => Rect::new(a.x + a.w / 2, a.y, a.w - a.w / 2, a.h),
@@ -1466,6 +1512,8 @@ impl Desk {
                 }
             }
             "haptic_strength" | "haptic_rate" | "haptic_events" => crate::haptic::listen(&self.settings),
+            "screens" | "screens_side" => self.wants.push(Want::Screens),
+            "x_size" | "x_sharp" => self.note("Programs for other desktops", "Windows opened from now on get the new size. Close and open the others again.", 8),
             "haptic_soft" => {
                 let _ = sys::quiet(&["sudo", "-n", &format!("{}/kb-root", LIB), "haptic", "softness", v], &[]);
                 crate::haptic::fresh();
@@ -1684,7 +1732,7 @@ impl Desk {
     /// At the lower right, the newest at the bottom: there they are not over
     /// the buttons of a window.
     fn note_rects(&self) -> Vec<Rect> {
-        let a = self.work();
+        let a = self.work_main();
         let mut y = a.bottom() - 14;
         let mut v: Vec<Rect> = self
             .notes
@@ -2335,12 +2383,14 @@ impl Desk {
                 self.drag = Some(Drag::Move { id, dx, dy, from, started });
                 self.hurt(before);
                 self.hurt(after);
-                let snap = if y <= work.y + 1 {
-                    Some(work)
-                } else if x >= work.right() - 2 {
-                    Some(Rect::new(work.x + work.w / 2, work.y, work.w / 2, work.h))
-                } else if x < work.x.max(2) {
-                    Some(Rect::new(work.x, work.y, work.w / 2, work.h))
+                // (on the monitor under the pointer; between two monitors nothing snaps)
+                let here = self.work_at(x, y);
+                let snap = if y <= here.y + 1 {
+                    Some(here)
+                } else if x >= work.right() - 2 && here.right() == work.right() {
+                    Some(Rect::new(here.x + here.w / 2, here.y, here.w - here.w / 2, here.h))
+                } else if x < work.x.max(2) && here.x == work.x {
+                    Some(Rect::new(here.x, here.y, here.w / 2, here.h))
                 } else {
                     None
                 }
@@ -2557,8 +2607,8 @@ impl Desk {
             Some(Drag::Move { id, .. }) => {
                 if let Some(r) = self.snap.take() {
                     self.hurt(r);
-                    let a = self.work();
-                    self.dock(id, if r == a { 4 } else if r.x == a.x { 1 } else { 2 });
+                    let a = self.work_at(self.pointer.0, self.pointer.1);
+                    self.dock_in(id, if r == a { 4 } else if r.x == a.x { 1 } else { 2 }, a);
                 }
             }
             Some(Drag::Select { id, .. }) => self.copy_from(id),

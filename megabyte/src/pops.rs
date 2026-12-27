@@ -1623,6 +1623,49 @@ mod tests {
     }
 
     #[test]
+    fn two_screens_each_have_their_windows() {
+        // a laptop (1000 x 600) and a smaller monitor at its right
+        let (mut d, _one) = desk(1600, 600);
+        d.side = Side::Left;
+        d.set_screens(vec![Rect::new(0, 0, 1000, 600), Rect::new(1000, 0, 600, 500)]);
+        let (one, two) = (Rect::new(RAIL, 0, 1000 - RAIL, 600), Rect::new(1000, 0, 600, 500));
+        assert_eq!((d.work_at(10, 10), d.work_at(1300, 100), d.work_at(1300, 590)), (one, two, two));
+        // a new window opens where the pointer is; maximised it fills that monitor
+        d.input(Input::Move(1300, 200));
+        d.open_native("mb:calc", None);
+        let id = d.focus.unwrap();
+        assert!(two.contains(d.win(id).unwrap().rect.x, d.win(id).unwrap().rect.y));
+        d.maximise(id);
+        assert_eq!(d.win(id).unwrap().rect, two);
+        d.maximise(id);
+        // dragged to the desktop's right edge: the right half of that monitor
+        let r = d.win(id).unwrap().rect;
+        d.input(Input::Move(r.x + 40, r.y + 10));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(1599, 300));
+        d.input(Input::Button(1, false));
+        assert_eq!(d.win(id).unwrap().rect, Rect::new(1300, 0, 300, 500));
+        // between the two monitors nothing snaps
+        d.maximise(id);
+        let r = d.win(id).unwrap().rect;
+        d.input(Input::Move(r.x + 40, r.y + 10));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(999, 300));
+        d.input(Input::Move(1001, 300));
+        assert!(d.snap.is_none());
+        d.input(Input::Button(1, false));
+        // the keys put it in the halves of its monitor
+        key(&mut d, "super+left");
+        assert_eq!(d.win(id).unwrap().rect, Rect::new(1000, 0, 300, 500));
+        // notes are on the computer's own screen
+        d.note("Hello", "on the laptop", 60);
+        assert!(d.note_rects().iter().all(|r| r.right() <= 1000));
+        // one screen again: it all fits
+        d.set_screens(vec![Rect::new(0, 0, 1600, 600)]);
+        assert_eq!(d.work_at(1300, 100), d.work());
+    }
+
+    #[test]
     fn what_was_copied_comes_back() {
         let (mut d, _one) = desk(900, 700);
         let v = Key { sym: Sym::Char('v'), mods: SUPER, repeat: false };

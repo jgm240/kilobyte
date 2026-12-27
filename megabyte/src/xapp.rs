@@ -28,6 +28,29 @@ pub fn set_most(w: i32, h: i32) {
     MOST[1].store(h, Ordering::Relaxed);
 }
 
+/// Every pixel of the desktop is this many of the screen, both ways
+/// (console.rs). X programs draw in all of them, so they look sharp: their X
+/// server is that much larger, and the screen shows their own pixels (FINE).
+static SHARP: AtomicI32 = AtomicI32::new(1);
+pub fn set_sharp(n: i32) {
+    SHARP.store(n.clamp(1, 4), Ordering::Relaxed);
+}
+
+/// How large X programs are (Settings > Desktop and windows), in percent of
+/// the desktop's own pixels. They are told so as the screen's dots per inch
+/// (Xvfb's -dpi, and Xft.dpi in the root window's RESOURCE_MANAGER), which
+/// Chromium and Electron programs, Qt and GTK go by: 96 is 100 percent.
+pub fn size_percent() -> u32 {
+    crate::look::Settings::load().get("x_size", "100").parse::<u32>().unwrap_or(100).clamp(25, 400)
+}
+pub fn dpi(percent: u32) -> u32 {
+    96 * percent / 100
+}
+/// What the root window's RESOURCE_MANAGER says (as xrdb would put it there).
+pub fn resources(percent: u32) -> String {
+    format!("Xft.dpi:\t{}\n", dpi(percent))
+}
+
 /// The first of these that is there: Megabyte's Browser is Chromium, and was
 /// Firefox before.
 const BROWSERS: [&str; 2] = ["chromium", "firefox-esr"];
@@ -69,6 +92,10 @@ pub struct XApp {
     argv: Vec<String>,
     /// It is the Browser: more pages go to the one that runs.
     browser: bool,
+    /// Its size in percent (see size_percent), from when it started.
+    percent: u32,
+    /// Its X server's pixels for one of the desktop's, both ways (see SHARP).
+    k: i32,
     state: State,
     display: u32,
     dir: PathBuf,
@@ -210,7 +237,7 @@ impl XApp {
         let mut a = XApp::new(name, vec![]);
         a.typed = Some(Typed { group, open: Default::default(), waiting: vec![s] });
         // (nobody has drawn it yet; the window comes when the program shows one)
-        a.want = a.size();
+        a.want = (a.size().0 * a.k, a.size().1 * a.k);
         a.serve();
         a
     }
@@ -226,10 +253,13 @@ impl XApp {
     }
 
     fn new(name: &str, argv: Vec<String>) -> XApp {
+        let k = if crate::look::Settings::load().get("x_sharp", "1") == "1" { SHARP.load(Ordering::Relaxed) } else { 1 };
         XApp {
             name: name.into(),
             argv,
             browser: false,
+            percent: size_percent(),
+            k,
             state: State::Program,
             display: 0,
             dir: PathBuf::new(),
@@ -239,7 +269,7 @@ impl XApp {
             x: None,
             picture: None,
             layout: (0, 0),
-            most: (MOST[0].load(Ordering::Relaxed), MOST[1].load(Ordering::Relaxed)),
+            most: (MOST[0].load(Ordering::Relaxed) * k, MOST[1].load(Ordering::Relaxed) * k),
             view: (0, 0),
             want: (0, 0),
             wins: vec![],
@@ -276,7 +306,8 @@ impl XApp {
             let _ = std::fs::write(XApp::log(), "");
             let (d, dir) = (format!(":{}", self.display), self.dir.display().to_string());
             let (size, auth) = (format!("{}x{}x24", self.most.0, self.most.1), format!("{}/auth", dir));
-            sys::tied(&["Xvfb", &d, "-screen", "0", &size, "-fbdir", &dir, "-auth", &auth, "-nolisten", "tcp", "-noreset"].map(String::from), &[], &[], &XApp::log())
+            let dpi = dpi(self.percent * self.k as u32).to_string();
+            sys::tied(&["Xvfb", &d, "-screen", "0", &size, "-dpi", &dpi, "-fbdir", &dir, "-auth", &auth, "-nolisten", "tcp", "-noreset"].map(String::from), &[], &[], &XApp::log())
         }();
         match start {
             Ok(c) => {
@@ -316,6 +347,9 @@ impl XApp {
         let can: Vec<u32> = can.iter().map(|n| x.atom(n)).collect::<Result<_, _>>()?;
         x.set(root, "_NET_SUPPORTED", ATOM, &can)?;
         x.set(root, "_NET_NUMBER_OF_DESKTOPS", CARDINAL, &[1])?;
+        // how large its programs are drawn (STRING is atom 31)
+        let rm = x.atom("RESOURCE_MANAGER")?;
+        x.set_text(root, rm, 31, resources(self.percent * self.k as u32).as_bytes());
         x.set(root, "_NET_CURRENT_DESKTOP", CARDINAL, &[0])?;
         self.x = Some(x);
         self.resize()?;
@@ -339,6 +373,8 @@ impl XApp {
             ("QT_QPA_PLATFORM", "xcb".into()),
             ("SDL_VIDEODRIVER", "x11".into()),
             ("NO_AT_BRIDGE", "1".into()),
+            // (Qt 5 goes by the screen's dots per inch only when asked to)
+            ("QT_AUTO_SCREEN_SCALE_FACTOR", if self.percent * self.k as u32 == 100 { "0" } else { "1" }.into()),
         ].map(|(k, v)| (k.to_string(), v));
         sys::tied(argv, &env, &["WAYLAND_DISPLAY"], &XApp::log())
     }
@@ -537,6 +573,35 @@ fn title_of(x: &mut X, id: Id) -> String {
     if t.is_empty() { x.text(id, "WM_NAME") } else { t }
 }
 
+/// An X window of k times the desktop's pixels at `r`: on the desktop one of
+/// every k x k (marked FINE), and all of them on the sheet the screen shows.
+pub fn sharp(c: &mut Canvas, px: &[u32], view: (i32, i32), r: Rect, k: i32) {
+    use crate::console::{FINE, SHEET};
+    let (vw, vh) = view;
+    let q = c.clip().and(r).and(Rect::new(r.x, r.y, vw / k, vh / k));
+    if q.empty() {
+        return;
+    }
+    for y in q.y..q.bottom() {
+        let from = ((y - r.y) * k * vw) as usize;
+        let to = (y * c.w) as usize;
+        for x in q.x..q.right() {
+            c.px[to + x as usize] = px[from + ((x - r.x) * k) as usize] & 0xffffff | FINE;
+        }
+    }
+    SHEET.with_borrow_mut(|s| {
+        if (s.w, s.h) != (c.w * k, c.h * k) {
+            *s = Canvas::new(c.w * k, c.h * k);
+        }
+        let n = (q.w * k) as usize;
+        for y in q.y * k..q.bottom() * k {
+            let from = ((y - r.y * k) * vw + (q.x - r.x) * k) as usize;
+            let to = (y * s.w + q.x * k) as usize;
+            s.px[to..to + n].copy_from_slice(&px[from..from + n]);
+        }
+    });
+}
+
 impl Drop for XApp {
     fn drop(&mut self) {
         self.stop();
@@ -549,15 +614,19 @@ impl Native for XApp {
         if t.is_empty() { self.name.clone() } else { t.into() }
     }
     fn size(&self) -> (i32, i32) {
-        (1000.min(self.most.0 * 9 / 10), 680.min(self.most.1 * 17 / 20))
+        (1000.min(self.most.0 / self.k * 9 / 10), 680.min(self.most.1 / self.k * 17 / 20))
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
-        self.want = (r.w, r.h);
+        let k = self.k;
+        self.want = (r.w * k, r.h * k);
         if matches!(self.state, State::Running) && !self.px.is_empty() {
-            if self.view.0 < r.w || self.view.1 < r.h {
+            if self.view.0 < r.w * k || self.view.1 < r.h * k {
                 c.fill(r, l.panel);
             }
-            return c.blit(&self.px, self.view.0, self.view.1, r.x, r.y);
+            if k == 1 {
+                return c.blit(&self.px, self.view.0, self.view.1, r.x, r.y);
+            }
+            return sharp(c, &self.px, self.view, r, k);
         }
         c.fill(r, l.panel);
         let (text, more) = match &self.state {
@@ -600,6 +669,7 @@ impl Native for XApp {
             self.install();
         }
         let (w, h) = self.view;
+        let (px, py) = (px * self.k + self.k / 2, py * self.k + self.k / 2);
         if let Some(x) = &mut self.x {
             x.pointer(px.clamp(0, (w - 1).max(0)), py.clamp(0, (h - 1).max(0)));
             match m {
@@ -766,6 +836,48 @@ impl XApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x_windows_are_sharp_on_a_large_screen() {
+        use crate::console::{Screen, FINE};
+        // the desktop 20 x 12, the screen twice that; an X window of 8 x 5 at 3, 2
+        let (k, r) = (2, Rect::new(3, 2, 8, 5));
+        let view = (r.w * k, r.h * k);
+        let px: Vec<u32> = (0..view.0 * view.1).map(|i| 0x100000 * (i % view.0) as u32 + (i / view.0) as u32).collect();
+        let mut c = Canvas::new(20, 12);
+        c.fill(c.all(), 0x123456);
+        sharp(&mut c, &px, view, r, k);
+        // on the desktop: one of every 2 x 2, marked
+        assert_eq!(c.px[(2 * 20 + 3) as usize], FINE);
+        assert_eq!(c.px[(3 * 20 + 4) as usize], 0x200002 | FINE);
+        assert_eq!(c.px[(2 * 20 + 2) as usize], 0x123456);
+        // a menu over it: its pixels are the desktop's again
+        c.fill(Rect::new(9, 5, 4, 4), 0xabcdef);
+        // on the screen: all of the window's own pixels, the rest doubled
+        let mut screen = Screen::memory(40, 24, 32);
+        screen.scale = k;
+        let shown = screen.picture(&c);
+        let at = |x: i32, y: i32| shown.px[(y * 40 + x) as usize];
+        assert_eq!(at(6, 4), 0);
+        assert_eq!(at(7, 5), 0x100001);
+        assert_eq!(at(13, 9), 0x700005);
+        assert_eq!(at(18, 10), 0xabcdef);
+        assert_eq!((at(4, 4), at(5, 5)), (0x123456, 0x123456));
+        // with the clip: only what is drawn changes
+        let mut c2 = Canvas::new(20, 12);
+        let old = c2.set_clip(Rect::new(0, 0, 5, 12));
+        sharp(&mut c2, &px, view, r, k);
+        c2.set_clip(old);
+        assert!(c2.px[(3 * 20 + 4) as usize] & FINE != 0 && c2.px[(3 * 20 + 6) as usize] == 0);
+    }
+
+    #[test]
+    fn programs_are_told_their_size() {
+        assert_eq!((dpi(100), dpi(150), dpi(50), dpi(200)), (96, 144, 48, 192));
+        assert_eq!(resources(125), "Xft.dpi:\t120\n");
+        // (the setting, with what is not a number or too much)
+        assert!((25..=400).contains(&size_percent()));
+    }
 
     #[test]
     fn addresses() {

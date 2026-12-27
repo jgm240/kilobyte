@@ -260,7 +260,7 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
                 }
                 Want::Speed(n) => seat.speed([-0.5, 0.0, 0.4, 0.8][n.clamp(0, 3) as usize]),
                 // (on an X server the lowest light only: X would wake it at the next key)
-                Want::Dark(_) => {}
+                Want::Dark(_) | Want::Screens => {}
                 Want::Repeat(delay, rate) => seat.repeat(delay, rate),
                 Want::Rescale(n) => {
                     seat.screen.set_scale(n);
@@ -335,13 +335,37 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
     }
 }
 
+/// The monitors again: another one, one less, or the setting changed.
+fn reopen(screen: &mut Screen, desk: &mut Desk, inputs: &mut Inputs) {
+    let warm = screen.warm;
+    // (the old one goes first: a graphics card has one owner)
+    *screen = Screen::memory(1, 1, 32);
+    match Screen::open() {
+        Ok(s) => *screen = s,
+        Err(e) => {
+            eprintln!("megabyte: the screen did not open again: {}", e);
+            return;
+        }
+    }
+    screen.warm = warm;
+    screen.set_scale(look::Settings::load().int("scale", 0));
+    let (w, h) = screen.size();
+    inputs.resize(w, h);
+    desk.set_scale(screen.scale);
+    desk.resize(w, h);
+    desk.set_screens(screen.screens());
+    desk.hurt_all();
+}
+
 fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32) -> i32 {
     let mut look = None;
     let (w, h) = screen.size();
     let mut desk = Desk::new(w, h, socket_path());
     desk.set_scale(screen.scale);
+    desk.set_screens(screen.screens());
     desk.greet();
     desk.at_start();
+    let mut plugs = Instant::now();
     loop {
         desk.tick();
         for want in std::mem::take(&mut desk.wants) {
@@ -354,6 +378,7 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
                 Want::Warm(n) => screen.warm = n,
                 Want::Dark(on) => screen.dark(on),
                 Want::Repeat(delay, rate) => inputs.repeat(delay, rate),
+                Want::Screens => reopen(screen, &mut desk, inputs),
                 Want::Rescale(n) => {
                     screen.set_scale(n);
                     let (w, h) = screen.size();
@@ -390,6 +415,13 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
             desk.looked(what, p);
         }
         inputs.look();
+        // a monitor plugged in or out (every three seconds)
+        if con.active && plugs.elapsed() > Duration::from_secs(3) {
+            plugs = Instant::now();
+            if screen.plugs_changed() {
+                reopen(screen, &mut desk, inputs);
+            }
+        }
         let mut fds: Vec<PollFd> = vec![PollFd { fd: signals, events: POLLIN, revents: 0 }];
         fds.extend(inputs.fds().into_iter().chain(desk.fds()).map(|fd| PollFd { fd, events: POLLIN, revents: 0 }));
         sys::wait_for(&mut fds, if con.active { desk.patience() } else { 250 });
