@@ -733,6 +733,17 @@ impl Native for Podcasts {
             _ => "Podcasts".into(),
         }
     }
+    fn plays(&self) -> Option<bool> {
+        self.run.as_ref().map(|r| r.playing.as_ref().is_some_and(|p| !p.pause.load(Relaxed)))
+    }
+    fn media(&mut self, e: crate::keys::Extra) {
+        use crate::keys::Extra;
+        match e {
+            Extra::Before => self.seek((self.time() - 15.0).max(0.0)),
+            Extra::Next => self.seek(self.time() + 30.0),
+            _ => self.toggle(),
+        }
+    }
     fn size(&self) -> (i32, i32) {
         (860, 600)
     }

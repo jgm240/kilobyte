@@ -220,6 +220,7 @@ impl Desk {
                 Rect::new((w - 380) / 2, h / 3 - 50, 380, 96 + 17 * n)
             }
             Pop::Clips(sel) => self.clips_rect(*sel),
+            Pop::Windows(_) => self.work().inset(2),
             Pop::Switcher(v, _) => {
                 let n = (v.len() as i32).min((h - 60) / 40);
                 Rect::new((w - 400) / 2, (h - n * 40 - 16) / 2, 400, n * 40 + 16)
@@ -434,6 +435,9 @@ impl Desk {
     }
 
     fn pop_moved(&mut self, x: i32, y: i32) {
+        if let Some(Pop::Windows(_)) = &self.pop {
+            return self.windows_over(x, y);
+        }
         if let (Some(Pop::Clips(sel)), Some(r)) = (&self.pop, self.pop_rect()) {
             let sel = *sel;
             if let Some(i) = self.clip_at(r, sel, x, y).filter(|i| *i != sel && *i < self.clips.len()) {
@@ -485,6 +489,10 @@ impl Desk {
         if matches!(self.pop, Some(Pop::Launcher(_))) && r.bottom() - 64 - self.me_box().y > 92 && self.me_box().contains(x, y) {
             self.end_pop();
             self.start("Settings:Face");
+            return true;
+        }
+        if let Some(Pop::Windows(_)) = &self.pop {
+            self.windows_pressed(x, y);
             return true;
         }
         if let Some(Pop::Clips(sel)) = &self.pop {
@@ -576,7 +584,7 @@ impl Desk {
                 *i = (((y - r.y - 8) / 40).max(0) as usize).min(v.len() - 1);
                 self.finish_switch();
             }
-            Some(Pop::Clips(_)) | None => {}
+            Some(Pop::Clips(_) | Pop::Windows(_)) | None => {}
         }
         true
     }
@@ -654,6 +662,7 @@ impl Desk {
                 self.hurt_pop();
             }
             Some(Pop::Clips(_)) => self.clips_key(k),
+            Some(Pop::Windows(_)) => self.windows_key(k),
             Some(Pop::Calendar(m)) => {
                 match k.sym {
                     Sym::Left | Sym::PageUp => *m -= 1,
@@ -1222,6 +1231,7 @@ impl Desk {
         match &self.pop {
             Some(Pop::Launcher(p)) => self.draw_launcher(c, r, p, l),
             Some(Pop::Clips(sel)) => self.draw_clips(c, r, *sel, l),
+            Some(Pop::Windows(o)) => self.draw_windows(c, o, l),
             Some(Pop::Menu(m)) => {
                 for (i, (t, _)) in m.items.iter().enumerate() {
                     let q = Rect::new(r.x + 5, r.y + 5 + i as i32 * ROW, r.w - 10, ROW);

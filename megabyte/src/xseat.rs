@@ -5,7 +5,7 @@
 use crate::console::{Input, Screen};
 use crate::font::accented;
 use crate::gfx::Rect;
-use crate::keys::{Key, Mods, Sym, ALT, CTRL, SHIFT, SUPER};
+use crate::keys::{Extra, Key, Mods, Sym, ALT, CTRL, SHIFT, SUPER};
 use crate::x11::{u16_at, u32_at, Id, X, ATOM};
 use crate::wm::Wm;
 use std::collections::VecDeque;
@@ -455,6 +455,17 @@ pub fn meaning(v: u32) -> Sym {
         0x1008_ff11 => Sym::VolumeDown,
         0x1008_ff12 => Sym::Mute,
         0x1008_ff13 => Sym::VolumeUp,
+        0x1008_ff02 => Sym::Extra(Extra::Brighter),
+        0x1008_ff03 => Sym::Extra(Extra::Dimmer),
+        0x1008_ff05 => Sym::Extra(Extra::KeysBrighter),
+        0x1008_ff06 => Sym::Extra(Extra::KeysDimmer),
+        0x1008_ff4a => Sym::Extra(Extra::Windows),
+        0x1008_ff1b => Sym::Extra(Extra::Search),
+        0x1008_ffb2 => Sym::Extra(Extra::Speak),
+        0x1008_ff2f => Sym::Extra(Extra::Quiet),
+        0x1008_ff16 => Sym::Extra(Extra::Before),
+        0x1008_ff14 => Sym::Extra(Extra::Play),
+        0x1008_ff17 => Sym::Extra(Extra::Next),
         _ => Sym::None,
     }
 }
@@ -478,6 +489,9 @@ mod tests {
             assert_eq!(meaning(v), Sym::Char(c), "{:x}", v);
         }
         assert_eq!(accented('"', 'u'), Some('ü'));
+        for (v, e) in [(0x1008_ff02, Extra::Brighter), (0x1008_ff4a, Extra::Windows), (0x1008_ffb2, Extra::Speak), (0x1008_ff2f, Extra::Quiet), (0x1008_ff14, Extra::Play)] {
+            assert_eq!(meaning(v), Sym::Extra(e), "{:x}", v);
+        }
         assert_eq!(accented('\'', 'e'), Some('é'));
         assert_eq!(accented('ˇ', 'c'), Some('č'));
         assert_eq!(accented('^', 'x'), None);

@@ -16,7 +16,7 @@ use crate::x11::Id;
 use crate::icons;
 use crate::json::Json;
 use crate::lock::Lock;
-use crate::keys::{Key, Sym, ALT, CTRL, SHIFT, SUPER};
+use crate::keys::{Extra, Key, Sym, ALT, CTRL, SHIFT, SUPER};
 use crate::look::{home, chosen, kilobyte_setting, text_colours, wallpaper, Look, Settings};
 use crate::natives::{self, button, decode, meter, name_lines, well, Ask, Mouse, Native, Picture};
 use crate::png;
@@ -152,6 +152,8 @@ enum Do {
     Power(&'static str),
     Lock,
     Logout,
+    /// Fetch what dictation needs.
+    FetchVoice,
     Nothing,
 }
 
@@ -186,6 +188,8 @@ enum Pop {
     Switcher(Vec<u32>, usize),
     /// What was copied; which one is chosen.
     Clips(usize),
+    /// All windows at once.
+    Windows(Overview),
 }
 
 struct Note {
@@ -346,6 +350,14 @@ pub struct Desk {
     drives_next: Instant,
     /// Sticks that are being taken out: when they go, that is no news.
     let_go_of: Vec<String>,
+    /// Somebody is dictating, or the words are being written down.
+    speak: Option<Speak>,
+    /// The brightness last set, and of the keyboard light: for small steps.
+    light_at: Option<(i32, Instant)>,
+    keys_at: Option<(i32, Instant)>,
+    /// Changes to the light still to make (one program at a time).
+    light_wish: Vec<(&'static str, i32)>,
+    light_job: Option<std::process::Child>,
 }
 
 fn clipboard_file() -> PathBuf {
@@ -442,6 +454,11 @@ impl Desk {
             drives_seen: false,
             drives_next: Instant::now(),
             let_go_of: vec![],
+            speak: None,
+            light_at: None,
+            keys_at: None,
+            light_wish: vec![],
+            light_job: None,
         };
         d.new_pets();
         d.make_wall();
@@ -1230,6 +1247,7 @@ impl Desk {
             Do::Power(what) => {
                 let _ = sys::quiet(&["bash", "-c", &format!(". {0}/lib.sh; timeout 5 /usr/bin/megabyte --sound {2}; exec sudo -n {0}/kb-root power {1}", LIB, what, if what == "reboot" { "restart" } else { "shutdown" })], &[]);
             }
+            Do::FetchVoice => self.fetch_voice(),
             Do::Lock => self.lock(None),
             Do::Logout => {
                 tones::play("logout");
@@ -1324,6 +1342,7 @@ impl Desk {
         self.settings.set(k, v);
         match k {
             "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
+            "speak_lang" => {}
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
                 tones::listen(&self.settings);
                 // (so that one hears what was chosen)
@@ -1874,6 +1893,8 @@ impl Desk {
     pub fn tick(&mut self) {
         self.shoot_tick();
         self.gate_tick();
+        self.speak_tick();
+        self.light_tick();
         let ids: Vec<u32> = self.windows.iter().map(|w| w.id).collect();
         for id in ids {
             let shown = self.win(id).map(|w| (w.space, w.minimised)).is_some_and(|(s, m)| s == self.space && !m);
@@ -2528,6 +2549,7 @@ impl Desk {
             Sym::Mute => return self.volume("mute"),
             Sym::VolumeUp => return self.volume_step(5),
             Sym::VolumeDown => return self.volume_step(-5),
+            Sym::Extra(e) => return self.extra_key(e, k.repeat),
             Sym::Tab if k.mods & (ALT | SUPER) != 0 => return self.switch(if k.mods & SHIFT != 0 { -1 } else { 1 }),
             Sym::F(4) if k.mods & ALT != 0 => {
                 if let Some(id) = self.focus {
@@ -2784,3 +2806,4 @@ include!("guests.rs");
 include!("plugged.rs");
 include!("pops.rs");
 include!("snap.rs");
+include!("toprow.rs");

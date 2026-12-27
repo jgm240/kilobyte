@@ -129,7 +129,9 @@ kb_mixer() {
     for c in Master PCM Speaker Headphone; do
         amixer -M sget "$c" >/dev/null 2>&1 && { echo "$c"; return 0; }
     done
-    return 1
+    # (wireless headphones: their only control has their name)
+    c=$(amixer scontents 2>/dev/null | awk -F"'" '/^Simple mixer control/ { n = $2 } /Playback.*%/ { print n; exit }')
+    [ -n "$c" ] && echo "$c"
 }
 
 # kb_volume [get | set PERCENT | up | down | mute]: "get" prints 0-100 or "mute".
@@ -145,12 +147,86 @@ kb_volume() {
     esac
 }
 
+# --- where the sound goes: this computer, or wireless headphones ------------
+# Usually BlueALSA carries the sound to them, and ~/.asoundrc sends programs
+# there. Where PipeWire plays the sound (Macs with Apple's chips: it protects
+# their speakers), PipeWire does all of that itself.
+
+kb_pipewire() { [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/pipewire-0" ] && command -v wpctl >/dev/null; }
+
+# PipeWire's name (a number) for the headphones MAC, or for the best way to
+# play on this computer ("local").
+kb_sink() {
+    pw-dump 2>/dev/null | python3 -c '
+import json, sys
+want, best = sys.argv[1].upper(), None
+for o in json.load(sys.stdin):
+    p = (o.get("info") or {}).get("props") or {}
+    if p.get("media.class") != "Audio/Sink":
+        continue
+    mac = str(p.get("api.bluez5.address", "")).upper()
+    if mac == want or want == "LOCAL" and not mac:
+        n = int(p.get("priority.session") or 0)
+        if best is None or n > best[0]:
+            best = n, o["id"]
+if best is None:
+    sys.exit(1)
+print(best[1])' "$1"
+}
+
+# The ~/.asoundrc that is ours (somebody may have written one).
+kb_asoundrc() { grep -qs '^pcm.!default bluealsa' "$HOME/${1:-.asoundrc}"; }
+
+# kb_sound_to MAC|local: from now on sound plays there.
+kb_sound_to() {
+    local id i
+    if kb_pipewire; then
+        ! kb_asoundrc || rm -f "$HOME/.asoundrc"
+        # (just connected, it takes a moment until they can play)
+        for ((i = 0; i < 40; i++)); do
+            id=$(kb_sink "$1") && wpctl set-default "$id" && return 0
+            sleep 0.25
+        done
+        return 1
+    fi
+    rm -f "$HOME/.asoundrc.away"
+    if [ "$1" = local ]; then
+        ! kb_asoundrc || rm -f "$HOME/.asoundrc"
+        return 0
+    fi
+    [ ! -e "$HOME/.asoundrc" ] || kb_asoundrc || mv "$HOME/.asoundrc" "$HOME/.asoundrc.before"
+    printf 'defaults.bluealsa.device "%s"\ndefaults.bluealsa.profile "a2dp"\npcm.!default bluealsa\nctl.!default bluealsa\n' "$1" > "$HOME/.asoundrc"
+    for ((i = 0; i < 40; i++)); do
+        kb_mixer >/dev/null && return 0
+        sleep 0.25
+    done
+    rm -f "$HOME/.asoundrc"
+    return 1
+}
+
+# Headphones that were switched off must not take the sound with them, and get
+# it again when they are back (BlueALSA; PipeWire knows by itself).
+kb_sound_follow() {
+    local f mac there
+    for f in .asoundrc .asoundrc.away; do
+        kb_asoundrc $f || continue
+        mac=$(sed -n 's/^defaults.bluealsa.device "\(.*\)"/\1/p' "$HOME/$f")
+        bluetoothctl info "$mac" 2>/dev/null | grep -q 'Connected: yes' && there=1 || there=
+        case $f$there in
+            .asoundrc)       mv "$HOME/.asoundrc" "$HOME/.asoundrc.away" ;;
+            .asoundrc.away1) [ -e "$HOME/.asoundrc" ] || mv "$HOME/.asoundrc.away" "$HOME/.asoundrc" ;;
+        esac
+        return 0
+    done
+}
+
 # For the menu bar of Kilobyte Desktop, five lines: network, battery,
 # "update" when a newer Kilobyte is known, volume, USB sticks (a;b;c).
 kb_status() {
     local net bat vol usb
     net=$(kb_network)
     bat=$(kb_battery)
+    kb_sound_follow
     vol=$(kb_volume get 2>/dev/null)
     usb=$(kb_usb_list 2>/dev/null | awk -F'|' '{ l = substr($2, 1, 12); gsub(/ +$/, "", l); print l }' | paste -sd';' -)
     printf '%s\n%s\n%s\n%s\n%s\n' "$net" "$bat" "$(kb_update_available && echo update)" "$vol" "$usb"

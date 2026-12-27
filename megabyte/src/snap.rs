@@ -19,6 +19,8 @@ pub enum Shoot {
     Window,
     /// Somebody chooses: the screen stands still until then.
     Part,
+    /// All windows, for the overview.
+    Windows,
 }
 
 /// The screen as it was, to choose a part of it.
@@ -231,6 +233,7 @@ impl Desk {
                 let r = self.focus.and_then(|id| self.win(id)).map_or(all, |w| w.rect);
                 self.keep_part(&real, r);
             }
+            Shoot::Windows => self.windows_seen(Some(&real)),
             Shoot::Part => {
                 self.end_pop();
                 self.drag = None;

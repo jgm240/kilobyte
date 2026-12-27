@@ -73,6 +73,13 @@ case "${1:-} ${2:-}" in
         for d in /sys/class/backlight/*; do
             [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
         done ;;
+    "keylight "[0-9]*)
+        # the light under the keys of a laptop, in percent
+        n=$(printf '%s' "$2" | tr -cd 0-9)
+        [ "${n:-}" != "" ] && [ "$n" -le 100 ] || exit 2
+        for d in /sys/class/leds/*kbd_backlight; do
+            [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
+        done ;;
     "boot animation" | "boot text") /usr/lib/kilobyte/boot-style set "$2" ;;
     "post on")    rm -f /etc/kilobyte/post-off ;;
     "post off")   mkdir -p /etc/kilobyte; : > /etc/kilobyte/post-off ;;
@@ -319,7 +326,7 @@ case "${1:-} ${2:-}" in
     "power reboot")   systemctl reboot ;;
     "power poweroff") systemctl poweroff ;;
     *) echo "usage: kb-root wifi on|off | power reboot|poweroff | ytdlp update | kilobyte update COMMIT" >&2
-       echo "       autologin on|off | sounds on|off | post on|off | boot animation|text | usb mount|eject DEV | usb format DISK fat32|exfat LABEL" >&2
+       echo "       autologin on|off | sounds on|off | post on|off | boot animation|text | light|keylight PCT | usb mount|eject DEV | usb format DISK fat32|exfat LABEL" >&2
        echo "       speech on|off | speech voice LANG | speech rate 0-9 | braille on|off | access boot" >&2
        echo "       bbs setup|on|off|restart|who|log|update | bbs passwd [USER] | bbs op COMMAND..." >&2
        echo "       fan auto|quiet|normal|cool|full|10-100 | fan detect | fan lax | fan thinkpad | fan gpio PIN TEMP | fan gpio off" >&2

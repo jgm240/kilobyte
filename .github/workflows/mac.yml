@@ -1,0 +1,29 @@
+# Checks for the Mac features: the sound routing (lib.sh) always, and the
+# partition manager where it is present (the test channel).
+name: Mac features
+on:
+  push:
+    branches: [megabyte, megabyte-test]
+    paths:
+      - "tests/mac/**"
+      - "rootfs/usr/lib/kilobyte/lib.sh"
+      - "rootfs/usr/lib/kilobyte/apps/disks"
+      - ".github/workflows/mac.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sound:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq alsa-utils python3 > /dev/null
+      - run: bash tests/mac/sound.sh
+  disks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          if [ ! -f tests/mac/disks.sh ]; then echo "no partition manager on this channel"; exit 0; fi
+          sudo apt-get update -qq && sudo apt-get install -y -qq fdisk util-linux e2fsprogs dosfstools exfatprogs python3 > /dev/null
+          sudo bash tests/mac/disks.sh

@@ -41,8 +41,11 @@ pub struct Wm {
 pub type Pointer = Option<(i32, i32, (i32, i32), Vec<(i32, i32, bool)>)>;
 
 const SUPER_KEYS: [u32; 2] = [0xffeb, 0xffec];
-/// Print, quieter, mute, louder: the desktop's in every program.
-const EVERYWHERE: [u32; 4] = [0xff61, 0x1008ff11, 0x1008ff12, 0x1008ff13];
+/// Print, quieter, mute, louder; brightness, all windows, search, the
+/// microphone, the moon, music: the desktop's in every program.
+const EVERYWHERE: [u32; 15] = [
+    0xff61, 0x1008ff11, 0x1008ff12, 0x1008ff13, 0x1008ff02, 0x1008ff03, 0x1008ff05, 0x1008ff06, 0x1008ff4a, 0x1008ff1b, 0x1008ffb2, 0x1008ff2f, 0x1008ff16, 0x1008ff14, 0x1008ff17,
+];
 
 impl Seat {
     /// Take the windows of this X server over.

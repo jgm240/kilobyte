@@ -65,6 +65,7 @@ pub const TABS: &[Tab] = &[
         row("snd_devices", "Sticks, discs and power", "Plugged in, taken out, an empty battery, the network", "1", Switch),
         row("snd_acts", "What you do", "Screenshots, the trash, copying, how loud it is", "1", Switch),
         row("snd_games", "Games", "Won, lost, a move, a point", "1", Switch),
+        row("speak_lang", "Dictation language", "The microphone key writes what you say. \"As spoken\" finds the language itself", "auto", Choice(&[("auto", "As spoken"), ("en", "English"), ("de", "German"), ("fr", "French"), ("es", "Spanish"), ("it", "Italian"), ("nl", "Dutch"), ("pt", "Portuguese")])),
     ] },
     Tab { id: "Plugged", title: "Sticks and discs", help: "What happens when you plug one in", rows: &[
         row("plug", "A stick or memory card", "Programs on it are never started by themselves", "open", Choice(&[("open", "Open it"), ("ask", "Ask me"), ("nothing", "Nothing")])),
@@ -135,6 +136,13 @@ pub fn usual(key: &str) -> &'static str {
 /// The brightness of a laptop's screen in percent, if it has one.
 pub fn light() -> Option<i32> {
     let d = std::fs::read_dir("/sys/class/backlight").ok()?.flatten().next()?.path();
+    let n = |f: &str| std::fs::read_to_string(d.join(f)).ok()?.trim().parse::<i64>().ok();
+    Some((n("brightness")? * 100 / n("max_brightness")?.max(1)) as i32)
+}
+
+/// The light under the keys in percent, if there is one.
+pub fn key_light() -> Option<i32> {
+    let d = std::fs::read_dir("/sys/class/leds").ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains("kbd_backlight")))?;
     let n = |f: &str| std::fs::read_to_string(d.join(f)).ok()?.trim().parse::<i64>().ok();
     Some((n("brightness")? * 100 / n("max_brightness")?.max(1)) as i32)
 }

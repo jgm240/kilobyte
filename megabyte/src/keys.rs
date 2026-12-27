@@ -10,6 +10,45 @@ pub const CTRL: Mods = 4;
 pub const ALT: Mods = 8;
 pub const SUPER: Mods = 16;
 
+/// Keys with a picture on them, such as those at the top of a Mac's keyboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    Dimmer,
+    Brighter,
+    /// The same for the light under the keys.
+    KeysDimmer,
+    KeysBrighter,
+    /// All windows at once.
+    Windows,
+    Search,
+    /// Speak instead of typing.
+    Speak,
+    /// Do not disturb.
+    Quiet,
+    Before,
+    Play,
+    Next,
+}
+/// By the kernel's number.
+pub fn extra(code: u16) -> Option<Extra> {
+    Some(match code {
+        224 => Extra::Dimmer,
+        225 => Extra::Brighter,
+        229 => Extra::KeysDimmer,
+        230 => Extra::KeysBrighter,
+        120 => Extra::Windows,
+        217 => Extra::Search,
+        // the microphone; a Mac's key for dictation says the same (hid-apple.c)
+        248 | 582 | 586 => Extra::Speak,
+        // a moon: "sleep" says the kernel for it on a Mac
+        142 | 591 => Extra::Quiet,
+        165 => Extra::Before,
+        164 => Extra::Play,
+        163 => Extra::Next,
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sym {
     None,
@@ -34,6 +73,7 @@ pub enum Sym {
     Mute,
     VolumeDown,
     VolumeUp,
+    Extra(Extra),
     Super,
     Alt,
 }
@@ -235,6 +275,9 @@ impl Keymap {
     }
 
     pub fn sym(&self, code: u16, mods: Mods, caps: bool, num: bool) -> Sym {
+        if let Some(e) = extra(code) {
+            return Sym::Extra(e);
+        }
         // Keys that are the same in every layout.
         match code {
             1 if self.table[0][1] >> 8 != 0 || self.table[0][1] == 0 => return Sym::Esc,
@@ -326,6 +369,24 @@ mod tests {
         assert_eq!(b("shift+tab", false), "\x1b[Z");
         assert_eq!(b("delete", false), "\x1b[3~");
         assert_eq!(b("+", false), "+");
+    }
+
+    #[test]
+    fn the_mac_top_row() {
+        // the kernel's numbers for the keys with pictures on them
+        assert_eq!(extra(224), Some(Extra::Dimmer));
+        assert_eq!(extra(225), Some(Extra::Brighter));
+        assert_eq!(extra(229), Some(Extra::KeysDimmer));
+        assert_eq!(extra(230), Some(Extra::KeysBrighter));
+        assert_eq!(extra(120), Some(Extra::Windows));
+        assert_eq!(extra(217), Some(Extra::Search));
+        assert_eq!(extra(248), Some(Extra::Speak));
+        assert_eq!(extra(142), Some(Extra::Quiet));
+        assert_eq!(extra(165), Some(Extra::Before));
+        assert_eq!(extra(164), Some(Extra::Play));
+        assert_eq!(extra(163), Some(Extra::Next));
+        // an ordinary letter is none of them
+        assert_eq!(extra(30), None);
     }
 
     #[test]

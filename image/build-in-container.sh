@@ -406,7 +406,7 @@ stage_rootfs() {
     elif [ -n "$MEGA" ]; then echo megabyte > "$r/etc/kilobyte/variant"
     else rm -f "$r/etc/kilobyte/variant"; fi
     # (for Kilobyte Update: the package list of the Macs, not the Raspberry Pi's)
-    if [ -n "$APPLE" ]; then : > "$r/etc/kilobyte/apple"; fi
+    if [ -n "$APPLE" ]; then : > "$r/etc/kilobyte/apple"; tar -C /src/image/apple --owner=0 --group=0 -cf - . | tar -C "$r" -xf -; fi
     # (for Kilobyte Update, and the driver is chosen at every start)
     if [ -n "$DRIVERS" ]; then : > "$r/etc/kilobyte/drivers"; fi
     # (megabyte/src/look.rs and Kilobyte Update look for this)

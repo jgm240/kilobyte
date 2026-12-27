@@ -3,7 +3,7 @@
 use crate::edit::{Area, Field};
 use crate::form::{days, month, weekday, Form};
 use crate::gfx::{fit, mix, text_width, Canvas, Rect};
-use crate::keys::{Key, Sym, ALT, CTRL};
+use crate::keys::{Extra, Key, Sym, ALT, CTRL};
 use crate::look::{home, Look};
 use crate::natives::{button, meter, scroll_mark, well, Ask, Mouse, Native, MONTHS};
 use crate::sys;
@@ -1735,6 +1735,18 @@ impl Native for Music {
         match (self.now, &self.playing) {
             (Some(i), Some(_)) => self.list[i].title.clone(),
             _ => "Music".into(),
+        }
+    }
+    fn plays(&self) -> Option<bool> {
+        (!self.list.is_empty()).then(|| self.playing.as_ref().is_some_and(|p| !p.pause.load(Relaxed)))
+    }
+    fn media(&mut self, e: Extra) {
+        match e {
+            // (as on other players: first to its beginning)
+            Extra::Before if self.playing.as_ref().is_some_and(|p| p.time() > 3.0) => self.seek(0.0),
+            Extra::Before => self.go(-1),
+            Extra::Next => self.go(1),
+            _ => self.toggle(),
         }
     }
     fn size(&self) -> (i32, i32) {

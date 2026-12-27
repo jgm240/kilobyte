@@ -264,6 +264,13 @@ fn usual_signals() {
     }
 }
 
+/// Ask a program to end (it can still finish what it writes).
+pub fn end(pid: i32) {
+    if pid > 1 {
+        unsafe { kill(pid, SIGTERM) };
+    }
+}
+
 /// Run something in the background, with nothing to read or say.
 pub fn quiet(argv: &[&str], env: &[(String, String)]) -> io::Result<Child> {
     let mut c = Command::new(argv[0]);

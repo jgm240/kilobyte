@@ -147,6 +147,12 @@ pub trait Native {
     fn x_id(&self) -> u32 {
         0
     }
+    /// Something that plays: does it just now? None: it has nothing to play.
+    fn plays(&self) -> Option<bool> {
+        None
+    }
+    /// The keys for music: before, play or pause, next.
+    fn media(&mut self, _: crate::keys::Extra) {}
     /// This folder goes away (a stick that is taken out): do not stay in it.
     fn leave(&mut self, _: &Path) {}
     /// The folder or file it shows, to find it again.
@@ -497,6 +503,23 @@ impl Files {
     }
 
     /// Name, where it is, its picture, and the drive it is, if it is one.
+    /// macOS volumes on the Mac's own disk. They are locked: the Mac's chip
+    /// encrypts them, so Megabyte cannot read them. (The layout does not change
+    /// while the computer runs, so this is looked up once.)
+    fn mac_locked() -> &'static [String] {
+        static V: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        V.get_or_init(|| {
+            const APFS: &str = "7c3457ef-0000-11aa-aa11-00306543ecac";
+            let o = std::process::Command::new("lsblk").args(["-rno", "PARTTYPE,FSTYPE,MOUNTPOINT,RM"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+            let t = o.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).into_owned());
+            // an Apple APFS partition that is not removable and that we could not open
+            let n = t.lines().filter(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                f.first().is_some_and(|p| p.eq_ignore_ascii_case(APFS)) && f.get(3) == Some(&"0") && f.get(2).is_none()
+            }).count();
+            (0..n.min(1)).map(|_| "macOS".to_string()).collect()
+        })
+    }
     fn places() -> Vec<(String, PathBuf, &'static str, Option<crate::drives::Drive>)> {
         let h = home();
         let mut v = vec![("Home".to_string(), h.clone(), "dir", None)];
@@ -515,6 +538,9 @@ impl Files {
                     v.push((e.file_name().to_string_lossy().into_owned(), e.path(), "dir", None));
                 }
             }
+        }
+        for name in Files::mac_locked() {
+            v.push((name.clone(), h.clone(), "locked", None));
         }
         v.push(("Computer".into(), "/".into(), "dir", None));
         v
@@ -732,7 +758,7 @@ impl Native for Files {
             if *dir == self.dir {
                 c.chip(q, l.accent);
             }
-            icons::draw(c, q.x + 4, q.y + 3, 1, icon, "", "");
+            icons::draw(c, q.x + 4, q.y + 3, 1, if *icon == "locked" { "Lock" } else { icon }, "", "");
             let ink = if *dir == self.dir { l.on_accent } else { l.text };
             c.text_fit(q.x + 25, q.y + 3, q.w - if drive.is_some() { 46 } else { 28 }, name, ink);
             if drive.is_some() {
@@ -894,6 +920,7 @@ impl Native for Files {
             },
             Mouse::Down(1) => {
                 match Files::places().into_iter().nth(((y - TOOLS - 2) / 24) as usize) {
+                    Some((_, _, "locked", _)) => self.asks.push(Ask::Note("macOS".into(), "This is the Mac's own disk with macOS on it. It is locked: the Mac's security chip encrypts it, and only macOS can open it, so Megabyte cannot read it. To move files across, keep them on a drive formatted as exFAT, or copy them while you are in macOS.".into())),
                     Some((_, _, _, Some(d))) if x > SIDE - 24 => self.asks.push(Ask::Start(format!("Drive:eject:{}", d.dev))),
                     Some((_, _, _, Some(d))) if d.folder.is_empty() => self.asks.push(Ask::Start(format!("Drive:open:{}", d.dev))),
                     Some((_, d, ..)) => self.go(d),
