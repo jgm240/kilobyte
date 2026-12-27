@@ -4,3 +4,7 @@
 chromium chromium-sandbox fonts-dejavu-core fonts-noto-color-emoji fonts-droid-fallback
 # Remote Computer: Windows and xrdp in a window (py/rdp.py).
 freerdp3-x11
+
+# Dictation (the microphone key): speech to text on the computer itself, no
+# Internet. The language model (Whisper) is fetched once on first use.
+whisper.cpp-tools

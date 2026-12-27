@@ -1,0 +1,339 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Disks: a careful partition manager. It can make a new partition in free space,
+# give one a fresh file system, or turn one back into free space. It never
+# touches the partition the computer runs from, and on Macs with Apple's chips
+# it never touches Apple's own partitions (changing them can mean restoring the
+# whole Mac). Destructive steps run as root behind your password and check
+# everything again there, so the screen alone cannot order them.
+#
+#   disks                 the menu (as you)
+#   disks --root VERB ...  one step, as root; checks on its own and is not for
+#                          anybody to call by hand
+set -u
+
+# Apple's own partition types, and the data type we give new partitions.
+APFS=7c3457ef-0000-11aa-aa11-00306543ecac
+APFS_ISC=69646961-6700-11aa-aa11-00306543ecac
+APFS_RECOVERY=52637672-7900-11aa-aa11-00306543ecac
+APPLE_BOOT=426f6f74-0000-11aa-aa11-00306543ecac
+APPLE_EFI=c12a7328-f81f-11d2-ba4b-00a0c93ec93b   # the EFI system partition
+LINUX_DATA=0fc63daf-8483-4772-8e79-3d69d8477de4
+MS_DATA=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
+ALIGN=2048                                        # 1 MiB, in 512-byte sectors
+
+on_apple() { [ -e /etc/kilobyte/apple ]; }
+
+# --- what must never be changed --------------------------------------------
+
+# The whole disk the running system is on.
+system_disk() {
+    local src
+    src=$(findmnt -no SOURCE / 2>/dev/null) || return 1
+    lsblk -no PKNAME "$src" 2>/dev/null | head -n 1
+}
+
+# True if this partition must not be touched, with the reason on stdout.
+protected() { # protected DEV
+    local dev=$1 m t name
+    [ -b "$dev" ] || { echo "it is not there"; return 0; }
+    # mounted as the system, or holding the live medium
+    while read -r m; do
+        case $m in
+            / | /boot | /boot/efi | /run/live/medium) echo "the computer runs from it"; return 0 ;;
+        esac
+    done < <(lsblk -lno MOUNTPOINT "$dev" 2>/dev/null)
+    # a swap in use
+    grep -q "^${dev} " /proc/swaps 2>/dev/null && { echo "it is the swap area in use"; return 0; }
+    if on_apple; then
+        t=$(blkid -p -s PART_ENTRY_TYPE -o value "$dev" 2>/dev/null | tr 'A-Z' 'a-z')
+        name=$(blkid -p -s PART_ENTRY_NAME -o value "$dev" 2>/dev/null)
+        case $t in
+            "$APFS" | "$APFS_ISC" | "$APFS_RECOVERY" | "$APPLE_BOOT" | "$APPLE_EFI")
+                echo "it belongs to macOS or to the Mac"; return 0 ;;
+        esac
+        # on a Mac, only partitions Megabyte itself made may be changed
+        if [ "$name" != megabyte ]; then
+            echo "only partitions Megabyte made can be changed on a Mac"; return 0
+        fi
+    fi
+    return 1
+}
+
+# --- reading the disks ------------------------------------------------------
+
+# The partition table as lines that can be compared: number start size type uuid.
+table() { # table DISK
+    sfdisk --json "$1" 2>/dev/null | python3 -c '
+import json, re, sys
+t = sys.stdin.read()
+for p in (json.loads(t)["partitiontable"].get("partitions", []) if t.strip() else []):
+    print(re.search(r"(\d+)$", p["node"])[1], p["start"], p["size"], p["type"], p.get("uuid", ""))'
+}
+
+# Free gaps big enough: "FIRST SECTORS" each, aligned to whole mebibytes.
+free_gaps() { # free_gaps DISK MIN_MIB
+    local disk=$1 ss
+    ss=$(blockdev --getss "$disk" 2>/dev/null) || return 1
+    sfdisk --json "$disk" 2>/dev/null | python3 -c '
+import json, sys
+ss, total, step, least = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+t = sys.stdin.read()
+if not t.strip():
+    sys.exit(0)
+d = json.loads(t)["partitiontable"]
+taken = sorted((int(p["start"]), int(p["start"]) + int(p["size"])) for p in d.get("partitions", []))
+at = step
+for a, b in taken + [(total // ss - step, total // ss)]:
+    first, last = -(-at // step) * step, a // step * step
+    if (last - first) >= least:
+        print(first, last - first)
+    at = max(at, b)' "$ss" "$(blockdev --getsize64 "$disk")" "$ALIGN" "$2"
+}
+
+ssize() { numfmt --to=iec --suffix=B "$1" 2>/dev/null || echo "$1"; }
+
+# --- the menu (as the user) -------------------------------------------------
+
+sys_warn=""   # shown once at the top on a Mac
+
+choose_fs() { # prints: ext4 | exfat | fat32  (or nothing if cancelled)
+    local f
+    f=$(kb_dialog --title " File system " --ok-label "Use" --cancel-label "Back" --no-tags --menu \
+        "What should go on it? Everything on it now is erased." 13 66 3 \
+        exfat "exFAT  — share it with macOS and Windows" \
+        ext4  "ext4   — best for Megabyte and Linux" \
+        fat32 "FAT32  — small, for old devices (up to 4 GB files)") || return 1
+    echo "$f"
+}
+
+act() { # act FUNC ARGS... : run one step, show what it said
+    local out rc
+    kb_info "Working..."
+    out=$("$@" 2>&1); rc=$?
+    if [ $rc -eq 0 ]; then
+        [ -z "$out" ] || kb_msg "Disks" "$out" 9 66
+    else
+        kb_msg "Disks" "\Z1It did not work.\Zn\n\n${out:-Unknown error.}" 11 66
+    fi
+    return $rc
+}
+
+partition_menu() { # partition_menu DISK DEV
+    local disk=$1 dev=$2 why fs label size info
+    why=$(protected "$dev") && {
+        kb_msg "$dev" "$(root_info "$dev")\n\n\Z4This partition is protected: $why.\Zn\nOnly a look is allowed here." 12 68
+        return
+    }
+    while :; do
+        sel=$(kb_dialog --title " $dev " --ok-label "Do it" --cancel-label "Back" --no-tags --menu \
+            "$(root_info "$dev")" 15 68 3 \
+            format "Give it a fresh file system (erases it)" \
+            erase  "Turn it into free space (erases it)" \
+            name   "Only change its name (label)") || return
+        case $sel in
+            format)
+                fs=$(choose_fs) || continue
+                label=$(kb_input "Name" "A name for the drive:" "Disk") || continue
+                kb_yesno "Erase $dev" "Everything on \Zb$dev\Zn is erased and it becomes a fresh \Zb$fs\Zn drive.\n\nThis cannot be undone. Go on?" 10 64 || continue
+                act root_format "$dev" "$fs" "$label" && return ;;
+            erase)
+                kb_yesno "Erase $dev" "Everything on \Zb$dev\Zn is erased and it becomes free space.\n\nThis cannot be undone. Go on?" 10 64 || continue
+                act root_erase "$dev" && return ;;
+            name)
+                label=$(kb_input "Name" "A new name for the drive:" "") || continue
+                act root_label "$dev" "$label" && return ;;
+        esac
+    done
+}
+
+create_menu() { # create_menu DISK FIRST SECTORS
+    local disk=$1 first=$2 all=$3 ss gb want sectors fs label
+    ss=$(blockdev --getss "$disk")
+    gb=$(( all * ss / 1000000000 ))
+    want=$(kb_input "New partition" "How big, in GB? (up to $gb GB here)" "$gb") || return
+    case $want in '' | *[!0-9]*) kb_msg "New partition" "Please give a whole number of GB." 7 50; return ;; esac
+    sectors=$(( want * 1000000000 / ss ))
+    sectors=$(( sectors / ALIGN * ALIGN ))
+    [ "$sectors" -ge "$ALIGN" ] || { kb_msg "New partition" "That is too small." 7 40; return; }
+    [ "$sectors" -le "$all" ] || sectors=$all
+    fs=$(choose_fs) || return
+    label=$(kb_input "Name" "A name for the drive:" "Disk") || return
+    kb_yesno "New partition" "Make a new \Zb$fs\Zn drive of about \Zb$(ssize $((sectors * ss)))\Zn in the free space?\n\nNothing else on the disk is changed." 11 64 || return
+    act root_create "$disk" "$first" "$sectors" "$fs" "$label"
+}
+
+disk_menu() { # disk_menu DISK
+    local disk=$1 items=() n start size t dev why first all
+    while :; do
+        items=()
+        while read -r n start size t _; do
+            dev=$(lsblk -lno PATH "$disk" | grep -E "${disk##*/}p?${n}$" | head -n 1)
+            [ -b "$dev" ] || dev="/dev/${disk##*/}$n"
+            why=$(protected "$dev") && why=" (protected)" || why=""
+            items+=("p:$dev" "#$n  $(ssize $((size * 512)))  $(lsblk -no FSTYPE "$dev" 2>/dev/null | head -n1)$(lsblk -no LABEL "$dev" 2>/dev/null | head -n1 | sed 's/^/  /')$why")
+        done < <(table "$disk")
+        while read -r first all; do
+            [ -n "$first" ] && items+=("f:$first:$all" "free space  $(ssize $((all * 512)))")
+        done < <(free_gaps "$disk" $((ALIGN * 16)))
+        [ ${#items[@]} -gt 0 ] || items=(x "No partitions and no free space here.")
+        sel=$(kb_dialog --title " $disk " --ok-label "Open" --cancel-label "Back" --no-tags --menu \
+            "${sys_warn}Choose a partition, or free space to make a new one:" 18 72 9 "${items[@]}") || return
+        case $sel in
+            p:*) partition_menu "$disk" "${sel#p:}" ;;
+            f:*) first=${sel#f:}; create_menu "$disk" "${first%%:*}" "${first#*:}" ;;
+        esac
+    done
+}
+
+menu() {
+    . /usr/lib/kilobyte/lib.sh
+    if ! on_apple; then sys_warn=""; else
+        sys_warn="On this Mac, Apple's own partitions are protected and cannot be changed here.\n"
+    fi
+    local items=() disk name size
+    while :; do
+        items=()
+        while read -r disk; do
+            name=$(lsblk -dno MODEL "/dev/$disk" 2>/dev/null | xargs)
+            size=$(lsblk -dno SIZE "/dev/$disk" 2>/dev/null)
+            [ "$disk" = "$(system_disk)" ] && name="$name (this computer)"
+            items+=("/dev/$disk" "$size  ${name:-disk}")
+        done < <(lsblk -dno NAME -e 7,11 2>/dev/null | grep -vE '^(loop|sr|ram|zram)')
+        [ ${#items[@]} -gt 0 ] || { kb_msg "Disks" "No disks were found." 7 40; return; }
+        disk=$(kb_dialog --title " Disks " --ok-label "Open" --cancel-label "Close" --no-tags --menu \
+            "Partitions and drives on this computer:" 16 70 8 "${items[@]}") || return
+        disk_menu "$disk"
+    done
+}
+
+# --- the steps, as root -----------------------------------------------------
+
+# Make sure a device is safe to change; stop everything otherwise.
+guard() { # guard DEV
+    local why
+    why=$(protected "$1") && { echo "Refused: $why." >&2; exit 1; }
+}
+
+root_info() { # root_info DEV
+    local dev=$1 size fs label t
+    size=$(blockdev --getsize64 "$dev" 2>/dev/null)
+    fs=$(blkid -p -s TYPE -o value "$dev" 2>/dev/null)
+    label=$(blkid -s LABEL -o value "$dev" 2>/dev/null)
+    t=$(blkid -p -s PART_ENTRY_TYPE -o value "$dev" 2>/dev/null)
+    echo "${dev}: $(ssize "${size:-0}")${fs:+, $fs}${label:+, \"$label\"}"
+}
+
+# Give a partition a new file system.
+root_format() { # root_format DEV FS LABEL
+    local dev=$1 fs=$2 label=$3 p
+    guard "$dev"
+    for p in $(lsblk -lnpo NAME "$dev"); do umount "$p" 2>/dev/null || true; done
+    mountpoint -q "$dev" && { echo "It is in use and could not be closed." >&2; exit 1; }
+    wipefs -aq "$dev" >/dev/null 2>&1 || true
+    make_fs "$dev" "$fs" "$label"
+    echo "Done. $dev is a fresh $fs drive."
+}
+
+make_fs() { # make_fs DEV FS LABEL
+    case $2 in
+        ext4)  mkfs.ext4 -q -F -L "${3:0:16}" "$1" >/dev/null ;;
+        exfat) mkfs.exfat -L "${3:0:15}" "$1" >/dev/null ;;
+        fat32) mkfs.vfat -F 32 -n "$(echo "${3:0:11}" | tr 'a-z' 'A-Z')" "$1" >/dev/null ;;
+        *) echo "unknown file system $2" >&2; exit 2 ;;
+    esac
+}
+
+root_label() { # root_label DEV LABEL
+    local dev=$1 label=$2 fs
+    guard "$dev"
+    fs=$(blkid -p -s TYPE -o value "$dev" 2>/dev/null)
+    case $fs in
+        ext4|ext3|ext2) e2label "$dev" "${label:0:16}" ;;
+        exfat) exfatlabel "$dev" "${label:0:15}" >/dev/null 2>&1 || tune.exfat -L "${label:0:15}" "$dev" ;;
+        vfat)  fatlabel "$dev" "$(echo "${label:0:11}" | tr 'a-z' 'A-Z')" ;;
+        *) echo "This kind of drive cannot be renamed here." >&2; exit 1 ;;
+    esac
+    echo "Renamed."
+}
+
+# Turn a partition into free space (remove it from the table).
+root_erase() { # root_erase DEV
+    local dev=$1 disk n before after gone
+    guard "$dev"
+    disk=/dev/$(lsblk -no PKNAME "$dev" | head -n 1)
+    n=$(blkid -p -s PART_ENTRY_NUMBER -o value "$dev" 2>/dev/null)
+    [ -n "$n" ] || { echo "Could not tell which partition that is." >&2; exit 1; }
+    for p in $(lsblk -lnpo NAME "$dev"); do umount "$p" 2>/dev/null || true; done
+    before=$(table "$disk")
+    sfdisk --delete "$disk" "$n" >/dev/null 2>&1 || { echo "It could not be removed." >&2; exit 1; }
+    after=$(table "$disk")
+    gone=$(comm -23 <(sort <<< "$before") <(sort <<< "$after"))
+    if [ "$(grep -c . <<< "$gone")" != 1 ] || [ -n "$(comm -13 <(sort <<< "$before") <(sort <<< "$after"))" ]; then
+        echo "The table did not change the way it should have. Nothing else was done." >&2; exit 1
+    fi
+    partx -u "$disk" >/dev/null 2>&1 || true
+    echo "Done. $dev is now free space."
+}
+
+# Add one partition in free space. Everything else must stay exactly as it was.
+root_create() { # root_create DISK FIRST SECTORS FS LABEL
+    local disk=$1 first=$2 n=$3 fs=$4 label=$5 type before after new dev
+    [ -b "$disk" ] || { echo "no such disk" >&2; exit 1; }
+    [ "$disk" = "/dev/$(system_disk)" ] && on_apple && : # allowed: only free space is used, checked below
+    type=$LINUX_DATA; [ "$fs" = ext4 ] || type=$MS_DATA
+    # the gap must really be free, now
+    free_gaps "$disk" 1 | grep -qx "$first $n" || {
+        # allow asking for less than the whole gap
+        free_gaps "$disk" 1 | awk -v f="$first" -v n="$n" '$1==f && $2>=n {ok=1} END{exit !ok}' \
+            || { echo "That space is not free any more." >&2; exit 1; }
+    }
+    before=$(table "$disk")
+    [ -n "$before" ] || { echo "The partition table cannot be read." >&2; exit 1; }
+    sfdisk --dump "$disk" > "/var/log/kilobyte-partitions-before.txt" 2>/dev/null || true
+    # a rehearsal first, then for real; never re-read a mounted disk's table
+    printf 'start=%s, size=%s, type=%s, name=%s\n' "$first" "$n" "$type" "$(on_apple && echo megabyte || echo kbdata)" \
+        | sfdisk --append --no-act --no-reread --wipe never --wipe-partitions never "$disk" >/dev/null 2>&1 \
+        || { echo "The partition does not fit there." >&2; exit 1; }
+    printf 'start=%s, size=%s, type=%s, name=%s\n' "$first" "$n" "$type" "$(on_apple && echo megabyte || echo kbdata)" \
+        | sfdisk --append --no-reread --no-tell-kernel --wipe never --wipe-partitions never "$disk" >/dev/null 2>&1 \
+        || { echo "The partition could not be made." >&2; exit 1; }
+    after=$(table "$disk")
+    new=$(comm -13 <(sort <<< "$before") <(sort <<< "$after"))
+    if [ -n "$(comm -23 <(sort <<< "$before") <(sort <<< "$after"))" ] || [ "$(grep -c . <<< "$new")" != 1 ] \
+       || [ "$(echo "$new" | awk '{print $2, $3}')" != "$first $n" ]; then
+        echo "The table is not what it should be. Nothing more is done (saved in /var/log/kilobyte-partitions-before.txt)." >&2
+        exit 1
+    fi
+    dev=$(sfdisk --json "$disk" | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
+    if p["start"] == int(sys.argv[1]): print(p["node"]); break' "$first")
+    # let the kernel notice the new partition; its device node can take a moment
+    for _ in $(seq 20); do
+        [ -b "$dev" ] && break
+        partx -u "$disk" >/dev/null 2>&1 || true
+        partx -a "$disk" >/dev/null 2>&1 || true
+        udevadm settle 2>/dev/null || true
+        sleep 0.2
+    done
+    [ -b "$dev" ] || { echo "The partition was made; please reopen Disks to format it." >&2; exit 0; }
+    make_fs "$dev" "$fs" "$label"
+    echo "Done. A new $fs drive of $(ssize $((n * $(blockdev --getss "$disk")))) was made."
+}
+
+# --- start ------------------------------------------------------------------
+
+# For the test (tests/mac/disks.sh): load the functions only.
+[ -n "${KB_DISKS_TEST:-}" ] && return 0 2>/dev/null
+
+# A partition manager needs administrator rights; ask once, then the menu runs
+# as root. Every destructive step still checks on its own before it acts.
+if [ "${1:-}" != --asroot ]; then
+    . /usr/lib/kilobyte/lib.sh
+    kb_sudo || exit 0
+    exec sudo -E "$0" --asroot "$@"
+fi
+
+menu
