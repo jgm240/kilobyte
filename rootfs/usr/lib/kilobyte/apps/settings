@@ -1098,6 +1098,26 @@ channel_panel() {
     rm -f "$KB_CONF/update-latest"
 }
 
+# The update itself, with a progress bar: kb-update tells how far it is.
+# True if it worked; what it said last is in UPDATE_SAID.
+UPDATE_SAID=""
+update_with_bar() { # update_with_bar NAME COMMIT
+    local log pid rc p t
+    log=$(mktemp)
+    sudo -n "$KB_LIB/kb-root" kilobyte update "$2" > "$log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        p="" t=""
+        [ -r /run/kilobyte-update.progress ] && read -r p t < /run/kilobyte-update.progress
+        printf 'XXX\n%s\n%s\nXXX\n' "${p:-1}" "${t:-Starting...}"
+        sleep 0.5
+    done | kb_dialog --title " $1 Update " --gauge "Starting..." 8 74 0
+    wait "$pid"; rc=$?
+    UPDATE_SAID=$(grep -v '^ *$' "$log" | tail -n 5)
+    rm -f "$log"
+    return $rc
+}
+
 update_panel() {
     local old new changes n prev sel
     prev=$(cat /var/lib/kilobyte/previous/share/commit 2>/dev/null)
@@ -1143,7 +1163,7 @@ ${changes:-  (no details)}
 
 Your files and settings are kept." $(( 14 + n )) 72 || return
     kb_sudo || return
-    if kb_run_pause sudo "$KB_LIB/kb-root" kilobyte update "$new"; then
+    if update_with_bar "$name" "$new"; then
         if [ "$name" = Megabyte ]; then
             kb_msg "Kilobyte Update" "\ZbMegabyte was updated.\Zn\n\nLog out and in again (Programs > Log out) to use the new desktop." 9 60
         else
@@ -1151,7 +1171,7 @@ Your files and settings are kept." $(( 14 + n )) 72 || return
         fi
         exit 42   # tells the Program Manager to restart itself
     fi
-    kb_msg "Kilobyte Update" "\Z1\ZbThe update did not finish.\Zn\n\nThe lines on the screen before said why. $name stays at ${old:0:7}; try again later." 10 66
+    kb_msg "Kilobyte Update" "\Z1\ZbThe update did not finish.\Zn $name stays at ${old:0:7}; try again later.\n\nIt said:\n${UPDATE_SAID//\\/\\\\}" 15 78
 }
 
 # --- Login and startup ----------------------------------------------------

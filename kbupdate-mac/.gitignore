@@ -1,0 +1,4 @@
+build/
+init/kbvm-init
+vm/kbupdate-vm
+.DS_Store

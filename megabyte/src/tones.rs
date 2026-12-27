@@ -197,6 +197,7 @@ pub fn listen(s: &Settings) {
 /// Make this sound, if it is wanted.
 pub fn play(id: &'static str) {
     static BUSY: AtomicUsize = AtomicUsize::new(0);
+    crate::haptic::feel(id);
     let Ok(mut h) = HOW.lock() else { return };
     let Some(h) = h.as_mut() else { return };
     let Some(t) = TUNES.iter().find(|t| t.id == id) else { return };

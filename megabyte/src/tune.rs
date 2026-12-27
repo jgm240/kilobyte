@@ -49,6 +49,14 @@ pub const TABS: &[Tab] = &[
         row("double", "Double click", "How much time there is for the second click", "420", Choice(&[("300", "Short"), ("420", "Normal"), ("700", "Long"), ("1000", "Very long")])),
         row("one_click", "Open with one click", "For what lies on the desktop", "0", Switch),
     ] },
+    Tab { id: "Haptics", title: "Haptics", help: "What the trackpad of a Mac lets you feel", rows: &[
+        row("haptic_click", "The trackpad's click", "Lighter or firmer; Megabyte clicks for the trackpad then. Silent: only the pointer moves", "own", Choice(&[("own", "Its own"), ("light", "Light"), ("medium", "Medium"), ("firm", "Firm"), ("off", "Silent")])),
+        row("haptic_soft", "Each knock is", "How the motor rounds it off (the driver's softness)", "144", Choice(&[("48", "Sharp"), ("144", "Normal"), ("224", "Soft")])),
+        row("haptic_events", "Feel the desktop", "Taps for messages and mistakes, or for windows and menus, too", "some", Choice(&[("0", "Never"), ("some", "Messages"), ("all", "Everything")])),
+        row("haptic_strength", "Taps and buzzes", "How strong they are", "80", Slider(10, 100, 10, "%")),
+        row("haptic_rate", "A buzz", "How quickly it knocks", "25", Choice(&crate::buzz::RATES)),
+        row("haptic_test", "Feel it", "A double tap, as set here", "", Button("Tap")),
+    ] },
     Tab { id: "Notes", title: "Messages and tips", help: "The notes in the corner", rows: &[
         row("quiet", "Do not disturb", "Only what is important, such as an empty battery", "0", Switch),
         row("note_time", "How long they stay", "A click puts a note away at any time", "10", Choice(&[("6", "Short"), ("10", "Normal"), ("20", "Long")])),
@@ -111,6 +119,10 @@ pub const TABS: &[Tab] = &[
     ] },
     Tab { id: "Light", title: "Brightness", help: "The screen of a laptop", rows: &[
         row("light", "Brightness", "", "", Slider(5, 100, 5, "%")),
+    ] },
+    Tab { id: "Off", title: "Screen off", help: "When nobody uses the computer for a while", rows: &[
+        row("screen_off", "Turn the screen off after", "Not while a film plays here. Music goes on", "10", Choice(&[("0", "Never"), ("2", "2 min"), ("5", "5"), ("10", "10"), ("15", "15"), ("30", "30"), ("60", "1 hour")])),
+        row("screen_off_lock", "Lock it then", "Your password brings it back", "1", Switch),
     ] },
     Tab { id: "Reset", title: "Start afresh", help: "Everything as it was at first", rows: &[
         row("reset", "All settings of the desktop", "Colours, wallpaper, dock, mouse and so on. Your files stay as they are.", "", Button("As at first")),

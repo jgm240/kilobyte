@@ -26,6 +26,8 @@ mod font;
 mod forecast;
 mod form;
 mod games;
+mod haptic;
+mod buzz;
 mod gate;
 mod gfx;
 mod glass;
@@ -257,6 +259,8 @@ fn desk_on_x(seat: &mut Seat) -> i32 {
                     }
                 }
                 Want::Speed(n) => seat.speed([-0.5, 0.0, 0.4, 0.8][n.clamp(0, 3) as usize]),
+                // (on an X server the lowest light only: X would wake it at the next key)
+                Want::Dark(_) => {}
                 Want::Repeat(delay, rate) => seat.repeat(delay, rate),
                 Want::Rescale(n) => {
                     seat.screen.set_scale(n);
@@ -348,6 +352,7 @@ fn run(con: &mut Console, screen: &mut Screen, inputs: &mut Inputs, signals: i32
                 Want::Paste => {}
                 Want::Speed(n) => inputs.speed = speed(n),
                 Want::Warm(n) => screen.warm = n,
+                Want::Dark(on) => screen.dark(on),
                 Want::Repeat(delay, rate) => inputs.repeat(delay, rate),
                 Want::Rescale(n) => {
                     screen.set_scale(n);

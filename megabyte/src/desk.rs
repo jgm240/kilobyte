@@ -9,6 +9,7 @@ use crate::more;
 use crate::pets::{self, On, Pet, World};
 use crate::visit;
 use crate::drives::{self, Drive};
+use crate::edit::Field;
 use crate::form::Form;
 use crate::glass::{Glass, Pane};
 use crate::guest::{without, Guest, Info, Plan, Spot};
@@ -101,6 +102,8 @@ enum Job {
     Valley(Canvas),
     /// A picture of the screen: its file, the same as bytes, a small one.
     Shot(Result<PathBuf, String>, Vec<u8>, Canvas),
+    /// What Quick settings asked for.
+    Quick(QuickNews),
 }
 
 /// What a click on the rail means.
@@ -208,6 +211,8 @@ enum Drag {
     Program { id: u32, button: u8 },
     Icon { i: usize, from: (i32, i32), started: bool },
     Volume,
+    /// The brightness in Quick settings.
+    Light,
 }
 
 /// What the desktop wants from whoever runs it (main.rs).
@@ -227,6 +232,8 @@ pub enum Want {
     Look(Shoot),
     /// Ctrl+V for the X program that has the keyboard.
     Paste,
+    /// The screen off (true) or on again: the darkest step of the brightness.
+    Dark(bool),
 }
 
 struct DeskIcon {
@@ -350,6 +357,8 @@ pub struct Desk {
     drives_next: Instant,
     /// Sticks that are being taken out: when they go, that is no news.
     let_go_of: Vec<String>,
+    /// The notch of a Mac's screen, where nothing should be put (empty: none).
+    notch: Rect,
     /// Somebody is dictating, or the words are being written down.
     speak: Option<Speak>,
     /// The brightness last set, and of the keyboard light: for small steps.
@@ -358,6 +367,13 @@ pub struct Desk {
     /// Changes to the light still to make (one program at a time).
     light_wish: Vec<(&'static str, i32)>,
     light_job: Option<std::process::Child>,
+    /// The brightness keys switched the screen off.
+    dark: bool,
+    /// Nobody used it for a while: the screen is off until somebody does.
+    asleep: bool,
+    /// A lighter or firmer click of the trackpad, waiting to be pressed.
+    click_trial: Option<Instant>,
+    quick: Quick,
 }
 
 fn clipboard_file() -> PathBuf {
@@ -454,12 +470,18 @@ impl Desk {
             drives_seen: false,
             drives_next: Instant::now(),
             let_go_of: vec![],
+            notch: Rect::default(),
             speak: None,
             light_at: None,
             keys_at: None,
             light_wish: vec![],
             light_job: None,
+            dark: false,
+            asleep: false,
+            click_trial: None,
+            quick: Quick::default(),
         };
+        d.find_notch();
         d.new_pets();
         d.make_wall();
         d.read_apps();
@@ -471,13 +493,15 @@ impl Desk {
         Rect::new(0, 0, self.size.0, self.size.1)
     }
     /// Where windows go: everything but the rail.
+    /// (Below a Mac's notch: windows are not put under it.)
     fn work(&self) -> Rect {
         let (w, h) = self.size;
+        let t = self.notch.bottom();
         match self.side {
-            Side::Left => Rect::new(RAIL, 0, w - RAIL, h),
-            Side::Right => Rect::new(0, 0, w - RAIL, h),
-            Side::Top => Rect::new(0, RAIL, w, h - RAIL),
-            Side::Bottom => Rect::new(0, 0, w, h - RAIL),
+            Side::Left => Rect::new(RAIL, t, w - RAIL, h - t),
+            Side::Right => Rect::new(0, t, w - RAIL, h - t),
+            Side::Top => Rect::new(0, t + RAIL, w, h - RAIL - t),
+            Side::Bottom => Rect::new(0, t, w, h - RAIL - t),
         }
     }
     fn rail_box(&self) -> Rect {
@@ -485,9 +509,20 @@ impl Desk {
         match self.side {
             Side::Left => Rect::new(0, 0, RAIL, h),
             Side::Right => Rect::new(w - RAIL, 0, RAIL, h),
-            Side::Top => Rect::new(0, 0, w, RAIL),
+            // (at the top, below a Mac's notch; at the sides it is beside it)
+            Side::Top => Rect::new(0, self.notch.bottom(), w, RAIL),
             Side::Bottom => Rect::new(0, h - RAIL, w, RAIL),
         }
+    }
+    /// Where a Mac's notch is, in the desktop's pixels, for this size.
+    fn find_notch(&mut self) {
+        let n = self.scale.max(1);
+        self.notch = mac_notch().map_or(Rect::default(), |(part, high)| {
+            // (a little room around it, so that nothing touches its edges)
+            let (w, h) = (((self.size.0 * n) as f32 * part) as i32 + 16, high + 4);
+            let (w, h) = ((w + n - 1) / n, (h + n - 1) / n);
+            Rect::new((self.size.0 - w) / 2, 0, w, h)
+        });
     }
     fn upright(&self) -> bool {
         matches!(self.side, Side::Left | Side::Right)
@@ -519,6 +554,8 @@ impl Desk {
     pub fn set_scale(&mut self, n: i32) {
         if self.scale != n {
             self.scale = n;
+            self.find_notch();
+            self.fit_windows();
             self.make_wall();
             self.hurt_all();
         }
@@ -528,6 +565,7 @@ impl Desk {
     pub fn resize(&mut self, w: i32, h: i32) {
         self.canvas = Canvas::new(w, h);
         self.size = (w, h);
+        self.find_notch();
         crate::xapp::set_most(w, h);
         self.pointer = (self.pointer.0.min(w - 1), self.pointer.1.min(h - 1));
         self.make_wall();
@@ -865,12 +903,30 @@ impl Desk {
         crate::gfx::set_shadows(self.set_on("shadows"));
         self.glass = Glass::wanted(&self.settings, &self.look);
         tones::listen(&self.settings);
+        crate::haptic::listen(&self.settings);
+        if self.settings.get("haptic_soft", "") != "" && crate::haptic::present() {
+            let _ = sys::quiet(&["sudo", "-n", &format!("{}/kb-root", LIB), "haptic", "softness", &self.settings.get("haptic_soft", "144")], &[]);
+        }
         self.light();
         if !self.on_x && self.gate.is_none() && crate::xapp::XApp::possible() {
             self.gate = Gate::open().ok();
         }
         if !self.settings.get("key_delay", "").is_empty() || !self.settings.get("key_rate", "").is_empty() {
             self.wants.push(Want::Repeat(self.setting("key_delay") as u32, self.setting("key_rate") as u32));
+        }
+    }
+
+    /// A new click of the trackpad stays only if the trackpad is still heard
+    /// being pressed (Mac trackpads leave clicking to the desktop then).
+    fn click_tick(&mut self) {
+        let Some(t) = self.click_trial else { return };
+        if crate::haptic::pressed_since(t) {
+            self.click_trial = None;
+            self.note("The new click stays", "Settings > Haptics changes it again.", 5);
+        } else if t.elapsed() > Duration::from_secs(15) {
+            self.click_trial = None;
+            self.change("haptic_click", "own");
+            self.note("The trackpad clicks by itself again", "It did not answer with the new click.", 8);
         }
     }
 
@@ -1342,8 +1398,9 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "quiet" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
+            "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
             "speak_lang" => {}
+            "quiet" => crate::haptic::listen(&self.settings),
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
                 tones::listen(&self.settings);
                 // (so that one hears what was chosen)
@@ -1398,6 +1455,24 @@ impl Desk {
                 self.icons.clear();
                 self.slow_next = Instant::now();
                 self.hurt_all();
+            }
+            "haptic_click" => {
+                crate::haptic::listen(&self.settings);
+                // (a lighter or firmer click: kept only when the trackpad is
+                // still heard pressed, see slowly)
+                self.click_trial = (v != "own").then(Instant::now);
+                if v != "own" {
+                    self.note("Press the trackpad once", "to keep this click. Otherwise its own comes back in 15 seconds.", 8);
+                }
+            }
+            "haptic_strength" | "haptic_rate" | "haptic_events" => crate::haptic::listen(&self.settings),
+            "haptic_soft" => {
+                let _ = sys::quiet(&["sudo", "-n", &format!("{}/kb-root", LIB), "haptic", "softness", v], &[]);
+                crate::haptic::fresh();
+                let _ = crate::haptic::play("tap, wait 120, tap");
+            }
+            "haptic_test" => {
+                let _ = crate::haptic::play("tap, wait 90, tap");
             }
             "scale" => self.wants.push(Want::Rescale(v.parse().unwrap_or(0))),
             "speed" => self.wants.push(Want::Speed(v.parse().unwrap_or(1))),
@@ -1706,7 +1781,8 @@ impl Desk {
     }
 
     fn idle(&mut self) {
-        if self.lock.is_some() || self.saver.is_some() {
+        self.screen_off();
+        if self.lock.is_some() || self.saver.is_some() || self.asleep {
             return;
         }
         let minutes: u64 = self.saver_setting("saver_minutes", "saver-minutes", "5").parse().unwrap_or(5);
@@ -2023,6 +2099,8 @@ impl Desk {
     }
 
     fn slowly(&mut self) {
+        self.quick_tick();
+        self.click_tick();
         while let Ok(j) = self.jobs.1.try_recv() {
             match j {
                 Job::Apps(mut v) => {
@@ -2081,6 +2159,7 @@ impl Desk {
                 Job::Drives(sign, v) => self.new_drives(sign, v),
                 Job::Opened(d, r) => self.drive_opened(d, r),
                 Job::Ejected(d, r) => self.drive_ejected(d, r),
+                Job::Quick(n) => self.quick_news(n),
             }
         }
         let now = Instant::now();
@@ -2167,6 +2246,14 @@ impl Desk {
             i => i,
         };
         self.last_input = Instant::now();
+        // (the screen went off by itself: anything brings it back, and is not
+        // given to anybody: one does not type into a screen one cannot see)
+        if std::mem::take(&mut self.asleep) {
+            if !self.dark {
+                self.wants.push(Want::Dark(false));
+            }
+            return self.hurt_all();
+        }
         if self.saver.is_some() {
             match i {
                 Input::Move(x, y) => {
@@ -2309,6 +2396,7 @@ impl Desk {
             }
             Some(Drag::Program { id, button }) => self.to_program(id, Mouse::Move, button, old),
             Some(Drag::Volume) => self.volume_at(x),
+            Some(Drag::Light) => self.light_at_x(x),
             Some(Drag::Icon { i, from, started }) => {
                 if started || (x - from.0).abs() + (y - from.1).abs() > 6 {
                     self.drag = Some(Drag::Icon { i, from, started: true });
@@ -2339,7 +2427,7 @@ impl Desk {
             self.hurt(match self.side {
                 Side::Left => Rect::new(0, 0, RAIL + 350, b.h),
                 Side::Right => Rect::new(b.x - 350, 0, RAIL + 350, b.h),
-                Side::Top => Rect::new(0, 0, b.w, RAIL + 60),
+                Side::Top => Rect::new(0, b.y, b.w, RAIL + 60),
                 Side::Bottom => Rect::new(0, b.y - 60, b.w, RAIL + 60),
             });
         }
@@ -2490,7 +2578,7 @@ impl Desk {
         let (x, y) = self.pointer;
         match &mut self.pop {
             Some(Pop::Launcher(_)) => return self.launcher_scroll(n.signum()),
-            Some(Pop::Quick) => return self.volume_step(-n.signum() * 5),
+            Some(Pop::Quick) if self.quick.page == QPage::Main => return self.volume_step(-n.signum() * 5),
             Some(Pop::Calendar(m)) => {
                 *m += n.signum();
                 return self.hurt_pop();
@@ -2808,3 +2896,4 @@ include!("plugged.rs");
 include!("pops.rs");
 include!("snap.rs");
 include!("toprow.rs");
+include!("quick.rs");

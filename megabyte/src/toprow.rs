@@ -34,6 +34,41 @@ pub fn is_mac() -> bool {
     *MAC.get_or_init(|| Path::new("/etc/kilobyte/apple").exists())
 }
 
+/// The notch at the top of a Mac's screen, when the kernel shows those rows
+/// (appledrm.show_notch=1; otherwise they are not part of the screen at all):
+/// its width as a part of the screen's, and its height in the screen's pixels.
+fn mac_notch() -> Option<(f32, i32)> {
+    static N: std::sync::OnceLock<Option<(f32, i32)>> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        let shown = std::fs::read_to_string("/sys/module/appledrm/parameters/show_notch").is_ok_and(|t| matches!(t.trim(), "Y" | "1"));
+        if !is_mac() || !shown {
+            return None;
+        }
+        // its height, as the device tree says it (the kernel hides as much)
+        let high = device_tree("/proc/device-tree", "apple,notch-height", 3)
+            .and_then(|b| Some(u32::from_be_bytes(b.get(..4)?.try_into().ok()?) as i32))
+            .filter(|h| (16..=200).contains(h))
+            .unwrap_or(64);
+        // and its width: measured in macOS on a MacBook Air (M2, 13 inch), 312
+        // of 2560 pixels; on the others it is a little more
+        let model = String::from_utf8_lossy(&std::fs::read("/proc/device-tree/compatible").unwrap_or_default()).into_owned();
+        Some((if model.contains("j413") { 312.0 / 2560.0 } else { 0.14 }, high))
+    })
+}
+fn device_tree(dir: &str, name: &str, deep: u32) -> Option<Vec<u8>> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        if e.file_name() == name {
+            return std::fs::read(e.path()).ok();
+        }
+        if deep > 0 && e.file_type().is_ok_and(|t| t.is_dir()) {
+            if let Some(v) = device_tree(&e.path().to_string_lossy(), name, deep - 1) {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
 /// Places for pictures of windows of these sizes, as large as they can be.
 fn arrange(sizes: &[(i32, i32)], a: Rect) -> Vec<(Rect, Rect)> {
     const EDGE: i32 = 14;
@@ -98,6 +133,32 @@ impl Desk {
         let _ = std::fs::create_dir_all(home().join(".cache"));
         let _ = sys::tied(&argv, &[], &[], &log);
     }
+    /// Nobody used it for "screen_off" minutes: lock it (if wanted) and
+    /// switch the screen off. Not while a film plays in a window here.
+    fn screen_off(&mut self) {
+        let minutes = self.setting("screen_off").max(0) as u64;
+        if minutes == 0 || self.asleep || self.last_input.elapsed() < Duration::from_secs(minutes * 60) {
+            return;
+        }
+        let film = self.windows.iter().any(|w| self.visible(w) && match &w.body {
+            Body::Term(t) => t.pix.is_some(),
+            Body::Native(n) => n.lively() && n.plays() == Some(true),
+        });
+        if film {
+            return;
+        }
+        if self.set_on("screen_off_lock") && self.lock.is_none() {
+            self.saver = None;
+            self.lock(None);
+        }
+        self.saver = None;
+        self.asleep = true;
+        // (dark already: the brightness keys did it, and it stays so)
+        if !self.dark {
+            self.wants.push(Want::Dark(true));
+        }
+    }
+
     /// A short message about something that was just done: the newest replaces the one before.
     fn tell(&mut self, title: &str, text: &str) {
         self.hurt(self.notes_rect());
@@ -106,11 +167,31 @@ impl Desk {
     }
 
     // --- light -------------------------------------------------------------------------------
+    /// The darkest step is off: the screen is switched off, as on a Mac, and
+    /// whatever plays goes on. Only "brighter" switches it on again (other keys
+    /// and the mouse go to the programs, as always).
     fn shine(&mut self, by: i32) {
+        if self.dark {
+            if by > 0 {
+                self.dark = false;
+                self.wants.push(Want::Dark(false));
+                self.light_at = Some((3, Instant::now()));
+                self.wish_light("light", 3);
+                self.tell("Brightness", "3%");
+            }
+            return;
+        }
         let Some(now) = self.light_at.filter(|l| l.1.elapsed() < Duration::from_secs(3)).map(|l| l.0).or_else(tune::light) else { return };
         // (small steps where it is dark: there one sees them)
         let step = if now + by.min(0) < 15 { 3 } else { 6 };
-        let to = (now + by * step).clamp(3, 100);
+        let to = (now + by * step).clamp(0, 100);
+        if by < 0 && to < 3 {
+            self.dark = true;
+            self.light_at = Some((0, Instant::now()));
+            self.wish_light("light", 0);
+            self.wants.push(Want::Dark(true));
+            return;
+        }
         self.light_at = Some((to, Instant::now()));
         self.wish_light("light", to);
         self.tell("Brightness", &format!("{}%", to));

@@ -42,11 +42,20 @@ API="https://api.github.com/repos/$REPO"
 
 installed() { cat "$SHARE/commit" 2>/dev/null || echo unknown; }
 
+# No time limit: lines can be slow. Only a connection that stands still for a
+# minute is given up (and asked again, three times).
+ask() { curl -fsS --connect-timeout 20 --speed-limit 1 --speed-time 60 --retry 3 --retry-delay 2 "$@"; }
+
+# How far an update is, for the progress bar of Settings > Updates:
+# "PERCENT WORDS" in a file anybody may read.
+PROGRESS=/run/kilobyte-update.progress
+progress() { [ "$(id -u)" -ne 0 ] || printf '%s %s\n' "$1" "$2" > "$PROGRESS" 2>/dev/null || true; }
+
 latest() {
-    curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "$API/commits/$BRANCH" && return 0
+    ask -H 'Accept: application/vnd.github.sha' "$API/commits/$BRANCH" && return 0
     # (22: GitHub answers, but there are no test versions just now: the usual ones)
     [ $? -eq 22 ] && [ -n "${USUAL:-}" ] || return 1
-    curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "$API/commits/$USUAL"
+    ask -H 'Accept: application/vnd.github.sha' "$API/commits/$USUAL"
 }
 
 # Which Megabyte updates bring: normal or test. The new one comes with the next
@@ -75,12 +84,12 @@ cmd_changes() {
     local old new
     read -r old new < <(cmd_check)
     if [[ $old =~ ^[0-9a-f]{40}$ ]]; then
-        curl -fsS --max-time 20 "$API/compare/$old...$new" |
+        ask "$API/compare/$old...$new" |
             python3 -c 'import json, sys
 for c in reversed(json.load(sys.stdin).get("commits", [])):
     print(c["commit"]["message"].splitlines()[0])'
     else
-        curl -fsS --max-time 20 "$API/commits?sha=$BRANCH&per_page=15" |
+        ask "$API/commits?sha=$BRANCH&per_page=15" |
             python3 -c 'import json, sys
 for c in json.load(sys.stdin):
     print(c["commit"]["message"].splitlines()[0])'
@@ -88,10 +97,39 @@ for c in json.load(sys.stdin):
 }
 
 TMP=""
-cleanup() { [ -z "$TMP" ] || rm -rf "$TMP"; return 0; }
+cleanup() { [ -z "$TMP" ] || rm -rf "$TMP"; rm -f "$PROGRESS"; return 0; }
+
+# download URL FILE: however long it takes. One that stands still for two
+# minutes starts again (GitHub's archives cannot be resumed), 8 times at most.
+# The progress bar gets 2 to 55 percent; the size is told from the last time.
+download() {
+    local url=$1 to=$2 try pid got last size
+    size=$(cat /var/lib/kilobyte/download-size 2>/dev/null)
+    [[ ${size:-} =~ ^[0-9]+$ ]] && [ "$size" -gt 1000000 ] || size=10500000
+    for try in 1 2 3 4 5 6 7 8; do
+        rm -f "$to"
+        curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 120 -o "$to" "$url" &
+        pid=$!
+        while kill -0 "$pid" 2>/dev/null; do
+            got=$(stat -c %s "$to" 2>/dev/null || echo 0)
+            last=$((got * 53 / size)); [ "$last" -le 52 ] || last=52
+            progress $((2 + last)) "Downloading: $((got / 100000 / 10)).$((got / 100000 % 10)) of about $((size / 1000000)) MB"
+            sleep 1
+        done
+        if wait "$pid"; then
+            mkdir -p /var/lib/kilobyte && stat -c %s "$to" > /var/lib/kilobyte/download-size 2>/dev/null
+            return 0
+        fi
+        echo "The download broke off; trying again ($try of 8) ..."
+        progress 2 "The download broke off; trying again ($try of 8)"
+        sleep $((try * 3))
+    done
+    return 1
+}
 
 # Package names in the given package list files, one per line.
-package_list() { sed 's/#.*//' "$@" 2>/dev/null | xargs -n 1 | sort -u; }
+# (a list that is not there is empty; it must not stop the update)
+package_list() { { cat "$@" 2>/dev/null || true; } | sed 's/#.*//' | xargs -n 1 | sort -u; }
 
 cmd_apply() {
     local sha=${1:-} src
@@ -104,14 +142,19 @@ cmd_apply() {
     TMP=$(mktemp -d /tmp/kb-update.XXXXXX)
     trap cleanup EXIT
     echo "Downloading $NAME ${sha:0:7} from github.com/$REPO ..."
-    curl -fsSL --max-time 300 "https://codeload.github.com/$REPO/tar.gz/$sha" | tar -xz -C "$TMP"
+    download "https://codeload.github.com/$REPO/tar.gz/$sha" "$TMP/new.tar.gz" || { echo "kb-update: the download did not succeed" >&2; exit 1; }
+    progress 55 "Unpacking"
+    tar -xzf "$TMP/new.tar.gz" -C "$TMP" || { echo "kb-update: the download is damaged" >&2; exit 1; }
+    rm -f "$TMP/new.tar.gz"
     src=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n 1)/rootfs
     [ -x "$src/usr/bin/kilobyte" ] || [ -f "$src/usr/bin/kilobyte" ] || { echo "kb-update: download is not a Kilobyte tree" >&2; exit 1; }
 
     echo "Checking the new files ..."
+    progress 58 "Checking the new files"
     # Every program is checked in its own language before anything is installed.
     for f in "$src/usr/bin/kilobyte" "$src"/usr/sbin/kilobyte-* "$src"/usr/lib/kilobyte/*.sh \
-             "$src"/usr/lib/kilobyte/apps/* "$src"/usr/lib/kilobyte/kb-* "$src"/usr/lib/kilobyte/py/*.py; do
+             "$src"/usr/lib/kilobyte/apps/* "$src"/usr/lib/kilobyte/kb-* "$src"/usr/lib/kilobyte/py/*.py \
+             "$src"/usr/lib/kilobyte/quick "$src"/usr/lib/kilobyte/m1n1-logo; do
         [ -f "$f" ] || continue
         case "$f $(head -n 1 "$f")" in
             *.py\ * | *python*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], "rb").read())' "$f" ;;
@@ -247,6 +290,7 @@ install_tree() {
     [ "$variant" != megabyte ] || fetch_desktop "$src" || exit 1
 
     echo "Installing ..."
+    progress 62 "Installing the new files"
     save_previous
     # Kilobyte's own directories are swapped in as a whole.
     for d in usr/lib/kilobyte usr/share/kilobyte; do
@@ -260,6 +304,7 @@ install_tree() {
     chmod 755 /usr/lib/kilobyte/kb-* /usr/lib/kilobyte/wifi-up /usr/lib/kilobyte/post \
         /usr/lib/kilobyte/resize-root /usr/lib/kilobyte/apps/*
     [ -f /usr/lib/kilobyte/bootlogo ] && chmod 755 /usr/lib/kilobyte/bootlogo
+    for f in quick m1n1-logo; do [ ! -f "/usr/lib/kilobyte/$f" ] || chmod 755 "/usr/lib/kilobyte/$f"; done
     [ -f /usr/lib/kilobyte/boot-style ] && chmod 755 /usr/lib/kilobyte/boot-style
     install -m 755 "$src/usr/bin/kilobyte" /usr/bin/kilobyte
     [ ! -f /usr/bin/megabyte.new ] || mv /usr/bin/megabyte.new /usr/bin/megabyte
@@ -315,6 +360,19 @@ install_tree() {
     # until now only new images had.
     if [ -e /etc/kilobyte/apple ] && [ -d "$src/../image/apple" ]; then
         tar -C "$src/../image/apple" --owner=0 --group=0 -cf - . | tar -C / -xf -
+        # When they change: the boot menu (the whole screen, see grub.d), and
+        # the m1n1 in the boot partition (Megabyte's logo while the Mac starts,
+        # not Debian's after it: see m1n1-logo).
+        local had now
+        had=$(cat /var/lib/kilobyte/apple-boot 2>/dev/null || true)
+        now=$(cat "$src/../image/apple/etc/default/grub.d/"* "$src/../image/apple/etc/default/update-m1n1" "$src/usr/lib/kilobyte/m1n1-logo" 2>/dev/null | sha256sum | cut -c1-16)
+        if [ "$had" != "$now" ]; then
+            echo "Updating how the Mac starts ..."
+            command -v update-grub >/dev/null && { update-grub >/dev/null 2>&1 || echo "(update-grub did not work)"; }
+            if command -v update-m1n1 >/dev/null; then
+                if update-m1n1 >/dev/null 2>&1; then mkdir -p /var/lib/kilobyte && echo "$now" > /var/lib/kilobyte/apple-boot; else echo "(update-m1n1 did not work)"; fi
+            fi
+        fi
     fi
     cp -a "$src/etc/skel/." /etc/skel/ 2>/dev/null || true
     chown -R root:root /etc/skel
@@ -351,13 +409,18 @@ install_tree() {
     dpkg-query -W -f '${Status}' openssh-server 2>/dev/null | grep -q 'ok installed' && had_ssh=1
     if [ ${#missing[@]} -gt 0 ]; then
         echo "New programs: ${missing[*]}"
+        progress 70 "Installing new programs: ${missing[*]}"
         export DEBIAN_FRONTEND=noninteractive
         # 32-bit packages on a 64-bit PC (Wine for 32-bit Windows programs).
         if printf '%s\n' "${missing[@]}" | grep -q ':i386$' && ! dpkg --print-foreign-architectures | grep -qx i386; then
             dpkg --add-architecture i386
         fi
         apt-get update -qq || true
-        if ! apt-get install -y -q --no-install-recommends "${missing[@]}"; then
+        # (apt says how far it is: 70 to 90 percent of the bar)
+        if ! apt-get install -y -q --no-install-recommends -o APT::Status-Fd=3 "${missing[@]}" 3> >(
+                while IFS=: read -r kind _ pct text; do
+                    case $kind in (dlstatus | pmstatus) progress $((70 + ${pct%%.*} * 20 / 100)) "$text" ;; esac
+                done); then
             # Install one by one so one unavailable package does not block the rest.
             for p in "${missing[@]}"; do
                 apt-get install -y -q --no-install-recommends "$p" || failed+=("$p")
@@ -390,7 +453,7 @@ install_tree() {
     if [ ! -x /usr/local/bin/yt-dlp ] && command -v python3 >/dev/null; then
         echo "Downloading yt-dlp ..."
         mkdir -p /usr/local/bin
-        if curl -fsSL --max-time 300 -o /usr/local/bin/yt-dlp.new \
+        if curl -fsSL --connect-timeout 30 --speed-limit 1 --speed-time 120 --retry 3 -o /usr/local/bin/yt-dlp.new \
                 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp; then
             chmod 755 /usr/local/bin/yt-dlp.new && mv /usr/local/bin/yt-dlp.new /usr/local/bin/yt-dlp
         else
@@ -419,6 +482,7 @@ install_tree() {
     fi
     if [ -n "$initramfs_changed" ] && [ ! -d /run/live/medium ]; then
         echo "Updating the start-up files ..."
+        progress 92 "Updating the start-up files"
         update-initramfs -u -k all >/dev/null 2>&1 || true
     fi
     # New mouse settings. Only then: restarting the mouse service ends the
@@ -431,6 +495,7 @@ install_tree() {
     done
 
     echo
+    progress 100 "Done"
     echo "$NAME is up to date (${sha:0:7})."
     [ "$variant" != megabyte ] || echo "Log out and in again (Programs > Log out) to use the new desktop."
     [ -d /run/live/medium ] && echo "This is the live system: the update lasts until it is restarted."

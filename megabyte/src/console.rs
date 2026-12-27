@@ -131,6 +131,19 @@ impl Screen {
         Ok(Screen { map: Target::Map(map), _fd: Some(fd), xres: v[0] as i32, yres: v[1] as i32, start, stride, bpp, swapped: v[8] == 0, scale: 1, row: vec![], wall: None, warm: 0, card: None })
     }
 
+    /// Switch the screen off (true) or on again; what is drawn meanwhile is
+    /// there when it comes back.
+    pub fn dark(&mut self, on: bool) {
+        let Some(fd) = self._fd.as_ref().map(|f| f.as_raw_fd()) else { return };
+        match &self.card {
+            Some(card) => card.power(fd, !on),
+            // (4: FB_BLANK_POWERDOWN, 0: on)
+            None => {
+                let _ = sys::ioctl_int(fd, FBIOBLANK, if on { 4 } else { 0 });
+            }
+        }
+    }
+
     /// Not a real one: `changed` gives what was drawn.
     pub fn memory(w: i32, h: i32, bpp: usize) -> Screen {
         let bpp = if bpp == 16 { 16 } else { 32 };
@@ -358,6 +371,8 @@ struct Device {
     range: [(i32, i32); 2],
     pad: Pad,
     wheel_fine: bool,
+    /// Its name in /dev/input.
+    node: String,
 }
 
 pub struct Inputs {
@@ -449,6 +464,8 @@ impl Inputs {
         for d in self.devices.values().filter(|d| d.points) {
             let _ = sys::ioctl_int(d.fd.as_raw_fd(), EVIOCGRAB, on as i32);
         }
+        // (on another console the trackpad clicks by itself)
+        crate::haptic::shown(on);
         self.mods = 0;
     }
 
@@ -490,6 +507,10 @@ impl Inputs {
                     }
                     self.moved(&mut dx, &mut dy, out);
                     let mut b = [1, 3, 2][(code - BTN_LEFT) as usize];
+                    // (a Mac's trackpad: the desktop may click for it, see haptic.rs)
+                    if d.kind == Kind::Pad && code == BTN_LEFT {
+                        crate::haptic::pressed(&d.node, v == 1);
+                    }
                     // Touchpads that are one big button: two fingers mean the right one.
                     if d.kind == Kind::Pad && b == 1 {
                         if v == 1 && d.pad.fingers >= 2 {
@@ -651,7 +672,8 @@ impl Device {
         if points {
             let _ = sys::ioctl_int(f, EVIOCGRAB, 1);
         }
-        Some(Device { fd, kind, points, range, pad: Pad::default(), wheel_fine: keys(BTN_LEFT) })
+        let node = path.rsplit('/').next().unwrap_or(path).to_string();
+        Some(Device { fd, kind, points, range, pad: Pad::default(), wheel_fine: keys(BTN_LEFT), node })
     }
 
     /// Fingers put down or lifted: taps are clicks.
@@ -724,7 +746,7 @@ mod tests {
     }
 
     fn dev(kind: Kind) -> Device {
-        Device { fd: sys::open_ro("/dev/null").unwrap(), kind, points: true, range: [(0, 1000), (0, 1000)], pad: Pad::default(), wheel_fine: true }
+        Device { fd: sys::open_ro("/dev/null").unwrap(), kind, points: true, range: [(0, 1000), (0, 1000)], pad: Pad::default(), wheel_fine: true, node: "test".into() }
     }
 
     fn feed(i: &mut Inputs, d: &mut Device, es: &[(u16, u16, i32)]) -> Vec<Input> {

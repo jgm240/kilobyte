@@ -67,9 +67,10 @@ case "${1:-} ${2:-}" in
     "sounds on")  rm -f /etc/kilobyte/sounds-off ;;
     "sounds off") mkdir -p /etc/kilobyte; : > /etc/kilobyte/sounds-off ;;
     light\ [0-9]*)
-        # the brightness of a laptop's screen, in percent (never quite dark)
+        # the brightness of a laptop's screen, in percent (0: as dark as it
+        # goes; the desktop switches the screen off itself then)
         n=$(printf '%s' "$2" | tr -cd 0-9)
-        [ "${n:-0}" -ge 3 ] && [ "$n" -le 100 ] || exit 2
+        [ -n "$n" ] && [ "$n" -le 100 ] || exit 2
         for d in /sys/class/backlight/*; do
             [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
         done ;;
@@ -80,6 +81,14 @@ case "${1:-} ${2:-}" in
         for d in /sys/class/leds/*kbd_backlight; do
             [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
         done ;;
+    "haptic softness")
+        # how the motor of a Mac's trackpad rounds each knock off (0-255,
+        # Asahi's hid-apple-actuator; it reads it for every wave it loads)
+        n=$(printf '%s' "${3:-}" | tr -cd 0-9)
+        [ -n "$n" ] && [ "$n" -le 255 ] || exit 2
+        f=/sys/module/hid_apple_actuator/parameters/softness
+        [ -w "$f" ] || exit 1
+        echo "$n" > "$f" ;;
     "boot animation" | "boot text") /usr/lib/kilobyte/boot-style set "$2" ;;
     "post on")    rm -f /etc/kilobyte/post-off ;;
     "post off")   mkdir -p /etc/kilobyte; : > /etc/kilobyte/post-off ;;
@@ -326,7 +335,7 @@ case "${1:-} ${2:-}" in
     "power reboot")   systemctl reboot ;;
     "power poweroff") systemctl poweroff ;;
     *) echo "usage: kb-root wifi on|off | power reboot|poweroff | ytdlp update | kilobyte update COMMIT" >&2
-       echo "       autologin on|off | sounds on|off | post on|off | boot animation|text | light|keylight PCT | usb mount|eject DEV | usb format DISK fat32|exfat LABEL" >&2
+       echo "       autologin on|off | sounds on|off | post on|off | boot animation|text | light|keylight PCT | haptic softness 0-255 | usb mount|eject DEV | usb format DISK fat32|exfat LABEL" >&2
        echo "       speech on|off | speech voice LANG | speech rate 0-9 | braille on|off | access boot" >&2
        echo "       bbs setup|on|off|restart|who|log|update | bbs passwd [USER] | bbs op COMMAND..." >&2
        echo "       fan auto|quiet|normal|cool|full|10-100 | fan detect | fan lax | fan thinkpad | fan gpio PIN TEMP | fan gpio off" >&2

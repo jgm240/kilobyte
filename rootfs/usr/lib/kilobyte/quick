@@ -1,0 +1,138 @@
+#!/bin/bash
+# quick: what the Quick settings of Megabyte's desktop show and do
+# (megabyte/src/quick.rs runs this in the background). Lines with tabs.
+#
+#   quick wifi            "state ON|OFF|NONE SSID", then "net DBM SECURED KNOWN NOW SSID"
+#   quick wifi-scan       look for networks again (they come with the next "wifi")
+#   quick wifi-join SSID  join it; a password, if it needs one, on standard input
+#   quick wifi-power on|off
+#   quick bt              "state ON|OFF|NONE", then "dev NOW AUDIO MAC NAME"
+#   quick bt-power on|off
+#   quick bt-connect MAC  (headphones get the sound at once)
+#   quick bt-disconnect MAC
+#   quick output          where the sound goes now
+#
+# What did not work is said as "fail WHY" (one line), what did as "ok ...".
+. /usr/lib/kilobyte/lib.sh > /dev/null 2>&1
+ROOT="sudo -n /usr/lib/kilobyte/kb-root"
+T=$'\t'
+
+wifi_iface() {
+    local d
+    for d in /sys/class/net/*/wireless; do
+        [ -d "$d" ] && { basename "$(dirname "$d")"; return 0; }
+    done
+    return 1
+}
+wcli() { wpa_cli -i "$IF" "$@" 2>/dev/null; }
+
+wifi() {
+    if ! IF=$(wifi_iface); then echo "state${T}NONE${T}"; return; fi
+    if [ -e /etc/kilobyte/wifi-off ]; then echo "state${T}OFF${T}"; return; fi
+    local st now known bssid freq sig flags ssid seen=$'\n' n=0 secured
+    st=$(wcli status)
+    now=$(sed -n 's/^ssid=//p' <<< "$st")
+    grep -q '^wpa_state=COMPLETED' <<< "$st" || now=""
+    echo "state${T}ON${T}$now"
+    known=$(wcli list_networks | tail -n +2 | cut -f 2)
+    # (strongest first, each name once)
+    while IFS=$'\t' read -r bssid freq sig flags ssid; do
+        [ -n "$ssid" ] || continue
+        case $seen in *$'\n'"$ssid"$'\n'*) continue ;; esac
+        seen+="$ssid"$'\n'
+        case $flags in *WPA* | *RSN* | *SAE* | *WEP*) secured=1 ;; *) secured=0 ;; esac
+        echo "net${T}$sig${T}$secured${T}$(grep -qxF -- "$ssid" <<< "$known" && echo 1 || echo 0)${T}$([ "$ssid" = "$now" ] && echo 1 || echo 0)${T}$ssid"
+        n=$((n + 1)); [ $n -lt 20 ] || break
+    done < <(wcli scan_results | tail -n +2 | sort -t$'\t' -k3,3 -nr)
+}
+
+wifi_join() {
+    local ssid=$1 pw="" id hex flags new="" st n
+    IF=$(wifi_iface) || { echo "fail${T}No Wi-Fi adapter"; return; }
+    IFS= read -r pw || true
+    id=$(wcli list_networks | tail -n +2 | awk -F'\t' -v s="$ssid" '$2 == s { print $1; exit }')
+    if [ -z "$id" ] || [ -n "$pw" ]; then
+        [ -z "$id" ] || wcli remove_network "$id" > /dev/null
+        flags=$(wcli scan_results | awk -F'\t' -v s="$ssid" '$5 == s { print $4; exit }')
+        id=$(wcli add_network | tail -n 1)
+        new=1
+        hex=$(printf '%s' "$ssid" | od -An -tx1 | tr -d ' \n')
+        wcli set_network "$id" ssid "$hex" > /dev/null
+        if [ -z "$pw" ]; then
+            case $flags in *WPA* | *RSN* | *SAE* | *WEP*) wcli remove_network "$id" > /dev/null; echo "fail${T}password"; return ;; esac
+            wcli set_network "$id" key_mgmt NONE > /dev/null
+        else
+            wcli set_network "$id" psk "\"$pw\"" > /dev/null
+            wcli set_network "$id" key_mgmt "WPA-PSK WPA-PSK-SHA256 SAE" > /dev/null
+            wcli set_network "$id" ieee80211w 1 > /dev/null
+        fi
+        wcli set_network "$id" scan_ssid 1 > /dev/null
+        wcli enable_network "$id" > /dev/null
+    fi
+    wcli select_network "$id" > /dev/null
+    for n in $(seq 25); do
+        st=$(wcli status)
+        if grep -q '^wpa_state=COMPLETED' <<< "$st" && grep -q '^ip_address=' <<< "$st"; then
+            wcli save_config > /dev/null
+            echo "ok${T}$ssid"
+            return
+        fi
+        sleep 1
+    done
+    # (a new one that did not work is not kept: next time it asks again)
+    [ -z "$new" ] || { wcli remove_network "$id" > /dev/null; wcli save_config > /dev/null; }
+    echo "fail${T}$([ -n "$new" ] && [ -n "$pw" ] && echo "Wrong password?" || echo "No connection")"
+}
+
+bt() { bluetoothctl "$@" 2> /dev/null; }
+bluetooth() {
+    local mac name info
+    if ! bt show | grep -q Controller; then echo "state${T}NONE"; return; fi
+    bt show | grep -q 'Powered: yes' && echo "state${T}ON" || { echo "state${T}OFF"; return; }
+    while read -r _ mac name; do
+        info=$(bt info "$mac")
+        echo "dev${T}$(grep -q 'Connected: yes' <<< "$info" && echo 1 || echo 0)${T}$(grep -qi '0000110b-0000-1000-8000-00805f9b34fb' <<< "$info" && echo 1 || echo 0)${T}$mac${T}$name"
+    done < <(bt devices Paired)
+}
+
+output() {
+    local mac
+    if kb_pipewire; then
+        wpctl inspect @DEFAULT_AUDIO_SINK@ 2> /dev/null | sed -n 's/.*node.description = "\(.*\)"/\1/p' | head -n 1
+    elif kb_asoundrc; then
+        mac=$(sed -n 's/^defaults.bluealsa.device "\(.*\)"/\1/p' "$HOME/.asoundrc")
+        bt info "$mac" | sed -n 's/.*Name: //p' | head -n 1
+    else
+        echo "This computer"
+    fi
+}
+
+case ${1:-} in
+    wifi) wifi ;;
+    wifi-scan) IF=$(wifi_iface) && wcli scan > /dev/null ;;
+    wifi-join) [ -n "${2:-}" ] && wifi_join "$2" ;;
+    wifi-power)
+        case ${2:-} in on) $ROOT wifi on ;; off) $ROOT wifi off ;; esac ;;
+    bt) bluetooth ;;
+    bt-power)
+        case ${2:-} in
+            on) $ROOT bluetooth on > /dev/null 2>&1; bt power on > /dev/null ;;
+            off) bt power off > /dev/null ;;
+        esac ;;
+    bt-connect)
+        [[ ${2:-} =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] || exit 2
+        bt info "$2" | grep -q 'Connected: yes' || timeout 20 bluetoothctl connect "$2" > /dev/null 2>&1
+        if ! bt info "$2" | grep -q 'Connected: yes'; then echo "fail${T}It does not answer"; exit 0; fi
+        if bt info "$2" | grep -qi '0000110b-0000-1000-8000-00805f9b34fb'; then
+            kb_sound_to "$2" && echo "ok${T}sound" || echo "ok${T}nosound"
+        else
+            echo "ok${T}"
+        fi ;;
+    bt-disconnect)
+        [[ ${2:-} =~ ^([0-9A-F]{2}:){5}[0-9A-F]{2}$ ]] || exit 2
+        bt disconnect "$2" > /dev/null
+        kb_sound_follow
+        echo "ok${T}" ;;
+    output) output ;;
+    *) echo "usage: quick wifi | wifi-scan | wifi-join SSID | wifi-power on|off | bt | bt-power on|off | bt-connect MAC | bt-disconnect MAC | output" >&2; exit 2 ;;
+esac

@@ -137,7 +137,7 @@ impl Desk {
             v.push((Rect::new(x, h - 122, RAIL - 2, 32), Hit::Status));
             v.push((Rect::new(x, h - 88, RAIL - 2, 88), Hit::Clock));
         } else {
-            let (y, w) = (if self.side == Side::Bottom { b.y + 2 } else { 0 }, b.w);
+            let (y, w) = (if self.side == Side::Bottom { b.y + 2 } else { b.y }, b.w);
             v.push((Rect::new(0, y, 54, RAIL - 2), Hit::Programs));
             for (i, a) in self.rail_apps().into_iter().enumerate() {
                 v.push((Rect::new(60 + i as i32 * PIN, y, PIN, RAIL - 2), Hit::App(a)));
@@ -157,7 +157,7 @@ impl Desk {
         match hit {
             Hit::Programs => self.toggle_launcher(),
             Hit::Space(n) => self.go_space(n),
-            Hit::Status => self.show_pop(Pop::Quick),
+            Hit::Status => self.open_quick(),
             Hit::Clock => self.show_pop(Pop::Calendar(0)),
             Hit::App(a) => {
                 let runs: Vec<(u32, String)> = self.windows.iter().filter(|w| w.app == a).map(|w| (w.id, w.title.clone())).collect();
@@ -228,9 +228,6 @@ impl Desk {
         })
     }
 
-    fn quick_rect(&self) -> Rect {
-        self.beside(self.rail_place(&Hit::Status), 364, 334)
-    }
 
     fn rail_place(&self, what: &Hit) -> Rect {
         self.rail().into_iter().find(|(_, h)| h == what).map_or(Rect::default(), |(r, _)| r)
@@ -429,10 +426,6 @@ impl Desk {
         std::array::from_fn(|i| Rect::new(r.x + 12 + i as i32 * (w + 6), r.bottom() - 36, w, 26))
     }
 
-    fn quick_buttons(r: Rect) -> [(Rect, &'static str); 9] {
-        let w = (r.w - 24 - 12) / 3;
-        std::array::from_fn(|i| (Rect::new(r.x + 12 + i as i32 % 3 * (w + 6), r.bottom() - 168 + i as i32 / 3 * 34, w, 28), ["Mute", "Night light", "Dark", "Full resolution", "Do not disturb", "Screenshot", "Wi-Fi", "Looks", "Settings"][i]))
-    }
 
     fn pop_moved(&mut self, x: i32, y: i32) {
         if let Some(Pop::Windows(_)) = &self.pop {
@@ -540,30 +533,7 @@ impl Desk {
                     self.act(act);
                 }
             }
-            Some(Pop::Quick) => {
-                if let Some(i) = Desk::power_rects(r).iter().position(|q| q.contains(x, y)) {
-                    self.power_button(i);
-                } else if let Some((_, what)) = Desk::quick_buttons(r).into_iter().find(|(q, _)| q.contains(x, y)) {
-                    match what {
-                        "Mute" => self.volume("mute"),
-                        "Night light" => self.act(Do::Night),
-                        "Dark" => self.change("mode", if crate::look::is_dark(&self.look) { "light" } else { "dark" }),
-                        "Full resolution" => self.change("detail", if self.settings.get("detail", "pixels") == "fine" { "pixels" } else { "fine" }),
-                        "Do not disturb" => self.change("quiet", if self.set_on("quiet") { "0" } else { "1" }),
-                        "Screenshot" => {
-                            self.end_pop();
-                            self.act(Do::Shot);
-                        }
-                        _ => {
-                            self.end_pop();
-                            self.start(match what { "Looks" => "mb:looks", "Wi-Fi" => "Settings:Wi-Fi", _ => "mb:settings" });
-                        }
-                    }
-                } else if (r.y + 118..r.y + 154).contains(&y) {
-                    self.drag = Some(Drag::Volume);
-                    self.volume_at(x);
-                }
-            }
+            Some(Pop::Quick) => self.quick_pressed(x, y),
             Some(Pop::Calendar(m)) => {
                 if y < r.y + 36 {
                     *m = if x < r.x + 40 { *m - 1 } else if x > r.right() - 40 { *m + 1 } else { 0 };
@@ -594,6 +564,10 @@ impl Desk {
     }
 
     fn pop_key(&mut self, k: &Key) {
+        // (a password being typed, or a page of its own: Esc goes back there first)
+        if matches!(self.pop, Some(Pop::Quick)) && (self.quick.pass.is_some() || self.quick.page != QPage::Main) && self.quick_key(k) {
+            return;
+        }
         if k.sym == Sym::Esc {
             if let Some(Pop::Launcher(l)) = &mut self.pop {
                 if !l.query.is_empty() {
@@ -672,11 +646,9 @@ impl Desk {
                 }
                 self.hurt_pop();
             }
-            Some(Pop::Quick) => match k.sym {
-                Sym::Left => self.volume_step(-5),
-                Sym::Right => self.volume_step(5),
-                _ => {}
-            },
+            Some(Pop::Quick) => {
+                self.quick_key(k);
+            }
             _ => {}
         }
     }
@@ -1242,39 +1214,7 @@ impl Desk {
                     c.text_fit(q.x + 9, q.y + 4, q.w - 18, t, if on { l.on_accent } else { l.text });
                 }
             }
-            Some(Pop::Quick) => {
-                let [net, bat, up, vol, _] = &self.status;
-                let plugged = drives::now().iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(", ");
-                let say = |s: &str, or: &str| if s.is_empty() { or.to_string() } else { s.to_string() };
-                let mut y = r.y + 12;
-                for (name, v) in [("Network", say(net, "Not connected")), ("Battery", say(bat.trim_end_matches('+'), "None") + if bat.ends_with('+') { ", charging" } else { "" }), ("Plugged in", say(&plugged, "Nothing"))] {
-                    c.text(r.x + 14, y, name, l.dim);
-                    c.text_fit(r.x + 104, y, r.w - 118, &v, l.text);
-                    y += 22;
-                }
-                let v = vol.parse::<i32>().ok();
-                c.text(r.x + 14, r.y + 98, "Volume", l.dim);
-                c.text(r.x + 104, r.y + 98, &if vol.is_empty() { "No sound card".into() } else { v.map_or("Mute".into(), |v| format!("{}%", v)) }, l.text);
-                meter(c, Rect::new(r.x + 12, r.y + 120, r.w - 24, 22), v.unwrap_or(0), 100, l);
-                if !up.is_empty() {
-                    c.text(r.right() - 14 - text_width("Update ready"), r.y + 98, "Update ready", l.accent);
-                }
-                for (q, t) in Desk::quick_buttons(r) {
-                    let on = match t {
-                        "Night light" => self.warm > 0,
-                        "Mute" => !vol.is_empty() && v.is_none(),
-                        "Dark" => crate::look::is_dark(l),
-                        "Full resolution" => self.settings.get("detail", "pixels") == "fine",
-                        "Do not disturb" => self.set_on("quiet"),
-                        _ => false,
-                    };
-                    button(c, q, t, l, on);
-                }
-                c.fill(Rect::new(r.x + 12, r.bottom() - 56, r.w - 24, 1), mix(l.panel, l.dim, 80));
-                for (q, (t, _)) in Desk::power_rects(r).into_iter().zip(&POWER) {
-                    button(c, q, t, l, false);
-                }
-            }
+            Some(Pop::Quick) => self.draw_quick(c, r, l),
             Some(Pop::Calendar(m)) => {
                 let t = sys::now();
                 let n = (t.year + 1900) * 12 + t.month + m;
@@ -1549,6 +1489,140 @@ mod tests {
     }
 
     #[test]
+    fn quick_settings_have_wifi_and_bluetooth() {
+        let (mut d, _one) = desk(1024, 768);
+        // what the helper says, as the desktop reads it
+        let w = parse_wifi("state\tON\tHome\nnet\t-50\t1\t1\t1\tHome\nnet\t-71\t1\t0\t0\tCafe Ünal\nnet\t-80\t0\t0\t0\tFree\n");
+        assert_eq!((w.state.as_str(), w.now.as_str(), w.nets.len()), ("ON", "Home", 3));
+        assert!(w.nets[1].secured && !w.nets[1].known && w.nets[1].ssid == "Cafe Ünal" && bars(w.nets[1].dbm) == 2);
+        let b = parse_bt("state\tON\ndev\t0\t1\tF4:9D:8A:28:8D:6C\tPhones\ndev\t1\t0\tAA:BB:CC:DD:EE:FF\tMouse\n");
+        assert_eq!((b.devs[0].name.as_str(), b.devs[1].name.as_str()), ("Mouse", "Phones"));
+        d.open_quick();
+        d.quick.wifi = Some(w);
+        d.quick.bt = Some(b);
+        let r = d.pop_rect().unwrap();
+        d.compose();
+        // the arrow of the Wi-Fi tile opens its page; a network that wants a password asks for it
+        let [wt, _] = Desk::quick_tiles(r);
+        click(&mut d, wt.right() - 10, wt.y + 20, 1);
+        assert_eq!(d.quick.page, QPage::Wifi);
+        let r = d.pop_rect().unwrap();
+        d.compose();
+        let q = Desk::quick_list_at(r, 1, None);
+        click(&mut d, q.x + 50, q.y + 10, 1);
+        assert_eq!(d.quick.pass.as_ref().map(|p| p.0.as_str()), Some("Cafe Ünal"));
+        for k in ["s", "h", "o", "r", "t", "enter"] {
+            key(&mut d, k);
+        }
+        // (too short: it says so, and keeps what was typed)
+        assert!(d.quick.said.contains("8 characters") && d.quick.pass.as_ref().unwrap().1.get() == "short");
+        for k in ["1", "2", "3", "enter"] {
+            key(&mut d, k);
+        }
+        assert!(d.quick.pass.is_none() && d.quick.busy == "Joining Cafe Ünal");
+        // a password that is wrong comes back to the field
+        d.quick_news(QuickNews::Done("fail\tpassword".into()));
+        assert!(d.quick.pass.is_some() && d.quick.busy.is_empty());
+        // Esc: away from the field, then back to the first page, then closed
+        key(&mut d, "esc");
+        assert!(d.quick.pass.is_none() && d.quick.page == QPage::Wifi && d.pop.is_some());
+        key(&mut d, "esc");
+        assert!(d.quick.page == QPage::Main && d.pop.is_some());
+        // Bluetooth: a click on a device connects it
+        let [_, bt] = Desk::quick_tiles(d.pop_rect().unwrap());
+        click(&mut d, bt.right() - 10, bt.y + 20, 1);
+        assert_eq!(d.quick.page, QPage::Bt);
+        d.compose();
+        let q = Desk::quick_list_at(d.pop_rect().unwrap(), 1, None);
+        click(&mut d, q.x + 50, q.y + 10, 1);
+        assert_eq!(d.quick.busy, "Connecting Phones");
+        d.quick_news(QuickNews::Done("ok\tsound".into()));
+        assert!(d.quick.said.contains("sound goes there"));
+        key(&mut d, "esc");
+        key(&mut d, "esc");
+        assert!(d.pop.is_none());
+    }
+
+    #[test]
+    fn the_screen_goes_off_and_locks() {
+        let (mut d, _one) = desk(900, 700);
+        let dark = |d: &mut Desk| std::mem::take(&mut d.wants).into_iter().filter_map(|w| match w { Want::Dark(on) => Some(on), _ => None }).collect::<Vec<_>>();
+        let ago = |m: u64| Instant::now().checked_sub(Duration::from_secs(m * 60 + 5)).unwrap();
+        // never: nothing happens
+        d.change("screen_off", "0");
+        d.last_input = ago(90);
+        d.idle();
+        assert!(!d.asleep && d.lock.is_none() && dark(&mut d).is_empty());
+        // after 2 minutes: locked and off
+        d.change("screen_off", "2");
+        d.last_input = ago(1);
+        d.idle();
+        assert!(!d.asleep);
+        d.last_input = ago(2);
+        d.idle();
+        assert!(d.asleep && d.lock.is_some() && dark(&mut d) == [true]);
+        // a key brings it back, to the lock screen, and is not typed there
+        key(&mut d, "x");
+        assert!(!d.asleep && d.lock.is_some() && dark(&mut d) == [false]);
+        assert!(!d.lock.as_ref().unwrap().dump().contains('x'));
+        // without locking
+        d.lock = None;
+        d.change("screen_off_lock", "0");
+        d.last_input = ago(2);
+        d.idle();
+        assert!(d.asleep && d.lock.is_none());
+        d.settings.unset("screen_off");
+        d.settings.unset("screen_off_lock");
+    }
+
+    #[test]
+    fn the_darkest_brightness_is_off() {
+        let (mut d, _one) = desk(900, 700);
+        let dark = |d: &mut Desk| std::mem::take(&mut d.wants).into_iter().filter_map(|w| match w { Want::Dark(on) => Some(on), _ => None }).collect::<Vec<_>>();
+        d.light_at = Some((6, Instant::now()));
+        d.extra_key(Extra::Dimmer, false);
+        assert_eq!((d.light_at.unwrap().0, d.dark, dark(&mut d)), (3, false, vec![]));
+        // one step more: off, and it stays off whatever else is pressed
+        d.extra_key(Extra::Dimmer, false);
+        assert!(d.dark && dark(&mut d) == [true]);
+        d.extra_key(Extra::Dimmer, true);
+        key(&mut d, "a");
+        assert!(d.dark && dark(&mut d).is_empty());
+        // brighter: on again, at the lowest light
+        d.extra_key(Extra::Brighter, false);
+        assert_eq!((d.light_at.unwrap().0, d.dark, dark(&mut d)), (3, false, vec![false]));
+        d.extra_key(Extra::Brighter, false);
+        assert_eq!(d.light_at.unwrap().0, 6);
+    }
+
+    #[test]
+    fn nothing_goes_under_a_notch() {
+        let (mut d, _one) = desk(1280, 832);
+        d.notch = Rect::new(560, 0, 160, 34);
+        for side in [Side::Left, Side::Right, Side::Bottom, Side::Top] {
+            d.side = side;
+            let w = d.work();
+            assert!(w.y >= 34 && w.bottom() <= 832, "{:?}: {:?}", side, w);
+            let b = d.rail_box();
+            assert!(!b.hits(d.notch) || matches!(side, Side::Left | Side::Right), "{:?}: {:?}", side, b);
+            // (the dock's own buttons, too)
+            assert!(d.rail().iter().all(|(r, _)| !r.hits(d.notch)), "{:?}", side);
+        }
+        // the side docks use the whole height
+        d.side = Side::Left;
+        assert_eq!((d.rail_box().y, d.rail_box().h), (0, 832));
+        // new and maximised windows are below it
+        d.open_native("mb:calc", None);
+        let id = d.focus.unwrap();
+        assert!(d.win(id).unwrap().rect.y >= 34);
+        d.maximise(id);
+        assert!(d.win(id).unwrap().rect.y >= 34);
+        // without a notch, nothing changes
+        d.notch = Rect::default();
+        assert_eq!(d.work(), Rect::new(RAIL, 0, 1280 - RAIL, 832));
+    }
+
+    #[test]
     fn what_was_copied_comes_back() {
         let (mut d, _one) = desk(900, 700);
         let v = Key { sym: Sym::Char('v'), mods: SUPER, repeat: false };
@@ -1672,7 +1746,7 @@ mod tests {
         assert!(!d.glass.on);
         d.open_native("mb:files", None);
         d.open_native("mb:calc", None);
-        d.note("Hello", "Something to read", 60);
+        d.note("Hello", "Something to read", 900);
         for w in &mut d.windows {
             w.rect = w.rect.shift(30, 20);
         }
@@ -1696,8 +1770,14 @@ mod tests {
             }
         }
         d.change("glass", "0");
+        d.hurt_all();
         d.compose();
-        assert!(d.canvas.px == solid);
+        // as before (the clock may have gone on: only a few letters of it may differ)
+        let diff: Vec<(i32, i32)> = (0..solid.len()).filter(|i| solid[*i] != d.canvas.px[*i]).map(|i| (i as i32 % 900, i as i32 / 900)).collect();
+        if let (Some(a), Some(b)) = (diff.iter().map(|p| p.0).min(), diff.iter().map(|p| p.0).max()) {
+            let (t, u) = (diff.iter().map(|p| p.1).min().unwrap(), diff.iter().map(|p| p.1).max().unwrap());
+            assert!(b - a < 60 && u - t < 20, "not as before: {}..{} x {}..{}", a, b, t, u);
+        }
         // the look for those who need contrast stays solid
         d.change("glass", "all");
         d.change("look", "contrast");
@@ -1889,9 +1969,9 @@ mod tests {
     fn light_dark_and_full_resolution_are_one_click() {
         let (mut d, _one) = desk(1024, 768);
         let press = |d: &mut Desk, what: &str| {
-            d.show_pop(Pop::Quick);
+            d.open_quick();
             let r = d.pop_rect().unwrap();
-            let (q, _) = Desk::quick_buttons(r).into_iter().find(|b| b.1 == what).unwrap();
+            let (q, _) = Desk::quick_toggles(r).into_iter().find(|b| b.1 == what).unwrap();
             assert!(text_width(what) < q.w - 6, "{}", what);
             click(d, q.x + 5, q.y + 5, 1);
             d.end_pop();

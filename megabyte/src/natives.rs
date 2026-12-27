@@ -212,6 +212,7 @@ mb:remote|internet|Remote Computer|Windows or another computer in a window (remo
 mb:convert|accessories|Converter|Metres to feet, cups to litres, Celsius to Fahrenheit|Cv|M
 mb:world|accessories|World Clock|What time is it for the people you know?|WC|M
 mb:cards|accessories|Flashcards|Learn words, or anything with question and answer|FC|M
+mb:haptics|accessories|Haptics|Taps and buzzes on a Mac's trackpad: feel them, make your own|Hp|M
 mb:piano|media|Piano|Play with the mouse or the keyboard; it teaches four songs|Pi|M
 mb:recorder|media|Recorder|Record your voice|Re|M
 mb:breathe|accessories|Breathe|A quiet minute|Br|S
@@ -352,6 +353,7 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:world" => Box::new(more::World::new()),
         "mb:cards" => Box::new(more::Cards::new()),
         "mb:piano" => Box::new(more::Piano::new()),
+        "mb:haptics" => Box::new(crate::buzz::Haptics::new(settings)),
         "mb:recorder" => Box::new(more::Recorder::new()),
         "mb:breathe" => Box::new(more::Breathe::new()),
         "mb:calm" => Box::new(crate::calm::Calm::new()),

@@ -67,6 +67,7 @@ pub fn words(id: &str) -> &'static str {
         "mb:world" => "time zone country abroad",
         "mb:cards" => "learn vocabulary study language school exam",
         "mb:piano" => "keyboard instrument song sound",
+        "mb:haptics" => "haptic haptics buzz vibrate vibration taptic force touch trackpad feel",
         "mb:recorder" => "microphone voice memo dictate audio",
         "mb:rewind" => "time machine versions old earlier restore undo history lost deleted",
         "mb:phone" => "mobile transfer photos pictures qr send receive share cable iphone android",
@@ -139,6 +140,7 @@ pub const TOPICS: &[Topic] = &[
     topic("Learn words with cards", "flashcards vocabulary study exam school language", "Flashcards shows the front of a card; think of the answer, turn it over, and say whether you knew it. What you did not know comes again soon.\n\nMake a pile of your own with \"New pile\".", &[("Open Flashcards", "mb:cards")]),
     topic("Record my voice", "microphone memo dictate audio sound", "Open the Recorder and click the red button; click again to stop. Your recordings are in Music, Recordings.\n\nIf nothing is heard, look in Sound whether the microphone is turned up.", &[("Open the Recorder", "mb:recorder"), ("Open Sound", "mb:sound")]),
     topic("Play the piano", "music instrument song keyboard notes", "Click the keys, or use the keyboard: A S D F G H J K are the white ones. Choose a song at the top and a dot shows which key comes next.", &[("Open the Piano", "mb:piano")]),
+    topic("Feel taps and buzzes on the trackpad", "haptics buzz vibrate force touch click strength trackpad", "On a Mac the trackpad can knock, tap and buzz. Settings > Haptics makes its click lighter or firmer, and lets you feel messages and mistakes. The program Haptics plays patterns; write your own like this: tap, wait 100, buzz 300 60, 3x[tap, wait 80].", &[("Open Haptics", "mb:haptics"), ("Settings", "Settings:Haptics")]),
     topic("Calm down for a minute", "breathe relax stress sleep meditation", "Breathe shows a ring that grows and shrinks. Breathe in while it grows and out while it gets smaller. \"Sleep\" has long breaths out, for the evening.", &[("Open Breathe", "mb:breathe")]),
     topic("Play games", "solitaire chess mines fun", "There are many under Games: Solitaire, Mines, Chess, Sudoku, Pairs, Bricks, Picture Puzzle and more. Get Programs has others.\n\nIn most of them N begins a new game.", &[("Solitaire", "mb:solitaire"), ("Get Programs", "mb:shop")]),
     topic("Draw a picture", "paint art colour pixel", "Pixel Paint draws with large pixels: choose a tool and a colour and draw. Your pictures are saved in the folder Pictures.\n\nFor photos, GIMP is in Get Programs; for children, Tux Paint.", &[("Open Pixel Paint", "mb:paint"), ("Get Programs", "mb:shop")]),
@@ -203,7 +205,7 @@ pub const CHAPTERS: &[(&str, &[&str])] = &[
     ("Writing and paper", &["Write a letter", "Print something", "Scan a letter", "Fill in a PDF or read one", "Open a file from Word or Excel", "Type letters that are not on my keyboard"]),
     ("Every day", &["Make a list of things to do", "Put a note on the desktop", "Keep a diary", "Remember appointments and birthdays", "See what the weather will be", "Read the news", "Know what time it is far away", "Turn cups into litres, or miles into kilometres", "Learn words with cards"]),
     ("Pictures, music and fun", &["Look at my photos", "Listen to music", "Listen to podcasts", "Watch a video", "Draw a picture", "Record my voice", "Play the piano", "Play games", "Make a game of my own", "Take a picture of the screen", "Calm down for a minute", "Sounds to relax or fall asleep by"]),
-    ("Make it yours", &["Change the colours and wallpaper", "Make windows and the dock see-through", "Switch between light and dark, or make the picture sharper", "Put my photo on the desktop", "Change my picture", "Have an animal on the desktop", "Let my pet visit somebody", "Have a wallpaper that follows the weather", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Other sounds, or none", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Change how the page scrolls", "Get more programs"]),
+    ("Make it yours", &["Change the colours and wallpaper", "Make windows and the dock see-through", "Switch between light and dark, or make the picture sharper", "Put my photo on the desktop", "Change my picture", "Have an animal on the desktop", "Let my pet visit somebody", "Have a wallpaper that follows the weather", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Other sounds, or none", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Feel taps and buzzes on the trackpad", "Change how the page scrolls", "Get more programs"]),
     ("The computer itself", &["Keep Megabyte up to date", "Try new versions early", "Use the desktop without an X server (noX), or with it again", "Use another desktop, such as Xfce or KDE", "Make games and 3D faster, or fix the picture", "Connect headphones, a mouse or a keyboard", "Share the computer with somebody", "Log in with my company or school account", "Change my password", "Save the battery", "Stop a program that hangs", "See what a program is doing", "Start afresh with the settings", "What is the Terminal?"]),
 ];
 
@@ -505,9 +507,9 @@ pub const LOOKS_PAGES: [(&str, &str, &str); 4] = [
 ];
 /// Parts of Settings: the name, the pages in it, its picture.
 const GROUPS: [(&str, &str, &str); 5] = [
-    ("Looks and sound", " Looks Glass Wallpaper Screen Saver Pet Desk Dock Night Light Sound Sounds Notes Access ", "mb:looks"),
+    ("Looks and sound", " Looks Glass Wallpaper Screen Saver Pet Desk Dock Night Light Off Sound Sounds Notes Access ", "mb:looks"),
     ("Connections", " Wi-Fi Bluetooth Network Printers Email Hotspot Remote ", "Settings:Wi-Fi"),
-    ("Mouse, keys and time", " Mouse Keyboard Keys Date Clock Tiles Plugged ", "Settings:Mouse"),
+    ("Mouse, keys and time", " Mouse Haptics Keyboard Keys Date Clock Tiles Plugged ", "Settings:Mouse"),
     ("People", " Face Users Password Login Parental Domain Session ", "Users"),
     ("This computer", "", "OpenX"),
 ];
@@ -538,7 +540,7 @@ impl Prefs {
             v.splice(0..0, own);
             v.push(Page { id: "Pet".into(), title: "Desktop pet".into(), help: "A cat, a dog, a penguin and others".into() });
             v.insert(0, Page { id: "Face".into(), title: "Your picture".into(), help: "Choose, draw, or use a photo".into() });
-            v.extend(TABS.iter().filter(|t| t.id != "Light" || light().is_some()).map(|t| Page { id: t.id.into(), title: t.title.into(), help: t.help.into() }));
+            v.extend(TABS.iter().filter(|t| (t.id != "Light" || light().is_some()) && (t.id != "Haptics" || crate::haptic::present())).map(|t| Page { id: t.id.into(), title: t.title.into(), help: t.help.into() }));
             let _ = tx.send(v);
         });
         Prefs { field: Field::default(), all: vec![], news: Some(rx), part: 0, spots: vec![], over: None, top: 0, high: 0, asks: vec![] }

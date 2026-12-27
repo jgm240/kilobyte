@@ -42,7 +42,7 @@ ok "erase the exFAT one"              'root_erase "$(p 2)" >/dev/null; [ "$(tabl
 ok "its space is free again"          'free_gaps "$disk" 2048 | grep -q "^104448 "'
 
 echo "== on a Mac, Apple's partitions are protected"
-touch /etc/kilobyte/apple
+mkdir -p /etc/kilobyte; touch /etc/kilobyte/apple
 # a partition that looks like macOS (Apple APFS type)
 sfdisk --delete "$disk" 1 >/dev/null 2>&1
 sfdisk "$disk" >/dev/null 2>&1 <<PART

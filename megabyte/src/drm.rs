@@ -182,6 +182,16 @@ impl Card {
         ioctl_ref(fd, nr::<Crtc>(0xa2), &mut c)
     }
 
+    /// The screen on, or off (its controller without a picture).
+    pub fn power(&self, fd: RawFd, on: bool) {
+        if on {
+            let _ = self.show(fd);
+        } else {
+            let mut c = Crtc { id: self.crtc, ..Default::default() };
+            let _ = ioctl_ref(fd, nr::<Crtc>(0xa2), &mut c);
+        }
+    }
+
     pub fn master(&self, fd: RawFd, on: bool) {
         let _ = ioctl_int(fd, if on { SET_MASTER } else { DROP_MASTER }, 0);
         if on {
