@@ -84,6 +84,20 @@ impl Desk {
             Extra::Before | Extra::Play | Extra::Next => self.media(e),
         }
     }
+    /// On a Mac the key with the moon (F6) is Do not disturb, and the kernel
+    /// calls it the sleep key: while the desktop runs, it is ours, so that the
+    /// computer does not go to sleep as well. (systemd-inhibit lets go when the
+    /// desktop ends; /etc/systemd/logind.conf.d/kilobyte-apple.conf does the
+    /// same from the next start on.)
+    fn hold_moon_key(&mut self) {
+        if !self.kilobyte || !is_mac() {
+            return;
+        }
+        let argv: Vec<String> = ["systemd-inhibit", "--what=handle-suspend-key", "--who=Megabyte", "--why=The moon key is Do not disturb", "--mode=block", "sleep", "infinity"].map(String::from).to_vec();
+        let log = home().join(".cache/megabyte-inhibit.log");
+        let _ = std::fs::create_dir_all(home().join(".cache"));
+        let _ = sys::tied(&argv, &[], &[], &log);
+    }
     /// A short message about something that was just done: the newest replaces the one before.
     fn tell(&mut self, title: &str, text: &str) {
         self.hurt(self.notes_rect());

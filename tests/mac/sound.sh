@@ -39,6 +39,13 @@ rm -f "$work/wpctl.log" "$HOME/.asoundrc"
 ok "sound to the headphones picks their PipeWire sink"  'run "kb_sound_to $MAC"; grep -qx 42 "$work/wpctl.log"'
 ok "sound back to the computer picks the local sink"    'run "kb_sound_to local"; tail -1 "$work/wpctl.log" | grep -qx 7'
 ok "PipeWire writes no .asoundrc"                        '[ ! -e "$HOME/.asoundrc" ]'
+# a BlueALSA setting from an older Megabyte would send all sound to nowhere
+printf 'defaults.bluealsa.device "%s"\npcm.!default bluealsa\nctl.!default bluealsa\n' "$MAC" > "$HOME/.asoundrc"
+cp "$HOME/.asoundrc" "$HOME/.asoundrc.away"
+ok "an old BlueALSA setting is cleared"                  'run kb_sound_follow; [ ! -e "$HOME/.asoundrc" ] && [ ! -e "$HOME/.asoundrc.away" ]'
+echo 'pcm.!default { type hw card 1 }' > "$HOME/.asoundrc"
+ok "but one written by hand stays"                       'run kb_sound_follow; grep -q "card 1" "$HOME/.asoundrc"'
+rm -f "$HOME/.asoundrc"
 rm -f "$work/run/pipewire-0"
 
 echo "== BlueALSA (PCs)"

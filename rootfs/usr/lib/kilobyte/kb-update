@@ -311,6 +311,11 @@ install_tree() {
         install -m 644 "$src/etc/default/grub" /etc/default/grub
         update-grub >/dev/null 2>&1 || true
     fi
+    # Macs with Apple's chips: their own settings (keys, the moon key), which
+    # until now only new images had.
+    if [ -e /etc/kilobyte/apple ] && [ -d "$src/../image/apple" ]; then
+        tar -C "$src/../image/apple" --owner=0 --group=0 -cf - . | tar -C / -xf -
+    fi
     cp -a "$src/etc/skel/." /etc/skel/ 2>/dev/null || true
     chown -R root:root /etc/skel
     echo "$sha" > "$SHARE/commit"
@@ -362,6 +367,18 @@ install_tree() {
     fi
     if [ -z "$had_ssh" ] && dpkg-query -W -f '${Status}' openssh-server 2>/dev/null | grep -q 'ok installed'; then
         systemctl disable --now ssh.service ssh.socket >/dev/null 2>&1 || true
+    fi
+    # Macs with Apple's chips: Bluetooth sound through PipeWire, not BlueALSA
+    # (which would take the headphones first); and PipeWire's sound managers
+    # learn about the new plugin now, not only at the next start.
+    if [ -e /etc/kilobyte/apple ]; then
+        systemctl mask --now bluealsa.service bluealsa-aplay.service >/dev/null 2>&1 || true
+        if printf '%s\n' "${missing[@]}" | grep -qx libspa-0.2-bluetooth; then
+            for d in /run/user/[0-9]*; do
+                u=$(id -nu "${d##*/}" 2>/dev/null) || continue
+                systemctl --user -M "$u@" restart wireplumber.service >/dev/null 2>&1 || true
+            done
+        fi
     fi
     # Speech and braille stay off until switched on (Debian starts them as
     # soon as they are installed).

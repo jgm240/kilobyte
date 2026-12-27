@@ -922,6 +922,7 @@ impl Desk {
 
     pub fn greet(&mut self) {
         tones::listen(&self.settings);
+        self.hold_moon_key();
         // (the first one after the computer was switched on hears more)
         let up = std::fs::read_to_string("/proc/uptime").ok().and_then(|t| t.split('.').next()?.parse::<u32>().ok()).unwrap_or(u32::MAX);
         tones::play(if up < 240 { "start" } else { "login" });

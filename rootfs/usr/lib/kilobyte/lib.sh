@@ -208,6 +208,14 @@ kb_sound_to() {
 # it again when they are back (BlueALSA; PipeWire knows by itself).
 kb_sound_follow() {
     local f mac there
+    # (PipeWire follows them itself; a BlueALSA setting from before would send
+    # all sound to nowhere)
+    if kb_pipewire; then
+        for f in .asoundrc .asoundrc.away; do
+            ! kb_asoundrc $f || rm -f "$HOME/$f"
+        done
+        return 0
+    fi
     for f in .asoundrc .asoundrc.away; do
         kb_asoundrc $f || continue
         mac=$(sed -n 's/^defaults.bluealsa.device "\(.*\)"/\1/p' "$HOME/$f")

@@ -170,6 +170,9 @@ chmod 644 /etc/X11/Xwrapper.config 2>/dev/null || true
 
 # --- services
 systemctl enable systemd-networkd systemd-resolved systemd-timesyncd gpm kilobyte-wifi kilobyte-post kilobyte-bootlogo kilobyte-swap kilobyte-undo
+# Macs with Apple's chips: PipeWire plays all sound (it protects the speakers),
+# and it brings Bluetooth headphones itself. BlueALSA would take them first.
+[ ! -e /etc/kilobyte/apple ] || systemctl mask bluealsa.service bluealsa-aplay.service
 # Automatic backups (for those who switch them on in Backup), and speech or
 # braille asked for at start-up (kilobyte.speech=1).
 systemctl enable kilobyte-backup.timer kilobyte-access.service 2>/dev/null || true

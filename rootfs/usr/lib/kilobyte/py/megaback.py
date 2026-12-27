@@ -296,7 +296,7 @@ def html_text(t):
 
 
 def message_text(msg):
-    """(the text, names of the files with it)"""
+    """(the text, names of the files with it, the HTML if it was written in HTML)"""
     plain, rich, files = [], [], []
     for p in msg.walk():
         if p.is_multipart():
@@ -316,7 +316,11 @@ def message_text(msg):
     t = "\n".join(plain).strip()
     if not t and rich:
         t = html_text("\n".join(rich))
-    return "\n".join(clean(x) for x in t.replace("\r\n", "\n").split("\n")), files
+    # (shown with its links and looks; a very long one only as text)
+    html = "\n".join(rich)
+    if len(html) > 3_000_000:
+        html = ""
+    return "\n".join(clean(x) for x in t.replace("\r\n", "\n").split("\n")), files, html
 
 
 def mail():
@@ -397,11 +401,11 @@ def mail():
         got = ok(connect().uid("fetch", str(uid), "(BODY[])"))
         raw = next((p[1] for p in got if isinstance(p, tuple)), b"")
         msg = email.message_from_bytes(raw)
-        text, files = message_text(msg)
+        text, files, html = message_text(msg)
         held.clear()
         held[uid] = msg
         say("message", uid=uid, **{"from": header(msg["From"])}, to=header(msg["To"]), cc=header(msg["Cc"]), subject=header(msg["Subject"]),
-            date=header(msg["Date"]), text=text, files=files, reply=header(msg["Reply-To"] or msg["From"]))
+            date=header(msg["Date"]), text=text, html=html, files=files, reply=header(msg["Reply-To"] or msg["From"]))
 
     def save_files(uid):
         d = os.path.expanduser("~/Downloads")

@@ -105,6 +105,8 @@ struct Style {
     head: u8,
     link: Option<u32>,
     dim: bool,
+    /// Its own colour, as the page asks for it (0xrrggbb).
+    ink: Option<u32>,
 }
 #[derive(Clone, Debug, PartialEq)]
 enum Bit {
@@ -346,6 +348,29 @@ impl Reader {
         }
     }
     fn tag(&mut self, t: Tag) {
+        // a colour or weight of its own, for what is inside it
+        let css = t.args.get("style").map_or(String::new(), |s| s.to_lowercase());
+        let ink = css_value(&css, "color").or_else(|| t.args.get("color").filter(|_| t.name == "font").cloned()).and_then(|c| colour(&c));
+        let heavy = css_value(&css, "font-weight").is_some_and(|w| w == "bold" || w == "bolder" || w.parse::<i32>().is_ok_and(|n| n >= 600));
+        let void = ["br", "img", "input", "hr", "meta", "link", "source", "wbr", "area", "col", "base"].contains(&t.name.as_str());
+        let (name, close) = (t.name.clone(), t.close);
+        // (kept apart from the tag's own style, and ended before it)
+        let own = format!("{}+", name);
+        if close {
+            if let Some(i) = self.styles.iter().rposition(|s| s.0 == own) {
+                self.flush();
+                self.styles.truncate(i);
+            }
+        }
+        self.tag_itself(t);
+        if !close && !void && (ink.is_some() || heavy) {
+            self.styled(&own, |s| {
+                s.ink = ink.or(s.ink);
+                s.bold |= heavy;
+            });
+        }
+    }
+    fn tag_itself(&mut self, t: Tag) {
         let get = |k: &str| t.args.get(k).cloned().unwrap_or_default();
         let n = t.name.as_str();
         if t.close {
@@ -531,6 +556,30 @@ impl Reader {
     }
 }
 
+/// One property of a style attribute: `color` in "font-size:2em; color:#c00".
+fn css_value(css: &str, key: &str) -> Option<String> {
+    css.split(';').filter_map(|d| d.split_once(':')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().trim_end_matches("!important").trim().to_string()).filter(|v| !v.is_empty())
+}
+/// #rgb, #rrggbb, rgb(r, g, b) or a few names, as 0xrrggbb.
+fn colour(c: &str) -> Option<u32> {
+    let c = c.trim().to_lowercase();
+    if let Some(h) = c.strip_prefix('#') {
+        let h: String = if h.len() == 3 { h.chars().flat_map(|x| [x, x]).collect() } else { h.chars().take(6).collect() };
+        return (h.len() == 6).then(|| u32::from_str_radix(&h, 16).ok()).flatten();
+    }
+    if let Some(v) = c.strip_prefix("rgb(").or(c.strip_prefix("rgba(")) {
+        let n: Vec<u32> = v.trim_end_matches(')').split(',').take(3).filter_map(|x| x.trim().trim_end_matches('%').parse::<f32>().ok()).map(|x| x.clamp(0.0, 255.0) as u32).collect();
+        return (n.len() == 3).then(|| n[0] << 16 | n[1] << 8 | n[2]);
+    }
+    Some(match c.as_str() {
+        "black" => 0x000000, "white" => 0xffffff, "red" => 0xff0000, "green" => 0x008000, "blue" => 0x0000ff,
+        "gray" | "grey" => 0x808080, "silver" => 0xc0c0c0, "maroon" => 0x800000, "navy" => 0x000080, "purple" => 0x800080,
+        "teal" => 0x008080, "olive" => 0x808000, "orange" => 0xffa500, "darkred" => 0x8b0000, "darkblue" => 0x00008b,
+        "darkgreen" => 0x006400, "darkgray" | "darkgrey" => 0xa9a9a9, "brown" => 0xa52a2a, "crimson" => 0xdc143c,
+        _ => return None,
+    })
+}
+
 fn read_html(t: &str, url: &str) -> Page {
     let mut r = Reader {
         p: Page { url: url.into(), ..Default::default() },
@@ -616,6 +665,99 @@ fn read_text(t: &str, url: &str) -> Page {
     let mono = Style { mono: true, ..Default::default() };
     let bits = t.lines().flat_map(|l| [Bit::Line(0, 0), Bit::Text(l.replace('\t', "    "), mono)]).collect();
     Page { url: url.into(), bits, ..Default::default() }
+}
+
+// --- a letter written in HTML ------------------------------------------------------------------
+/// An email in HTML, shown as the Browser shows a page: headings, lists,
+/// quotes, bold text, colours and links. Nothing is fetched from the Internet,
+/// not even pictures: they would tell the sender that it was read (and when).
+/// Links are only followed when somebody clicks them.
+pub struct Rich {
+    page: Page,
+    laid: Laid,
+    pics: HashMap<String, Option<crate::natives::Picture>>,
+    wide: i32,
+    pub top: i32,
+    shown: i32,
+    /// The address of the link under the pointer.
+    pub over: String,
+}
+const RICH_PAD: (i32, i32) = (10, 8);
+impl Rich {
+    pub fn new(html: &str) -> Rich {
+        let page = read_html(html, "");
+        // (no picture comes: those without words are left out)
+        let pics = page.bits.iter().filter_map(|b| if let Bit::Picture { src, .. } = b { Some((src.clone(), None)) } else { None }).collect();
+        Rich { page, laid: Laid::default(), pics, wide: 0, top: 0, shown: 1, over: String::new() }
+    }
+    /// Is there anything to show? (Some letters are only a picture.)
+    pub fn empty(&self) -> bool {
+        !self.page.bits.iter().any(|b| matches!(b, Bit::Text(t, _) if !t.trim().is_empty()))
+    }
+    fn fit(&mut self, v: Rect) {
+        let w = (v.w - 2 * RICH_PAD.0 - 10).max(80);
+        if w != self.wide {
+            self.laid = lay(&self.page, w, &self.pics);
+            self.wide = w;
+        }
+        self.shown = v.h;
+        self.top = self.top.clamp(0, (self.laid.high + 2 * RICH_PAD.1 - v.h).max(0));
+    }
+    pub fn scroll(&mut self, n: i32) {
+        self.top = (self.top + n).max(0);
+    }
+    /// The link at this place of the view (from its corner).
+    pub fn link_at(&self, x: i32, y: i32) -> Option<String> {
+        let (x, y) = (x - RICH_PAD.0, y - RICH_PAD.1 + self.top);
+        self.laid.v.iter().find(|p| p.r.contains(x, y)).and_then(|p| match &p.s {
+            Shape::Word(_, Style { link: Some(i), .. }) | Shape::Picture(_, _, Some(i)) => self.page.links.get(*i as usize).cloned(),
+            _ => None,
+        })
+    }
+    /// The pointer is here: true if another link is under it now.
+    pub fn hover(&mut self, x: i32, y: i32) -> bool {
+        let to = self.link_at(x, y).unwrap_or_default();
+        std::mem::replace(&mut self.over, to.clone()) != to
+    }
+    pub fn draw(&mut self, c: &mut Canvas, v: Rect, l: &Look) {
+        self.fit(v);
+        let old = c.push_clip(v);
+        let (px, py) = (v.x + RICH_PAD.0, v.y + RICH_PAD.1 - self.top);
+        let link = if crate::gfx::luma(l.well) > 128 { mix(l.accent, 0, 50) } else { mix(l.accent, 0xffffff, 40) };
+        let plain = mix(l.text, l.well, 35);
+        // (a colour that would hardly be seen on this ground is not used)
+        let seen = |k: u32| (crate::gfx::luma(k) as i32 - crate::gfx::luma(l.well) as i32).abs() >= 90;
+        for p in &self.laid.v {
+            let q = p.r.shift(px, py);
+            if q.bottom() < v.y || q.y > v.bottom() {
+                continue;
+            }
+            match &p.s {
+                Shape::Word(t, s) => {
+                    let usual = if s.link.is_some() { link } else if s.dim { l.dim } else if s.bold || s.head > 0 { l.text } else { plain };
+                    let ink = s.ink.filter(|k| s.link.is_none() && seen(*k)).unwrap_or(usual);
+                    if s.mono {
+                        t.chars().enumerate().filter(|(_, ch)| *ch != ' ').for_each(|(i, ch)| c.cell(q.x + i as i32 * 8, q.y + 1, ch, ink, None, false));
+                    } else {
+                        c.text_big(q.x, q.y + 1, t, ink, if s.head > 0 { 2 } else { 1 });
+                    }
+                    if s.link.is_some() {
+                        let w = size_of(t.trim_end_matches(' '), *s).0;
+                        let on = s.link.and_then(|i| self.page.links.get(i as usize)) == Some(&self.over);
+                        if on { c.fill(Rect::new(q.x, q.bottom() - 1, w, 1), link) } else { c.dither(Rect::new(q.x, q.bottom() - 1, w, 1), link, 10) }
+                    }
+                }
+                Shape::Rule => c.fill(Rect::new(q.x, q.y + 4, q.w, 1), mix(l.well, l.dim, 130)),
+                Shape::Picture(_, alt, at) => {
+                    c.frame(q, 1, mix(l.well, l.dim, 110));
+                    c.text_fit(q.x + 8, q.y + 5, q.w - 14, alt, if at.is_some() { link } else { l.dim });
+                }
+                Shape::Input(_) => {}
+            }
+        }
+        c.set_clip(old);
+        crate::natives::scroll_mark(c, Rect::new(v.right() - 8, v.y + 1, 8, v.h - 2), self.top, self.shown, self.laid.high + 2 * RICH_PAD.1, l);
+    }
 }
 
 // --- laying it out ----------------------------------------------------------------------------
@@ -1557,6 +1699,55 @@ mod tests {
             }
         }
         t
+    }
+
+    #[test]
+    fn a_letter_in_html() {
+        let html = r#"<html><head><style>p{color:red}</style></head><body>
+            <h1>Hello</h1><p>Your <b>order</b> is <span style="color:#c00; font-weight:normal">late</span>.</p>
+            <p><font color="navy">Blue words</font> and <a href="https://shop.example/track?id=1">track it</a>.</p>
+            <img src="https://tracker.example/open.gif" width="1" height="1">
+            <img src="https://shop.example/logo.png" alt="Shop logo">
+            <p style="font-weight:bold">Thanks</p><p>after</p></body></html>"#;
+        let mut r = Rich::new(html);
+        assert!(!r.empty());
+        let words = |r: &Rich| r.page.bits.iter().filter_map(|b| if let Bit::Text(t, s) = b { Some((t.trim().to_string(), *s)) } else { None }).collect::<Vec<_>>();
+        let v = words(&r);
+        let get = |w: &str| v.iter().find(|(t, _)| t == w).map(|x| x.1).unwrap_or_else(|| panic!("{} is missing: {:?}", w, v));
+        // headings, bold, colours, and where they end
+        assert_eq!(get("Hello").head, 2);
+        assert!(get("order").bold);
+        assert_eq!(get("late").ink, Some(0xcc0000));
+        assert_eq!(get("Blue words").ink, Some(0x000080));
+        assert!(get("Thanks").bold && !get("after").bold && get("after").ink.is_none());
+        // the style sheet is not text
+        assert!(!v.iter().any(|(t, _)| t.contains("color:red")));
+        // nothing is fetched: the 1x1 tracker is left out, the logo is only its words
+        assert!(r.pics.values().all(|p| p.is_none()));
+        let mut c = Canvas::new(600, 400);
+        let l = crate::look::LOOKS[0];
+        r.draw(&mut c, Rect::new(0, 0, 600, 400), &l);
+        assert!(r.laid.v.iter().any(|p| matches!(&p.s, Shape::Picture(_, alt, _) if alt == "Shop logo")));
+        assert!(!r.laid.v.iter().any(|p| matches!(&p.s, Shape::Picture(_, alt, _) if alt.is_empty())));
+        // the link is found under its words, and only there
+        let q = r.laid.v.iter().find(|p| matches!(&p.s, Shape::Word(t, s) if s.link.is_some() && t.contains("track"))).unwrap().r;
+        let at = (q.x + RICH_PAD.0 + 3, q.y + RICH_PAD.1 + 5);
+        assert_eq!(r.link_at(at.0, at.1).as_deref(), Some("https://shop.example/track?id=1"));
+        assert!(r.hover(at.0, at.1) && r.over.starts_with("https://shop"));
+        assert_eq!(r.link_at(2, 2), None);
+        // a letter that is only a picture has nothing to show
+        assert!(Rich::new("<img src=x.png>").empty());
+    }
+
+    #[test]
+    fn colours() {
+        assert_eq!(colour("#fff"), Some(0xffffff));
+        assert_eq!(colour("#1A2b3C"), Some(0x1a2b3c));
+        assert_eq!(colour("rgb(255, 0, 10)"), Some(0xff000a));
+        assert_eq!(colour("Navy"), Some(0x000080));
+        assert_eq!(colour("inherit"), None);
+        assert_eq!(css_value("font-size: 2em; color: #c00 !important", "color").as_deref(), Some("#c00"));
+        assert_eq!(css_value("background-color:#000", "color"), None);
     }
 
     #[test]

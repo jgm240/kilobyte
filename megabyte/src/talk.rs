@@ -704,7 +704,10 @@ struct Reading {
     date: String,
     reply: String,
     files: Vec<String>,
+    /// The words alone: for replies, copying, and letters without HTML.
     area: Area,
+    /// The letter as it was written, when it was written in HTML.
+    rich: Option<crate::web::Rich>,
 }
 struct Writing {
     fields: [Field; 2],
@@ -795,7 +798,9 @@ impl Mail {
                 if let Some(l) = self.list.iter_mut().find(|l| l.uid == uid) {
                     l.seen = true;
                 }
-                self.open = Some(Reading { uid, from: text_of(&j, "from"), to: text_of(&j, "to"), subject: text_of(&j, "subject"), date: text_of(&j, "date"), reply: text_of(&j, "reply"), files: j.get("files").texts(), area });
+                let html = text_of(&j, "html");
+                let rich = (!html.trim().is_empty()).then(|| crate::web::Rich::new(&html)).filter(|r| !r.empty());
+                self.open = Some(Reading { uid, from: text_of(&j, "from"), to: text_of(&j, "to"), subject: text_of(&j, "subject"), date: text_of(&j, "date"), reply: text_of(&j, "reply"), files: j.get("files").texts(), area, rich });
             }
             "sent" => {
                 self.write = None;
@@ -919,6 +924,22 @@ impl Mail {
         let h = (r.h - 42 - 30) * 2 / 5;
         (Rect::new(10, 42, FOLDERS, r.h - 42 - 30), Rect::new(FOLDERS + 18, 42, r.w - FOLDERS - 28, h), Rect::new(FOLDERS + 18, 42 + h + 8, r.w - FOLDERS - 28, r.h - 42 - 30 - h - 8))
     }
+    /// Where an HTML letter is shown, in the part `d` below the list.
+    fn letter_rect(d: Rect) -> Rect {
+        Rect::new(d.x + 2, d.y + 48, d.w - 4, d.h - 50)
+    }
+    /// A link in a letter was clicked.
+    fn follow(&mut self, url: &str) {
+        if let Some(to) = url.strip_prefix("mailto:") {
+            let (to, rest) = to.split_once('?').unwrap_or((to, ""));
+            let subject = rest.split('&').find_map(|p| p.strip_prefix("subject=")).unwrap_or("").replace("%20", " ").replace('+', " ");
+            self.begin(&to.replace("%40", "@"), &subject, "", 0);
+        } else if url.starts_with("https://") || url.starts_with("http://") {
+            self.asks.push(Ask::With("mb:browser", PathBuf::from(url)));
+        } else {
+            self.said = "This link cannot be opened from here.".into();
+        }
+    }
     fn area_rect(r: Rect) -> Rect {
         Rect::new(12, 122, r.w - 24, r.h - 122 - 32)
     }
@@ -934,7 +955,11 @@ impl Native for Mail {
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
-        c.text_fit(r.x + 12, r.bottom() - 23, r.w - 24, &self.said, if self.busy { l.accent } else { l.dim });
+        let over = self.open.as_ref().and_then(|m| m.rich.as_ref()).map(|x| x.over.clone()).filter(|o| !o.is_empty() && self.write.is_none());
+        match &over {
+            Some(o) => c.text_fit(r.x + 12, r.bottom() - 23, r.w - 24, &format!("Opens {}", o), l.accent),
+            None => c.text_fit(r.x + 12, r.bottom() - 23, r.w - 24, &self.said, if self.busy { l.accent } else { l.dim }),
+        };
         if let Some(w) = &mut self.write {
             draw_tools(c, r, &WRITE_TOOLS, 8, l, |i| i == 0);
             for (i, t) in ["To", "Subject"].iter().enumerate() {
@@ -1003,7 +1028,10 @@ impl Native for Mail {
                     button(c, Rect::new(d.right() - 128, d.y + 7, 120, 28), &format!("Save {} file{}", m.files.len(), if m.files.len() == 1 { "" } else { "s" }), l, false);
                 }
                 c.fill(Rect::new(d.x + 10, d.y + 46, d.w - 20, 1), mix(l.well, l.dim, 80));
-                m.area.draw(c, Rect::new(d.x + 8, d.y + 52, d.w - 12, d.h - 58), l, false);
+                match &mut m.rich {
+                    Some(x) => x.draw(c, Mail::letter_rect(d), l),
+                    None => m.area.draw(c, Rect::new(d.x + 8, d.y + 52, d.w - 12, d.h - 58), l, false),
+                }
             }
         }
         if let Some(a) = &mut self.ask {
@@ -1031,7 +1059,10 @@ impl Native for Mail {
             Sym::Down => self.step(1),
             Sym::PageUp | Sym::PageDown if self.open.is_some() => {
                 if let Some(m) = &mut self.open {
-                    m.area.scroll(if k.sym == Sym::PageUp { -10 } else { 10 });
+                    match &mut m.rich {
+                        Some(x) => x.scroll(if k.sym == Sym::PageUp { -300 } else { 300 }),
+                        None => m.area.scroll(if k.sym == Sym::PageUp { -10 } else { 10 }),
+                    }
                 }
             }
             Sym::PageUp => self.step(-10),
@@ -1081,8 +1112,19 @@ impl Native for Mail {
         match m {
             Mouse::Wheel(n) if d.contains(x, y) => {
                 if let Some(o) = &mut self.open {
-                    o.area.scroll(n);
+                    match &mut o.rich {
+                        Some(rich) => rich.scroll(n * 24),
+                        None => o.area.scroll(n),
+                    }
                 }
+            }
+            Mouse::Move => {
+                let v = Mail::letter_rect(d);
+                let inside = v.contains(x, y);
+                return match self.open.as_mut().and_then(|o| o.rich.as_mut()) {
+                    Some(rich) => rich.hover(if inside { x - v.x } else { -1 }, if inside { y - v.y } else { -1 }),
+                    None => false,
+                };
             }
             Mouse::Wheel(n) if b.contains(x, y) => {
                 self.top = (self.top as i32 + n).clamp(0, self.list.len().saturating_sub(self.rows) as i32) as usize;
@@ -1106,6 +1148,8 @@ impl Native for Mail {
                         self.sel = i;
                         self.read();
                     }
+                } else if let Some(u) = self.open.as_ref().and_then(|o| o.rich.as_ref()).filter(|_| Mail::letter_rect(d).contains(x, y)).and_then(|r| r.link_at(x - Mail::letter_rect(d).x, y - Mail::letter_rect(d).y)) {
+                    self.follow(&u);
                 } else if let Some(o) = self.open.as_ref().filter(|o| !o.files.is_empty() && Rect::new(d.right() - 128, d.y + 7, 120, 28).contains(x, y)) {
                     let more = format!(r#", "uid": {}"#, o.uid);
                     self.say("files", &more);
@@ -1161,5 +1205,22 @@ impl Native for Mail {
         }
         let l: String = self.list.iter().map(|m| format!("{} | {} | {}{}\n", m.from, m.subject, m.date, if m.seen { "" } else { " *" })).collect();
         format!("{:?}\n{}{}\n{}", self.folders.iter().map(|f| &f.1).collect::<Vec<_>>(), l, self.open.as_ref().map_or(String::new(), |o| o.area.text()), self.said)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_in_a_letter() {
+        let mut m = Mail::new();
+        m.follow("https://shop.example/track?id=1");
+        assert!(matches!(m.asks().as_slice(), [Ask::With("mb:browser", p)] if p.to_string_lossy() == "https://shop.example/track?id=1"));
+        m.follow("javascript:alert(1)");
+        assert!(m.asks().is_empty() && m.write.is_none());
+        m.follow("mailto:ann%40example.org?subject=Hello%20there");
+        let w = m.write.as_ref().expect("a new letter");
+        assert_eq!((w.fields[0].get(), w.fields[1].get()), ("ann@example.org".to_string(), "Hello there".to_string()));
     }
 }
