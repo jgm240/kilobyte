@@ -81,6 +81,11 @@ case "${1:-} ${2:-}" in
         for d in /sys/class/leds/*kbd_backlight; do
             [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
         done ;;
+    "install plan" | "install answers")
+        # Megabyte's Setup (megabyte/src/setup.rs): what can be chosen, then
+        # the answers on standard input. Only on the live system.
+        [ -d /run/live/medium ] || { printf 'fail\tthis computer runs from its own disk already\n'; exit 1; }
+        exec /usr/sbin/kilobyte-install "--$2" ;;
     "haptic softness")
         # how the motor of a Mac's trackpad rounds each knock off (0-255,
         # Asahi's hid-apple-actuator; it reads it for every wave it loads)

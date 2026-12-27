@@ -22,6 +22,25 @@ TARGET=/mnt/kilobyte-target
 LOG=/var/log/kilobyte-install.log
 STATUS=/run/kilobyte-install.status
 LIVE_USER=user
+# Megabyte's Setup (the program Install Megabyte, megabyte/src/setup.rs) asks
+# with pictures of its own: "--plan" says what can be chosen, "--answers"
+# takes the choices on standard input (KEY=VALUE lines) and installs without a
+# dialog, with its progress in PROGRESS ("PERCENT WORDS"). kb-root runs both,
+# on the live system only.
+HOW=dialog
+PROGRESS=/run/kilobyte-install.progress
+case ${1:-} in
+    --plan) HOW=plan ;;
+    --answers) HOW=answers ;;
+esac
+if [ $HOW = answers ]; then
+    while IFS= read -r line; do
+        k=${line%%=*} v=${line#*=}
+        case $k in
+            MODE | DISK | KB_SIZE | APPLE_SPACE | KEYMAP | TZONE | HOST | NAME | PW1 | AUTOLOGIN) printf -v "$k" '%s' "$v" ;;
+        esac
+    done
+fi
 
 kb_backtitle() { printf ' ■ Kilobyte %s Setup' "$KB_VERSION"; }
 
@@ -39,6 +58,7 @@ abort() {
 }
 
 if [ ! -d "$SRC/usr" ]; then
+    [ $HOW = dialog ] || { printf 'fail\tnot running from the live medium\n'; exit 1; }
     kb_msg "Setup" "\Z1Kilobyte is not running from its live medium.\Zn\n\nSetup can only install from a Kilobyte USB stick or CD." 10 60
     exit 1
 fi
@@ -50,7 +70,7 @@ is_apple && APPLE=1
 
 # --- 1. Welcome ------------------------------------------------------------
 
-[ -z "$APPLE" ] || kb_dialog --title " Welcome to Setup " --yes-label "Continue" --no-label "Cancel" --yesno "
+[ $HOW != dialog ] || [ -z "$APPLE" ] || kb_dialog --title " Welcome to Setup " --yes-label "Continue" --no-label "Cancel" --yesno "
 Setup installs this system on your Mac, next to macOS.
 
   \Zb■\Zn  It uses \Zbfree space\Zn, which the installer of Asahi Linux made
@@ -60,7 +80,7 @@ Setup installs this system on your Mac, next to macOS.
   \Zb■\Zn  Settings you made in the live session are carried over.
 
 Press \ZbEnter\Zn to continue or \ZbEsc\Zn to cancel." 16 70 || abort
-[ -n "$APPLE" ] || kb_dialog --title " Welcome to Kilobyte Setup " --yes-label "Continue" --no-label "Cancel" --yesno "
+[ $HOW != dialog ] || [ -n "$APPLE" ] || kb_dialog --title " Welcome to Kilobyte Setup " --yes-label "Continue" --no-label "Cancel" --yesno "
 Setup installs Kilobyte on this computer's disk.
 
   \Zb■\Zn  The disk you choose is \Zb\Z1completely erased\Zn.
@@ -80,7 +100,7 @@ GIB=$((1024 * 1024 * 1024))
 MIB=$((1024 * 1024))
 KB_MIN=$((3 * GIB))          # the least Kilobyte gets
 WIN_SPARE=$((500 * MIB))     # what Windows keeps free on its drive at least
-MODE=disk
+[ $HOW = answers ] || MODE=disk
 
 # The first FAT drive with Windows 9x on it: "PARTITION DISK".
 find_win9x() {
@@ -131,6 +151,81 @@ measure_win9x() {
 
 gb() { awk -v b="$1" 'BEGIN { printf "%.1f GB", b / 1073741824 }'; }
 
+# The disks one can install on: DEVICE SIZE TRANSPORT MODEL, with tabs.
+list_disks() {
+    local name size type tran model
+    while read -r name size type tran model; do
+        [ "$type" = disk ] || continue
+        case $name in loop* | sr* | zram* | ram* | fd*) continue ;; esac
+        [ "$name" = "$live_disk" ] && continue
+        [ "$size" -ge $((4 * 1024 * 1024 * 1024)) ] || continue
+        printf '/dev/%s\t%s\t%s\t%s\n' "$name" "$size" "${tran:--}" "${model:-disk}"
+    done < <(lsblk -dnbo NAME,SIZE,TYPE,TRAN,MODEL)
+}
+
+# --plan: what can be chosen, one thing a line (tabs between):
+#   keymap|tz|host VALUE     what the live session has now
+#   disk DEVICE BYTES TRANSPORT MODEL
+#   windows PARTITION DISK SIZE USED LEAST MOST    (next to Windows 9x: the
+#                                                  least and most it may get)
+#   space FIRST:SECTORS BYTES   (a Mac's free space)   fail WHY
+plan() {
+    local first n ss r
+    printf 'keymap\t%s\n' "$(sed -n 's/^XKBLAYOUT="\?\([^",]*\).*/\1/p' /etc/default/keyboard 2>/dev/null | head -n 1)"
+    printf 'tz\t%s\n' "$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||')"
+    printf 'host\t%s\n' "$([ "${KB_VARIANT:-}" = megabyte ] || [ -e /usr/bin/megabyte ] && echo megabyte || echo kilobyte)"
+    if [ -n "$APPLE" ]; then
+        apple_check || { printf 'fail\t%s\n' "$(printf '%b' "$APPLE_WHY" | tr '\n' ' ')"; return 0; }
+        ss=$(blockdev --getss "$DISK")
+        while read -r first n; do
+            printf 'space\t%s:%s\t%s\n' "$first" "$n" $((n * ss))
+        done < <(apple_free "$DISK")
+        return 0
+    fi
+    if [ ! -d /sys/firmware/efi ] && read -r WIN_PART WIN_DISK < <(find_win9x); then
+        measure_win9x; r=$?
+        if [ $r = 0 ] && [ "$KB_MAX" -ge "$KB_MIN" ]; then
+            printf 'windows\t%s\t%s\t%s\t%s\t%s\t%s\n' "$WIN_PART" "$WIN_DISK" "$WIN_SIZE" "$WIN_USED" "$KB_MIN" "$KB_MAX"
+        fi
+    fi
+    list_disks | sed 's/^/disk\t/'
+}
+
+# --answers: everything is checked again here, as with dialogs; WHY says what
+# is wrong.
+check_answers() {
+    WHY=
+    [[ ${HOST:-} =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || { WHY="the computer's name: only letters, digits and dashes"; return 1; }
+    [[ ${NAME:-} =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || { WHY="the user name: lower case letters, digits, - and _, a letter first"; return 1; }
+    if [ "$NAME" != "$LIVE_USER" ] && grep -q "^$NAME:" "$SRC/etc/passwd"; then WHY="\"$NAME\" is reserved by the system"; return 1; fi
+    [ -n "${PW1:-}" ] || { WHY="the password is empty"; return 1; }
+    [[ ${KEYMAP:-} =~ ^[a-z]{2,8}$ ]] || { WHY="the keyboard"; return 1; }
+    [[ ${TZONE:-} =~ ^[A-Za-z0-9_+/-]+$ ]] && [ -f "/usr/share/zoneinfo/$TZONE" ] || { WHY="the time zone"; return 1; }
+    [ "${AUTOLOGIN:-}" = yes ] || AUTOLOGIN=no
+    case ${MODE:-} in
+        disk) list_disks | cut -f 1 | grep -qxF -- "${DISK:-}" || { WHY="${DISK:-that} is not a disk to install on"; return 1; } ;;
+        alongside)
+            { read -r WIN_PART WIN_DISK < <(find_win9x) && measure_win9x; } || { WHY="Windows' drive cannot be shared"; return 1; }
+            [[ ${KB_SIZE:-} =~ ^[0-9]+$ ]] && [ "$KB_SIZE" -ge "$KB_MIN" ] && [ "$KB_SIZE" -le "$KB_MAX" ] || { WHY="the room for the new system"; return 1; }
+            WIN_NEW=$((WIN_SIZE + WIN_AFTER - KB_SIZE))
+            [ $WIN_NEW -gt "$WIN_SIZE" ] && WIN_NEW=$WIN_SIZE
+            DISK=$WIN_DISK ;;
+        apple)
+            [ -n "$APPLE" ] || { WHY="this is no Mac"; return 1; }
+            apple_check || { WHY=$(printf '%b' "$APPLE_WHY" | tr '\n' ' '); return 1; }
+            apple_free "$DISK" | awk '{ print $1 ":" $2 }' | grep -qxF -- "${APPLE_SPACE:-}" || { WHY="that free space is not there"; return 1; }
+            APPLE_FIRST=${APPLE_SPACE%:*} APPLE_SECTORS=${APPLE_SPACE#*:} ;;
+        *) WHY="where to install"; return 1 ;;
+    esac
+}
+
+if [ $HOW != dialog ]; then
+    . /usr/lib/kilobyte/setup-questions.sh
+    [ $HOW = answers ] || { plan; exit 0; }
+    check_answers || { printf 'fail\t%s\n' "$WHY"; exit 1; }
+fi
+
+if [ $HOW = dialog ]; then
 if [ ! -d /sys/firmware/efi ] && read -r WIN_PART WIN_DISK < <(find_win9x); then
     why=""
     measure_win9x
@@ -176,13 +271,9 @@ if [ -n "$APPLE" ]; then
 fi
 
 disks=()
-while read -r name size type tran model; do
-    [ "$type" = disk ] || continue
-    case $name in loop* | sr* | zram* | ram* | fd*) continue ;; esac
-    [ "$name" = "$live_disk" ] && continue
-    [ "$size" -ge $((4 * 1024 * 1024 * 1024)) ] || continue
-    disks+=("/dev/$name" "$(numfmt --to=iec --suffix=B "$size")  ${tran:-}  ${model:-disk}")
-done < <(lsblk -dnbo NAME,SIZE,TYPE,TRAN,MODEL)
+while IFS=$'\t' read -r name size tran model; do
+    disks+=("$name" "$(numfmt --to=iec --suffix=B "$size")  ${tran#-}  ${model:-disk}")
+done < <(list_disks)
 
 if [ $MODE = alongside ] || [ $MODE = apple ]; then
     :
@@ -245,6 +336,7 @@ else
 
 Choose Install to start." 17 64 || abort
 fi
+fi
 
 # --- 6. Install ------------------------------------------------------------
 
@@ -256,6 +348,7 @@ ROOT_PART=$(part "$DISK" 3)
 [ $MODE != apple ] || ROOT_PART=
 
 progress() { printf 'XXX\n%d\n\n  %s\nXXX\n' "$1" "$2"; log "== $1% $2"; }
+[ $HOW = dialog ] || progress() { printf '%d %s\n' "$1" "$2" > "$PROGRESS"; log "== $1% $2"; }
 
 in_target() { chroot "$TARGET" "$@" >> "$LOG" 2>&1; }
 
@@ -480,6 +573,17 @@ EOF
 rm -f "$STATUS"
 # From here on the disk is being written: Ctrl-C must not stop that halfway.
 trap '' INT QUIT
+if [ $HOW = answers ]; then
+    rm -f "$PROGRESS"
+    install_system > /dev/null
+    if [ "$(cat "$STATUS" 2>/dev/null)" != ok ]; then
+        cleanup
+        printf 'fail\t%s\n' "$(cat "$STATUS" 2>/dev/null)"
+        exit 1
+    fi
+    printf 'ok\t%s\n' "$DISK"
+    exit 0
+fi
 install_system | kb_dialog --title " Installing Kilobyte " --gauge "\n  Starting..." 9 70 0
 
 if [ "$(cat "$STATUS" 2>/dev/null)" != ok ]; then

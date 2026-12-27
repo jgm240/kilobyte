@@ -19,18 +19,18 @@ const LIB: &str = "/usr/lib/kilobyte";
 
 /// What people want to do, for the first page of Programs: program, words, more.
 pub const TASKS: [(&str, &str, &str); 14] = [
-    ("mb:browser", "Go on the Internet", "Web pages, videos and web mail"),
+    ("mb:browser", "Go on the Internet", "Web pages, videos, web mail"),
     ("mb:mail", "Write an email", "Read and answer your mail"),
     ("mb:edit", "Write something", "A letter, a list, an idea"),
-    ("mb:files", "Open my files", "Documents, downloads, pictures"),
+    ("mb:files", "Open my files", "Documents, downloads, photos"),
     ("mb:view", "Look at pictures", "Photos in your Pictures folder"),
     ("mb:music", "Listen to music", "Songs in your Music folder"),
     ("Video", "Watch a video", "Films in your Videos folder"),
     ("mb:solitaire", "Play a game", "Solitaire; more under Games"),
     ("mb:paint", "Draw a picture", "With large, friendly pixels"),
     ("mb:calc", "Work something out", "The calculator"),
-    ("mb:shop", "Get more programs", "Office, photos, learning, games"),
-    ("mb:looks", "Make it look nice", "Colours, wallpaper, screen saver"),
+    ("mb:shop", "Get more programs", "Office, photos, school, games"),
+    ("mb:looks", "Make it look nice", "Colours and wallpaper"),
     ("mb:settings", "Change a setting", "Wi-Fi, printer, users and more"),
     ("mb:help", "Get help", "How do I…?"),
 ];
@@ -502,7 +502,7 @@ pub fn pages() -> Vec<Page> {
 pub const LOOKS_PAGES: [(&str, &str, &str); 4] = [
     ("Looks", "Colours", "The look and the accent colour"),
     ("Wallpaper", "Wallpaper", "The picture on your desktop"),
-    ("Screen", "Desktop and text size", "Larger text, the dock, the pointer, a cat"),
+    ("Screen", "Desktop and text size", "Larger text, dock and pointer"),
     ("Saver", "Screen saver", "What moves while you are away"),
 ];
 /// Parts of Settings: the name, the pages in it, its picture.
@@ -1316,6 +1316,24 @@ pub fn recent() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// (what is too long for its tile, with how much too long: MB_WIDTHS=1)
+    #[test]
+    fn words_fit_their_tiles() {
+        let w = crate::gfx::text_width;
+        let mut long: Vec<String> = TASKS.iter().filter(|t| w(t.2) > 178).map(|t| format!("program {} {}", w(t.2) - 178, t.2)).collect();
+        let pages = LOOKS_PAGES.iter().map(|p| (p.1, p.2)).chain(crate::tune::TABS.iter().map(|t| (t.title, t.help)));
+        long.extend(pages.filter(|p| w(p.1) > 214).map(|p| format!("setting {} {}", w(p.1) - 214, p.1)));
+        if let Ok(f) = std::env::var("MB_PAGES") {
+            for l in std::fs::read_to_string(f).unwrap_or_default().lines() {
+                let v: Vec<&str> = l.split('\t').collect();
+                if v.len() == 3 && w(v[2]) > 214 {
+                    long.push(format!("kilobyte {} {}", w(v[2]) - 214, v[2]));
+                }
+            }
+        }
+        assert!(long.is_empty(), "too long for their tiles:\n{}", long.join("\n"));
+    }
 
     #[test]
     fn help_finds_what_people_type() {

@@ -867,8 +867,9 @@ fn spread(s: &mut Scene, what: &[Thing], l: &Look, back: &dyn Fn(i32, i32) -> Co
     }
 }
 
-pub const SAVERS: [(&str, &str); 26] = [
+pub const SAVERS: [(&str, &str); 27] = [
     ("random", "Surprise me"),
+    ("hdd", "Open hard drive"),
     ("gadgets", "Everything flies"),
     ("tools", "Tools"),
     ("toolroll", "Tool roll"),
@@ -909,6 +910,9 @@ pub struct Saver {
     photos: Vec<std::path::PathBuf>,
     shown: Option<(usize, crate::natives::Picture)>,
     coming: Option<(usize, std::sync::mpsc::Receiver<Option<crate::natives::Picture>>)>,
+    /// The open hard drive (hdd.rs), and the one being painted.
+    hdd: Option<Box<crate::hdd::Hdd>>,
+    hdd_coming: Option<std::sync::mpsc::Receiver<Box<crate::hdd::Hdd>>>,
 }
 
 impl Saver {
@@ -920,7 +924,7 @@ impl Saver {
             let v: Vec<&str> = SAVERS[1..].iter().map(|s| s.0).filter(|s| *s != "photos").collect();
             name = v[t as usize % v.len()];
         }
-        Saver { name, since: Instant::now(), look: *l, scene: Scene::new(1, 1), grain: 1, slow: 0, next: Instant::now(), photos: if name == "photos" { photos() } else { vec![] }, shown: None, coming: None }
+        Saver { name, since: Instant::now(), look: *l, scene: Scene::new(1, 1), grain: 1, slow: 0, next: Instant::now(), photos: if name == "photos" { photos() } else { vec![] }, shown: None, coming: None, hdd: None, hdd_coming: None }
     }
 
     /// Time for the next picture?
@@ -938,6 +942,9 @@ impl Saver {
         if self.name == "photos" {
             return self.draw_photo(c, r, t);
         }
+        if self.name == "hdd" {
+            return self.draw_hdd(c, r, t);
+        }
         let began = Instant::now();
         let (w, h) = ((r.w / self.grain).max(1), (r.h / self.grain).max(1));
         if (self.scene.w, self.scene.h) != (w, h) {
@@ -950,6 +957,42 @@ impl Saver {
         if self.slow > 8 && self.grain < 4 {
             self.grain += 1;
             self.slow = 0;
+        }
+    }
+}
+
+impl Saver {
+    /// The open hard drive, in all the screen's pixels (painted aside first).
+    fn draw_hdd(&mut self, c: &mut Canvas, r: Rect, t: f32) {
+        let k = crate::xapp::sharp_k();
+        let (w, h) = (r.w * k, r.h * k);
+        if let Some(d) = self.hdd_coming.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.hdd = Some(d);
+            self.hdd_coming = None;
+        }
+        match &mut self.hdd {
+            Some(d) if (d.w, d.h) == (w, h) => {
+                d.draw(t);
+                let a = d.area;
+                let inner = Rect::new(r.x + a.x / k, r.y + a.y / k, a.w / k, a.h / k);
+                if k > 1 {
+                    crate::xapp::sharp(c, &d.base.px, (w, h), r, k);
+                    crate::xapp::sharp(c, &d.frame, (a.w, a.h), inner, k);
+                } else {
+                    c.blit(&d.base.px, w, h, r.x, r.y);
+                    c.blit(&d.frame, a.w, a.h, inner.x, inner.y);
+                }
+            }
+            _ => {
+                // (the desk's colour while it is painted)
+                c.fill(r, 0x6a4f33);
+                if self.hdd_coming.is_none() {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let look = self.look;
+                    std::thread::spawn(move || tx.send(Box::new(crate::hdd::Hdd::new(w, h, k, &look))));
+                    self.hdd_coming = Some(rx);
+                }
+            }
         }
     }
 }

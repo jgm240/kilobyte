@@ -192,13 +192,30 @@ impl Desk {
             Pop::Switcher(..) => {}
             _ => tones::play("menu"),
         }
+        // (those of the dock grow out of their button, like windows: motion.rs)
+        let from = match &p {
+            Pop::Launcher(_) => Some(Hit::Programs),
+            Pop::Calendar(_) => Some(Hit::Clock),
+            Pop::Quick => Some(Hit::Status),
+            _ => None,
+        };
         self.pop = Some(p);
         self.hover(self.pointer.0, self.pointer.1);
         self.hurt_pop();
+        if matches!(self.pop, Some(Pop::Question(_))) {
+            self.hurt_all();
+        }
+        if let (Some(h), Some(to)) = (from, self.pop_rect()) {
+            let b = self.rail_place(&h);
+            self.zoom(Rect::new(b.x + b.w / 2 - 8, b.y + b.h / 2 - 8, 16, 16), to);
+        }
     }
 
     fn end_pop(&mut self) {
         self.hurt_pop();
+        if matches!(self.pop, Some(Pop::Question(_))) {
+            self.hurt_all();
+        }
         self.pop = None;
     }
 
@@ -262,6 +279,7 @@ impl Desk {
         for n in (0..SPACES).filter(|n| *n != space) {
             v.push((format!("To workspace {}", n + 1), Do::ToSpace(id, n)));
         }
+        v.push(("-".into(), Do::Nothing));
         v.push(("Close".into(), Do::Close(id)));
         self.open_menu(v, self.pointer.0, self.pointer.1);
     }
@@ -456,7 +474,7 @@ impl Desk {
                 on
             }
             Some(Pop::Menu(m)) => {
-                let i = if m.rect.contains(x, y) { ((y - m.rect.y - 5).div_euclid(ROW)).try_into().ok().filter(|i: &usize| *i < m.items.len()) } else { m.sel };
+                let i = if m.rect.contains(x, y) { ((y - m.rect.y - 5).div_euclid(ROW)).try_into().ok().filter(|i: &usize| *i < m.items.len() && m.items[*i].0 != "-") } else { m.sel };
                 std::mem::replace(&mut m.sel, i) != i
             }
             _ => false,
@@ -611,8 +629,15 @@ impl Desk {
             Some(Pop::Menu(m)) => {
                 let n = m.items.len();
                 match k.sym {
-                    Sym::Down | Sym::Tab => m.sel = Some(m.sel.map_or(0, |i| (i + 1) % n)),
-                    Sym::Up => m.sel = Some(m.sel.map_or(n - 1, |i| (i + n - 1) % n)),
+                    Sym::Down | Sym::Tab | Sym::Up => {
+                        // (a line between them is passed over)
+                        let up = k.sym == Sym::Up;
+                        let mut i = m.sel.map_or(if up { n - 1 } else { 0 }, |i| if up { (i + n - 1) % n } else { (i + 1) % n });
+                        if m.items[i].0 == "-" {
+                            i = if up { (i + n - 1) % n } else { (i + 1) % n };
+                        }
+                        m.sel = Some(i);
+                    }
                     Sym::Enter => {
                         if let Some(act) = m.sel.map(|i| m.items[i].1.clone()) {
                             self.end_pop();
@@ -727,7 +752,8 @@ impl Desk {
         let start = |t: &str, id: &str| (t.to_string(), Do::Start(id.to_string()));
         let Some(k) = i.map(|i| &self.icons[i]) else {
             if b == 3 {
-                self.open_menu(vec![start("New sticky note", "mb:sticky"), ("New folder".into(), Do::NewFolder), ("Shortcut to a program…".into(), Do::ToDesktop), start("Change the wallpaper…", "Settings:Wallpaper"), start("Settings", "mb:settings"), start("Terminal", "Terminal"), start("Help", "mb:help")], x, y);
+                let line = || ("-".to_string(), Do::Nothing);
+                self.open_menu(vec![start("New sticky note", "mb:sticky"), ("New folder".into(), Do::NewFolder), ("Shortcut to a program…".into(), Do::ToDesktop), line(), start("Change the wallpaper…", "Settings:Wallpaper"), start("Settings", "mb:settings"), line(), start("Terminal", "mb:terminal"), start("Help", "mb:help")], x, y);
             }
             return;
         };
@@ -889,6 +915,19 @@ impl Desk {
             if let Some(f) = self.valley.as_ref().and_then(|v| v.falling.as_ref()) {
                 f.draw(c);
             }
+            // the open hard drive: what moves, in the screen's own pixels
+            if let Some((d, ..)) = &self.hdd {
+                let n = self.scale.max(1);
+                let a = d.area;
+                let r = Rect::new(a.x / n, a.y / n, a.w / n, a.h / n);
+                if r.hits(clip) {
+                    if n > 1 {
+                        crate::xapp::sharp(c, &d.frame, (a.w, a.h), r, n);
+                    } else {
+                        c.blit(&d.frame, a.w, a.h, a.x, a.y);
+                    }
+                }
+            }
             self.draw_desktop(c, &l);
         }
         let hover = self.hover_part;
@@ -917,6 +956,10 @@ impl Desk {
         self.pets.iter().zip(&layers).filter(|(_, z)| **z == usize::MAX).for_each(|(p, _)| p.draw(c, &l));
         self.draw_inside_all(c, &l);
         if let Some(r) = self.pop_rect() {
+            // (a question waits for its answer: the rest steps back)
+            if matches!(self.pop, Some(Pop::Question(_))) {
+                c.shade(clip, 0x0a0812, 110);
+            }
             if Rect::new(r.x, r.y, r.w + SHADOW, r.h + SHADOW).hits(clip) {
                 let glass = self.lift(c, r);
                 c.shadow(r, corner(r), SHADOW, l.line);
@@ -989,7 +1032,10 @@ impl Desk {
                 let w = text_width(t);
                 let (x, y) = (r.x + (r.w - w) / 2, r.y + 38 + 17 * n as i32);
                 if !on {
-                    c.fill(Rect::new(x - 3, y, w + 6, 17), l.line);
+                    // (see-through, with rounded corners of pixels)
+                    c.shade(Rect::new(x - 2, y, w + 4, 17), l.line, 170);
+                    c.shade(Rect::new(x - 4, y + 1, 2, 15), l.line, 170);
+                    c.shade(Rect::new(x + w + 2, y + 1, 2, 15), l.line, 170);
                 }
                 c.text(x, y, t, if on { l.on_accent } else { 0xffffff });
             }
@@ -1207,6 +1253,10 @@ impl Desk {
             Some(Pop::Menu(m)) => {
                 for (i, (t, _)) in m.items.iter().enumerate() {
                     let q = Rect::new(r.x + 5, r.y + 5 + i as i32 * ROW, r.w - 10, ROW);
+                    if t == "-" {
+                        c.fill(Rect::new(q.x + 6, q.y + ROW / 2, q.w - 12, 1), mix(l.panel, l.text, 40));
+                        continue;
+                    }
                     let on = m.sel == Some(i);
                     if on {
                         c.chip(q, l.accent);
@@ -1413,6 +1463,9 @@ impl Desk {
         let mut todo = self.compose();
         let shape = self.shape();
         let mut c = std::mem::replace(&mut self.canvas, Canvas::new(1, 1));
+        // windows on their way (motion.rs): over the picture, and put back after
+        let (zoomed, places) = if self.zooming() { self.draw_zooms(&mut c, Instant::now()) } else { (vec![], vec![]) };
+        todo.extend(places);
         let hide = self.lock.is_some() || self.saver.is_some();
         // The screen keeps no pointer of its own: put back what is under it after.
         let n = 20 * self.pointer_size();
@@ -1428,6 +1481,9 @@ impl Desk {
             show(&c, r);
         }
         c.blit(&under, near.w, near.h, near.x, near.y);
+        for (i, p) in zoomed.into_iter().rev() {
+            c.px[i] = p;
+        }
         self.canvas = c;
     }
 
@@ -1666,6 +1722,155 @@ mod tests {
     }
 
     #[test]
+    fn windows_grow_out_of_the_dock() {
+        let (mut d, _one) = desk(1000, 700);
+        let mut screen = Canvas::new(1000, 700);
+        let mut show = |d: &mut Desk, screen: &mut Canvas| {
+            d.render(|c, r| {
+                let r = r.and(c.all());
+                for y in r.y..r.bottom() {
+                    let i = (y * c.w + r.x) as usize;
+                    screen.px[i..i + r.w as usize].copy_from_slice(&c.px[i..i + r.w as usize]);
+                }
+            })
+        };
+        show(&mut d, &mut screen);
+        d.open_native("mb:calc", None);
+        let id = d.focus.unwrap();
+        let (to, from) = (d.win(id).unwrap().rect, d.dock_spot("mb:calc"));
+        assert!(d.zooming() && from.x < RAIL && d.patience() <= 12);
+        // half way: outlines on the screen, between the dock and the window
+        d.zooms[0].start = Instant::now() - Duration::from_millis(60);
+        show(&mut d, &mut screen);
+        let ink = d.look.accent;
+        let on = (0..screen.px.len()).filter(|i| screen.px[*i] == ink && d.canvas.px[*i] != ink).count();
+        assert!(on > 200, "{}", on);
+        // the desktop's own picture has none of them
+        let mut again = d.canvas.px.clone();
+        d.hurt_all();
+        d.compose();
+        std::mem::swap(&mut again, &mut d.canvas.px);
+        assert!(again == d.canvas.px);
+        if let Some(dir) = std::env::var_os("MB_SHOT") {
+            for (k, ms) in [30u64, 90, 150, 210].iter().enumerate() {
+                d.zooms.clear();
+                d.zoom(from, to);
+                d.zooms[0].start = Instant::now() - Duration::from_millis(*ms);
+                show(&mut d, &mut screen);
+                crate::png::save(&std::path::Path::new(&dir).join(format!("zoom{}.png", k)), &screen.px.iter().map(|p| p & 0xffffff).collect::<Vec<_>>(), 1000, 700).unwrap();
+            }
+        }
+        // done: the last outlines are taken away from the screen, too
+        d.zooms[0].start = Instant::now() - Duration::from_secs(1);
+        show(&mut d, &mut screen);
+        show(&mut d, &mut screen);
+        assert!(!d.zooming());
+        assert!(screen.px == d.canvas.px || (0..screen.px.len()).filter(|i| screen.px[*i] != d.canvas.px[*i]).count() < 2000, "(only the pointer differs)");
+        // closing goes into the dock; with motion off nothing moves
+        d.close(id);
+        assert!(d.zooming());
+        d.zooms.clear();
+        d.zoom_last.clear();
+        d.change("motion", "0");
+        d.open_native("mb:calc", None);
+        assert!(!d.zooming());
+        d.settings.unset("motion");
+    }
+
+    /// Pictures of the desktop as one sees it, to look at (MB_SHOT=folder).
+    #[test]
+    fn a_tour_in_pictures() {
+        let Some(dir) = std::env::var_os("MB_SHOT") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let (mut d, _one) = desk(1280, 800);
+        let shot = |d: &mut Desk, name: &str| {
+            d.hurt_all();
+            d.compose();
+            crate::png::save(&dir.join(format!("{}.png", name)), &d.canvas.px.iter().map(|p| p & 0xffffff).collect::<Vec<_>>(), 1280, 800).unwrap();
+        };
+        shot(&mut d, "1-desktop");
+        d.toggle_launcher();
+        shot(&mut d, "2-programs");
+        d.end_pop();
+        d.show_pop(Pop::Calendar(0));
+        shot(&mut d, "3-calendar");
+        d.end_pop();
+        d.open_quick();
+        shot(&mut d, "4-quick");
+        d.end_pop();
+        d.open_native("mb:files", None);
+        d.open_native("mb:calc", None);
+        d.open_native("mb:settings", None);
+        for _ in 0..20 {
+            d.tick();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        shot(&mut d, "5-windows");
+        click(&mut d, 1200, 760, 3);
+        shot(&mut d, "6-menu");
+        d.end_pop();
+        d.note("Update available", "Megabyte 0.2 is ready to install. It takes a minute.", 60);
+        shot(&mut d, "7-note");
+        d.notes.clear();
+        d.switch(1);
+        shot(&mut d, "8-switcher");
+        d.end_pop();
+        // the desktop's own menu, and a window's
+        click(&mut d, 700, 740, 3);
+        shot(&mut d, "9-desktop-menu");
+        d.end_pop();
+        let r = d.windows.last().unwrap().rect;
+        click(&mut d, r.x + 120, r.y + 10, 3);
+        shot(&mut d, "10-window-menu");
+        d.end_pop();
+        d.ask_power("poweroff");
+        shot(&mut d, "11-power");
+        d.end_pop();
+        for id in d.windows.iter().map(|w| w.id).collect::<Vec<_>>() {
+            d.close(id);
+        }
+        d.open_terminal(None);
+        d.open_native("mb:about", None);
+        for _ in 0..30 {
+            d.tick();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        shot(&mut d, "12-about-terminal");
+        d.lock(None);
+        shot(&mut d, "13-lock");
+    }
+
+    #[test]
+    fn the_open_hard_drive_moves_on_the_desktop() {
+        let (mut d, _one) = desk(400, 260);
+        d.change("wallpaper", "hdd");
+        assert!(until(&mut d, |d| d.hdd.is_some()), "it is painted aside");
+        let r = { let a = d.hdd.as_ref().unwrap().0.area; Rect::new(a.x, a.y, a.w, a.h) };
+        d.hurt_all();
+        d.compose();
+        let before: Vec<u32> = (r.y..r.bottom()).flat_map(|y| (r.x..r.right()).map(move |x| (y * 400 + x) as usize)).map(|i| d.canvas.px[i]).collect();
+        // a moment later the platter and the arm are elsewhere
+        if let Some(h) = d.hdd.as_mut() {
+            h.1 = Instant::now() - Duration::from_millis(1700);
+            h.2 = Instant::now();
+        }
+        d.tick();
+        d.compose();
+        let after: Vec<u32> = (r.y..r.bottom()).flat_map(|y| (r.x..r.right()).map(move |x| (y * 400 + x) as usize)).map(|i| d.canvas.px[i]).collect();
+        assert!(before != after);
+        // covered by a window, it rests
+        d.open_native("mb:calc", None);
+        let id = d.focus.unwrap();
+        d.maximise(id);
+        if let Some(h) = d.hdd.as_mut() {
+            h.2 = Instant::now();
+        }
+        d.tick();
+        assert!(d.hdd.as_ref().unwrap().2 > Instant::now() + Duration::from_millis(500));
+        d.settings.unset("wallpaper");
+    }
+
+    #[test]
     fn what_was_copied_comes_back() {
         let (mut d, _one) = desk(900, 700);
         let v = Key { sym: Sym::Char('v'), mods: SUPER, repeat: false };
@@ -1827,6 +2032,24 @@ mod tests {
         assert!(!d.glass.on);
         d.settings.unset("glass");
         d.settings.unset("look");
+    }
+
+    #[test]
+    fn the_terminal_is_megabytes_own() {
+        let (mut d, _one) = desk(1024, 768);
+        let dir = home().join("Documents");
+        let _ = std::fs::create_dir_all(&dir);
+        d.start(&format!("Terminal:{}", dir.display()));
+        let w = d.windows.last().unwrap();
+        assert_eq!((w.app.as_str(), w.title.as_str()), ("mb:terminal", "Terminal"));
+        for k in "pwd".chars() {
+            key(&mut d, &k.to_string());
+        }
+        key(&mut d, "enter");
+        assert!(until(&mut d, |d| d.dump().contains("/Documents")), "{}", d.dump());
+        assert!(!d.dump().contains("Kilobyte") && !d.dump().contains("Program Manager"));
+        // the one of the Programs menu is this one, too
+        assert_eq!(crate::natives::instead("Terminal"), Some("mb:terminal"));
     }
 
     #[test]
@@ -2248,6 +2471,12 @@ mod tests {
         let r = d.note_rects()[0];
         click(&mut d, r.x + 30, r.bottom() - 20, 1);
         assert!(d.notes.is_empty() && d.windows[0].app == "mb:calc");
+        // (the right button only puts it away)
+        d.note_with("Title", "text", 9, Some(("Open".into(), Do::Start("mb:sound".into()))));
+        d.compose();
+        let r = d.note_rects()[0];
+        click(&mut d, r.x + 30, r.bottom() - 20, 3);
+        assert!(d.notes.is_empty() && d.windows.len() == 1);
         d.act(Do::Close(d.windows[0].id));
         d.change("cat", "1");
         d.tick();

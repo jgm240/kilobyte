@@ -49,7 +49,7 @@ pub const TABS: &[Tab] = &[
         row("double", "Double click", "How much time there is for the second click", "420", Choice(&[("300", "Short"), ("420", "Normal"), ("700", "Long"), ("1000", "Very long")])),
         row("one_click", "Open with one click", "For what lies on the desktop", "0", Switch),
     ] },
-    Tab { id: "Haptics", title: "Haptics", help: "What the trackpad of a Mac lets you feel", rows: &[
+    Tab { id: "Haptics", title: "Haptics", help: "Taps and clicks of a Mac's trackpad", rows: &[
         row("haptic_click", "The trackpad's click", "Lighter or firmer; Megabyte clicks for the trackpad then. Silent: only the pointer moves", "own", Choice(&[("own", "Its own"), ("light", "Light"), ("medium", "Medium"), ("firm", "Firm"), ("off", "Silent")])),
         row("haptic_soft", "Each knock is", "How the motor rounds it off (the driver's softness)", "144", Choice(&[("48", "Sharp"), ("144", "Normal"), ("224", "Soft")])),
         row("haptic_events", "Feel the desktop", "Taps for messages and mistakes, or for windows and menus, too", "some", Choice(&[("0", "Never"), ("some", "Messages"), ("all", "Everything")])),
@@ -63,7 +63,7 @@ pub const TABS: &[Tab] = &[
         row("hints", "Hints for new programs", "When you open one for the first time", "1", Switch),
         row("tips", "Tip of the day", "Something new at the first login of a day", "1", Switch),
     ] },
-    Tab { id: "Sounds", title: "Sounds", help: "What the desktop sounds like, and when", rows: &[
+    Tab { id: "Sounds", title: "Sounds", help: "How the desktop sounds, and when", rows: &[
         row("sounds", "Sounds of the desktop", "Music, films and your pet are not meant", "1", Switch),
         row("sound_set", "They sound like", "Listen: each choice plays something", "bells", Choice(&crate::tones::SETS)),
         row("sound_loud", "How loud", "Compared with everything else", "70", Slider(10, 100, 10, "%")),
@@ -79,7 +79,7 @@ pub const TABS: &[Tab] = &[
         row("plug", "A stick or memory card", "Programs on it are never started by themselves", "open", Choice(&[("open", "Open it"), ("ask", "Ask me"), ("nothing", "Nothing")])),
         row("disc", "A CD or DVD", "Music and films play, others are opened", "play", Choice(&[("play", "Play it"), ("ask", "Ask me"), ("nothing", "Nothing")])),
     ] },
-    Tab { id: "Clock", title: "Clock and calendar", help: "12 or 24 hours, the first day of the week", rows: &[
+    Tab { id: "Clock", title: "Clock and calendar", help: "12 or 24 hours, first weekday", rows: &[
         row("clock12", "The clock", "In the dock, on the lock screen and in the screen saver", "0", Choice(&[("0", "24 hours"), ("1", "12 hours")])),
         row("seconds", "Seconds in the dock", "Time you can watch", "0", Switch),
         row("week", "The week begins on", "In the calendar next to the clock", "1", Choice(&[("1", "Monday"), ("0", "Sunday")])),
@@ -97,13 +97,14 @@ pub const TABS: &[Tab] = &[
         row("rewind", "Keep versions of my files", "For Rewind: Documents, Desktop and Pictures, once an hour", "1", Switch),
         row("x_size", "Programs for other desktops", "How large X programs are drawn, such as Claude, GIMP, LibreOffice and the Browser. Windows opened after the change", "100", Choice(&[("50", "50%"), ("75", "75%"), ("100", "100%"), ("125", "125%"), ("150", "150%"), ("200", "200%")])),
         row("x_sharp", "Sharp X programs", "In all the pixels of a large screen. Off: in the desktop's pixels, if a program is slow", "1", Switch),
+        row("motion", "Motion", "Windows grow out of the dock and go back into it", "1", Switch),
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
         row("clips", "Remember what I copied", "Logo key and V shows the last 30. Only until you log out", "1", Switch),
         row("shadows", "Shadows", "Under windows and menus", "1", Switch),
         row("first", "Programs opens with", "", "start", Choice(&[("start", "Start here"), ("all", "All programs")])),
         row("recent", "Recent files in Programs", "What you worked on lately", "1", Switch),
     ] },
-    Tab { id: "Glass", title: "Glass", help: "See through the dock, menus and windows", rows: &[
+    Tab { id: "Glass", title: "Glass", help: "See-through dock, menus, windows", rows: &[
         row("glass", "Glass", "What lies behind shines through. It needs a computer that is not too slow", "0", Choice(&[("0", "Off"), ("bars", "Dock and menus"), ("all", "Windows, too")])),
         row("glass_clear", "How clear", "0%: nothing is seen through it. Text can always be read", "65", Slider(0, 100, 5, "%")),
         row("glass_depth", "3D effect", "How thick the glass is: light on its edges, which bend what is behind", "60", Slider(0, 100, 5, "%")),
@@ -126,7 +127,7 @@ pub const TABS: &[Tab] = &[
     Tab { id: "Light", title: "Brightness", help: "The screen of a laptop", rows: &[
         row("light", "Brightness", "", "", Slider(5, 100, 5, "%")),
     ] },
-    Tab { id: "Off", title: "Screen off", help: "When nobody uses the computer for a while", rows: &[
+    Tab { id: "Off", title: "Screen off", help: "When the computer is left alone", rows: &[
         row("screen_off", "Turn the screen off after", "Not while a film plays here. Music goes on", "10", Choice(&[("0", "Never"), ("2", "2 min"), ("5", "5"), ("10", "10"), ("15", "15"), ("30", "30"), ("60", "1 hour")])),
         row("screen_off_lock", "Lock it then", "Your password brings it back", "1", Switch),
     ] },

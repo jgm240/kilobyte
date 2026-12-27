@@ -73,7 +73,8 @@ pub fn round_picture(c: &mut Canvas, r: Rect, px: Option<&[Color]>, name: &str, 
     c.set_clip(old);
     if px.is_none() {
         let s: String = name.chars().next().map_or("?".into(), |c| c.to_uppercase().collect());
-        let n = (r.h / 24).max(1);
+        // (the nearest size: a letter about half as high as the picture)
+        let n = ((r.h + 12) / 24).max(1);
         c.text_big(r.x + (r.w - text_width(&s) * n) / 2, r.y + (r.h - 16 * n) / 2, &s, l.on_accent, n);
     }
 }

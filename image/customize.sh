@@ -203,6 +203,8 @@ if [ "$(cat /etc/kilobyte/variant 2>/dev/null)" = megabyte ]; then
     # the boot animation, and a boot menu that goes with it
     systemctl enable megabyte-splash.service
     /usr/lib/kilobyte/boot-style config
+    # its own name, and the picture while it turns off
+    /usr/lib/kilobyte/megabyte-identity
 fi
 update-initramfs -u -k all
 apt-get clean

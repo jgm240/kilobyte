@@ -218,8 +218,8 @@ pub fn category_colour(cat: &str) -> Color {
     }
 }
 
-pub const WALLPAPERS: [(&str, &str); 50] = [
-    ("living", "Living valley"),
+pub const WALLPAPERS: [(&str, &str); 51] = [
+    ("living", "Living valley"), ("hdd", "Open hard drive"),
         ("hills", "Hills"), ("mountains", "Mountains"), ("beach", "Beach"), ("forest", "Forest"), ("meadow", "Meadow"), ("desert", "Desert"),
     ("balloons", "Balloons"), ("sky", "Sky"), ("aurora", "Northern lights"), ("underwater", "Under water"), ("space", "Space"), ("city", "City at night"),
     ("gadgets", "Everything flies"), ("floppies", "Floppy disks"), ("sticks", "Flash drives"), ("drives", "Hard drives"), ("ssds", "SSDs"), ("discs", "Discs"),
@@ -387,6 +387,9 @@ fn hill(c: &mut Canvas, base: i32, high: i32, step: i32, seed: i32, col: Color, 
 pub fn wallpaper(name: &str, l: &Look, w: i32, h: i32) -> Canvas {
     if name == "living" {
         return crate::living::now(w, h, "");
+    }
+    if name == "hdd" {
+        return crate::hdd::Hdd::new(w, h, 1, l).picture();
     }
     if !matches!(name, "hills" | "city" | "sky" | "blocks" | "weave" | "plain") {
         if let Some(c) = crate::fine::pixels(name, l, w, h) {

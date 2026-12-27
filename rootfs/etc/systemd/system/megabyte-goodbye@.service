@@ -1,0 +1,18 @@
+[Unit]
+Description=Megabyte's picture while the computer turns off or restarts
+Documentation=file:/usr/lib/kilobyte/boot-style
+# Started with poweroff.target or reboot.target (the instance): from the
+# beginning of the end until the power goes, instead of the text console.
+DefaultDependencies=no
+ConditionPathExists=/usr/bin/megabyte
+ConditionPathExists=/dev/tty1
+
+[Service]
+Type=simple
+ExecCondition=/bin/sh -c '[ "$(/usr/lib/kilobyte/boot-style)" = animation ]'
+ExecStart=/usr/bin/megabyte --goodbye %i
+StandardInput=null
+StandardOutput=null
+
+[Install]
+WantedBy=%i.target

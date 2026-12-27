@@ -1828,7 +1828,7 @@ settings_items() {
         About      "About this computer"           "Processor, memory, disk and version"
     )
     case $(uname -m) in x86_64 | i?86) items+=(Graphics "Graphics" "Your graphics card and its driver") ;; esac
-    [ -z "${KB_MEGABYTE:-}" ] || items+=(Session "Other desktops" "Xfce, KDE, GNOME and others from APT, and back" \
+    [ -z "${KB_MEGABYTE:-}" ] || items+=(Session "Other desktops" "Xfce, KDE, GNOME and others" \
         XServer "X server: $([ -e /etc/kilobyte/nox ] && echo "off (noX)" || echo on)" "The desktop with X or without (noX)")
     # Megabyte: its desktop has pages of its own for colours, wallpaper, text
     # size and screen saver (megabyte/src/easy.rs); what is only about the
@@ -1838,7 +1838,7 @@ settings_items() {
         for ((i = 0; i < ${#items[@]}; i += 3)); do
             case ${items[i]} in
                 Windows | Pointer | Desktop | Display | Wallpaper | Appearance | Saver | Defaults) continue ;;
-                Update)     k+=(Update "Updates" "Get the newest Megabyte, or go back") ;;
+                Update)     k+=(Update "Updates" "The newest Megabyte, or go back") ;;
                 Wi-Fi)      k+=(Wi-Fi "Wi-Fi" "Connect to a wireless network") ;;
                 Hotspot)    k+=(Hotspot "Hotspot" "Share the Internet over Wi-Fi") ;;
                 Bluetooth)  k+=(Bluetooth "Bluetooth" "Headphones, mice, keyboards") ;;
@@ -1855,7 +1855,7 @@ settings_items() {
                 Software)   k+=(Software "Installed software" "Search, add and remove packages") ;;
                 Login)      k+=(Login "Start-up and login" "The boot animation, automatic login") ;;
                 Users)      k+=(Users "Users" "Add people, switch between them") ;;
-                Domain)     k+=(Domain "Company network" "Log in with a company or school account") ;;
+                Domain)     k+=(Domain "Company network" "Company or school accounts") ;;
                 Remote)     k+=(Remote "Remote login" "Let other computers use this one") ;;
                 Password)   k+=(Password "Password" "Change your password") ;;
                 Tasks)      k+=(Tasks "System Monitor" "What runs, and how busy it is") ;;

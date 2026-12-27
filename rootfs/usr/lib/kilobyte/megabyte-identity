@@ -1,0 +1,48 @@
+#!/bin/bash
+# Megabyte is a system of its own: its name in /etc/os-release (Debian's file
+# stays, set aside with dpkg-divert, so that its updates go there), at the
+# text console's login (/etc/issue), and the picture while the computer turns
+# off or restarts (megabyte-goodbye@.service). For computers with Megabyte's
+# desktop only; image/customize.sh and kb-update run it as root.
+#
+#   megabyte-identity [ROOT]     (ROOT: a system that is not running, for tests)
+set -eu
+root=${1:-}
+[ -x "$root/usr/bin/megabyte" ] || exit 0
+
+# what Debian says about itself, from its own file
+debian="$root/usr/lib/os-release.debian"
+if [ ! -e "$debian" ]; then
+    if [ -z "$root" ] && command -v dpkg-divert >/dev/null; then
+        dpkg-divert --quiet --package megabyte --divert /usr/lib/os-release.debian --rename --add /usr/lib/os-release
+    else
+        mv "$root/usr/lib/os-release" "$debian"
+    fi
+fi
+codename=$(sed -n 's/^VERSION_CODENAME=//p' "$debian" | tr -d '"')
+debver=$(sed -n 's/^VERSION_ID=//p' "$debian" | tr -d '"')
+version=$("$root/usr/bin/megabyte" --version 2>/dev/null | sed -n 's/^Megabyte Desktop //p' || true)
+[ -n "$root" ] && version=${MEGABYTE_VERSION:-$version}
+{
+    echo "PRETTY_NAME=\"Megabyte${version:+ $version}\""
+    echo 'NAME="Megabyte"'
+    [ -z "$version" ] || echo "VERSION=\"$version\""
+    echo 'ID=megabyte'
+    # (programs that know Debian treat it as Debian)
+    echo 'ID_LIKE=debian'
+    [ -z "$debver" ] || echo "VERSION_ID=\"$debver\""
+    [ -z "$codename" ] || echo "VERSION_CODENAME=$codename"
+    echo 'HOME_URL="https://github.com/jgm240/kilobyte"'
+    echo 'SUPPORT_URL="https://github.com/jgm240/kilobyte/discussions"'
+    echo 'BUG_REPORT_URL="https://github.com/jgm240/kilobyte/issues"'
+    echo 'LOGO=megabyte'
+} > "$root/usr/lib/os-release.new"
+mv "$root/usr/lib/os-release.new" "$root/usr/lib/os-release"
+[ -e "$root/etc/os-release" ] || ln -s ../usr/lib/os-release "$root/etc/os-release"
+
+# the text console's login
+printf '\nMegabyte on \\n (\\l)\n\n' > "$root/etc/issue"
+printf 'Megabyte\n' > "$root/etc/issue.net"
+
+# the last picture (not in a system that is not running)
+[ -n "$root" ] || systemctl enable megabyte-goodbye@poweroff.service megabyte-goodbye@reboot.service >/dev/null 2>&1 || true

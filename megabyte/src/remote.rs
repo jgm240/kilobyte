@@ -415,7 +415,7 @@ impl Native for Remote {
         }
         let mut y = q.y + 14;
         let mut x = q.x + 16;
-        for (t, k) in [("Windows, or xrdp", Kind::Desk), ("Kilobyte, or SSH", Kind::Shell)] {
+        for (t, k) in [("Windows, or xrdp", Kind::Desk), ("Megabyte, Linux or SSH", Kind::Shell)] {
             let b = Rect::new(x, y, text_width(t) + 24, 28);
             button(c, b, t, l, self.now.kind == k);
             self.hits.push((b.shift(-r.x, -r.y), Act::Kind(k)));
@@ -454,7 +454,7 @@ impl Native for Remote {
             }
             y += 8;
         }
-        let mut v = vec![(if self.probe.is_some() { "Looking for it…" } else if self.now.kind == Kind::Desk { "Connect" } else { "Its Kilobyte" }, Act::Connect)];
+        let mut v = vec![(if self.probe.is_some() { "Looking for it…" } else if self.now.kind == Kind::Desk { "Connect" } else { "Its programs" }, Act::Connect)];
         if self.now.kind == Kind::Shell {
             v.push(("Its command line", Act::Screen));
         }

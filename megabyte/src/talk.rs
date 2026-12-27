@@ -196,7 +196,7 @@ impl Messenger {
     pub fn new() -> Messenger {
         let back = Back::start(&["messenger"]);
         let mut m = Messenger {
-            said: if back.is_some() { "Looking for other Kilobyte computers on this network…" } else { "Python is needed for this." }.into(),
+            said: if back.is_some() { "Looking for other Megabyte and Kilobyte computers here…" } else { "Python is needed for this." }.into(),
             back,
             people: vec![("*".into(), "Everyone here".into(), String::new())],
             rooms: BTreeMap::new(),

@@ -488,7 +488,7 @@ fn art_for(id: &str) -> Option<&'static str> {
         "mb:browser" => "browser",
         "mb:x" => "xwin",
         "Mail" => "mail",
-        "Terminal" => "terminal",
+        "Terminal" | "mb:terminal" => "terminal",
         "Settings" => "settings",
         "Trash" => "trash",
         "Music" | "audio" => "music",
@@ -553,7 +553,7 @@ fn art_for(id: &str) -> Option<&'static str> {
         "OpenX" => "xwindow",
         "Users" => "users",
         "Restart" => "again",
-        "Install" => "install",
+        "Install" | "mb:install" => "install",
         "add" => "add",
         "mb:todo" => "todo",
         "mb:journal" => "journal",
@@ -631,6 +631,10 @@ fn art_for(id: &str) -> Option<&'static str> {
 
 /// Draw the program's icon with pixels `n` times as large (16n x 16n).
 pub fn draw(c: &mut Canvas, x: i32, y: i32, n: i32, id: &str, sign: &str, cat: &str) {
+    // Megabyte's own sign, for what is about Megabyte itself
+    if id == "mb:about" {
+        return logo(c, x + n, y + 2 * n, 2 * n, [0xff7a59, 0xffe3a3]);
+    }
     // (installed programs bring their own)
     if let Some(i) = crate::appicon::of(id, 16 * n) {
         return i.draw(c, x, y);

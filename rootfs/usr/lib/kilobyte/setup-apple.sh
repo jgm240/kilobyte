@@ -102,24 +102,35 @@ apple_is_ours() { # apple_is_ours DEVICE FIRST SECTORS
 gib() { awk -v b="$1" 'BEGIN { printf "%.0f GB", b / 1000000000 }'; }
 
 # The questions about the disk. Sets DISK, EFI_PART, APPLE_FIRST, APPLE_SECTORS.
-apple_choose() {
-    local v=() first n ss other
+# Whether this Mac can take the system (its boot part, nothing there yet):
+# sets EFI_PART and DISK, or says why not in APPLE_WHY.
+apple_check() {
+    local other
+    APPLE_WHY=
     if ! EFI_PART=$(apple_esp); then
-        kb_msg "Setup" "This Mac was not started from a boot part made for Megabyte.\n\nIn macOS, run the installer of Asahi Linux and choose \"UEFI environment only\", and leave room for Megabyte. Then start from there, with this stick plugged in." 13 66
+        APPLE_WHY="This Mac was not started from a boot part made for Megabyte.\n\nIn macOS, run the installer of Asahi Linux and choose \"UEFI environment only\", and leave room for Megabyte. Then start from there, with this stick plugged in."
         return 1
     fi
     DISK=/dev/$(lsblk -no PKNAME "$EFI_PART" | head -n 1)
-    [ -b "$DISK" ] || return 1
-    ss=$(blockdev --getss "$DISK")
+    [ -b "$DISK" ] || { APPLE_WHY="The Mac's disk was not found."; return 1; }
     # Another system has its boot loader in this boot part already.
     other=$(mktemp -d)
-    mount -o ro "$EFI_PART" "$other" || { kb_msg "Setup" "The boot part $EFI_PART cannot be read." 7 60; return 1; }
+    mount -o ro "$EFI_PART" "$other" || { rmdir "$other"; APPLE_WHY="The boot part $EFI_PART cannot be read."; return 1; }
     if [ -n "$(find "$other" -maxdepth 3 -ipath "$other/EFI/BOOT/BOOTAA64.EFI")" ]; then
         umount "$other"; rmdir "$other"
-        kb_msg "Setup" "There is a system in this boot part already, and Setup does not replace it.\n\nFor one more system, run the Asahi installer in macOS again: each system gets a boot part of its own." 12 64
+        APPLE_WHY="There is a system in this boot part already, and Setup does not replace it.\n\nFor one more system, run the Asahi installer in macOS again: each system gets a boot part of its own."
         return 1
     fi
     umount "$other"; rmdir "$other"
+}
+
+apple_choose() {
+    local v=() first n ss
+    if ! apple_check; then
+        kb_msg "Setup" "$APPLE_WHY" 13 66
+        return 1
+    fi
+    ss=$(blockdev --getss "$DISK")
     while read -r first n; do
         v+=("$first:$n" "$(gib $((n * ss))) of free space")
     done < <(apple_free "$DISK")

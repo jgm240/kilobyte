@@ -35,6 +35,10 @@ static SHARP: AtomicI32 = AtomicI32::new(1);
 pub fn set_sharp(n: i32) {
     SHARP.store(n.clamp(1, 4), Ordering::Relaxed);
 }
+/// The screen's pixels for one of the desktop's (both ways).
+pub fn sharp_k() -> i32 {
+    SHARP.load(Ordering::Relaxed)
+}
 
 /// How large X programs are (Settings > Desktop and windows), in percent of
 /// the desktop's own pixels. They are told so as the screen's dots per inch
@@ -46,6 +50,28 @@ pub fn size_percent() -> u32 {
 pub fn dpi(percent: u32) -> u32 {
     96 * percent / 100
 }
+/// The XSETTINGS of a desktop that is `percent` large (GTK, and Chromium and
+/// Electron through it, go by them): whole steps as the window scale, the
+/// rest in the dots per inch, as GNOME's settings daemon gives them.
+pub fn xsettings(percent: u32) -> Vec<u8> {
+    let f = percent as f64 / 100.0;
+    let scale = (f.floor() as i32).max(1);
+    let ints: [(&str, i32); 3] = [("Xft/DPI", (96.0 * f * 1024.0).round() as i32), ("Gdk/WindowScalingFactor", scale), ("Gdk/UnscaledDPI", (96.0 * f / scale as f64 * 1024.0).round() as i32)];
+    // little end first, serial, how many; each: type 0 (a number), its name, serial, value
+    let mut b = vec![0u8, 0, 0, 0];
+    b.extend(1u32.to_le_bytes());
+    b.extend((ints.len() as u32).to_le_bytes());
+    for (name, v) in ints {
+        b.extend([0u8, 0]);
+        b.extend((name.len() as u16).to_le_bytes());
+        b.extend(name.as_bytes());
+        b.extend(std::iter::repeat_n(0u8, (4 - name.len() % 4) % 4));
+        b.extend(0u32.to_le_bytes());
+        b.extend(v.to_le_bytes());
+    }
+    b
+}
+
 /// What the root window's RESOURCE_MANAGER says (as xrdb would put it there).
 pub fn resources(percent: u32) -> String {
     format!("Xft.dpi:\t{}\n", dpi(percent))
@@ -350,6 +376,10 @@ impl XApp {
         // how large its programs are drawn (STRING is atom 31)
         let rm = x.atom("RESOURCE_MANAGER")?;
         x.set_text(root, rm, 31, resources(self.percent * self.k as u32).as_bytes());
+        // ... and as XSETTINGS: our window owns the selection, its property says them
+        let (sel, prop) = (x.atom("_XSETTINGS_S0")?, x.atom("_XSETTINGS_SETTINGS")?);
+        x.set_text(me, prop, prop, &xsettings(self.percent * self.k as u32));
+        x.request(22, 0, &[me, sel, 0]);
         x.set(root, "_NET_CURRENT_DESKTOP", CARDINAL, &[0])?;
         self.x = Some(x);
         self.resize()?;
@@ -875,6 +905,14 @@ mod tests {
     fn programs_are_told_their_size() {
         assert_eq!((dpi(100), dpi(150), dpi(50), dpi(200)), (96, 144, 48, 192));
         assert_eq!(resources(125), "Xft.dpi:\t120\n");
+        // XSETTINGS: 150 % is a window scale of 1 and 144 dots per inch; 200 % a scale of 2
+        let b = xsettings(150);
+        assert_eq!((b[0], u32::from_le_bytes(b[8..12].try_into().unwrap())), (0, 3));
+        assert_eq!(&b[16..23], b"Xft/DPI");
+        assert_eq!(i32::from_le_bytes(b[28..32].try_into().unwrap()), 144 * 1024);
+        let b = xsettings(200);
+        let at = b.windows(23).position(|w| w == b"Gdk/WindowScalingFactor").unwrap() + 24 + 4;
+        assert_eq!(i32::from_le_bytes(b[at..at + 4].try_into().unwrap()), 2);
         // (the setting, with what is not a number or too much)
         assert!((25..=400).contains(&size_percent()));
     }

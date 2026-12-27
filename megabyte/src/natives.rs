@@ -164,6 +164,8 @@ pub trait Native {
 /// The programs here, as lines of Kilobyte's table: ID|category|name|help|sign|size.
 pub const TABLE: &str = "\
 mb:files|main|Files|Your folders and files, with icons|Fi|M
+mb:install|system|Install Megabyte|Copy this system to the computer's disk|↓↓|M
+mb:terminal|system|Terminal|Tell the computer what to do in words|>_|M
 mb:paint|accessories|Pixel Paint|Draw pixel pictures and save them as PNG|Px|M
 mb:view|media|Picture Viewer|Look at the pictures in your Pictures folder|Pi|M
 mb:edit|main|Editor|Write and change text|Ed|L
@@ -231,6 +233,8 @@ mb:four|games|Four in a Row|Four of your colour in a row win|4 |M
 /// Kilobyte's text-mode programs that have one of these instead.
 pub const INSTEAD: &[(&str, &str)] = &[
     ("Files", "mb:files"),
+    ("Terminal", "mb:terminal"),
+    ("Install", "mb:install"),
     ("Paint", "mb:paint"),
     ("Pictures", "mb:view"),
     ("Editor", "mb:edit"),
@@ -354,6 +358,7 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:cards" => Box::new(more::Cards::new()),
         "mb:piano" => Box::new(more::Piano::new()),
         "mb:haptics" => Box::new(crate::buzz::Haptics::new(settings)),
+        "mb:install" => Box::new(crate::setup::Setup::new()),
         "mb:recorder" => Box::new(more::Recorder::new()),
         "mb:breathe" => Box::new(more::Breathe::new()),
         "mb:calm" => Box::new(crate::calm::Calm::new()),
@@ -366,7 +371,7 @@ pub fn make(id: &str, path: Option<&Path>, settings: &Settings) -> Option<Box<dy
         "mb:bricks" => Box::new(play::Bricks::new()),
         "mb:pairs" => Box::new(play::Pairs::new(1)),
         "mb:four" => Box::new(play::Four::new(1)),
-        "mb:about" => Box::new(About),
+        "mb:about" => Box::new(About::new()),
         "mb:edit" => Box::new(apps::Editor::new(path)),
         "mb:calc" => Box::new(apps::Calc::new()),
         "mb:clock" => Box::new(apps::Clock::new()),
@@ -680,7 +685,7 @@ impl Files {
                 self.hidden = !self.hidden;
                 self.read();
             }
-            "terminal" => self.asks.push(Ask::Start("Terminal".into())),
+            "terminal" => self.asks.push(Ask::Start(format!("Terminal:{}", self.dir.display()))),
             "all" => self.sel = (0..self.list.len()).collect(),
             _ => {}
         }
@@ -1921,30 +1926,95 @@ impl Native for Looks {
 }
 
 // --- About -----------------------------------------------------------------------------------
-struct About;
+/// About this computer: Megabyte, its version and channel, what the computer is.
+struct About {
+    /// What is shown: name and value.
+    facts: Vec<(&'static str, String)>,
+    version: String,
+    asks: Vec<Ask>,
+    button: Rect,
+}
+
+impl About {
+    fn new() -> About {
+        let read = |p: &str| std::fs::read_to_string(p).map(|t| t.trim_matches(|c: char| c.is_whitespace() || c == '\0').to_string()).ok().filter(|t| !t.is_empty());
+        let model = read("/proc/device-tree/model").or_else(|| {
+            let (v, n) = (read("/sys/class/dmi/id/sys_vendor").unwrap_or_default(), read("/sys/class/dmi/id/product_name")?);
+            Some(if n.starts_with(&v) || v.is_empty() || v.contains("To be filled") { n } else { format!("{} {}", v, n) })
+        });
+        let cpu = std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("model name").map(|v| v.trim_start_matches([' ', '\t', ':']).split_whitespace().collect::<Vec<_>>().join(" "))));
+        // (Macs with Apple's chips say which in the device tree)
+        let cpu = cpu.or_else(|| {
+            let c = read("/proc/device-tree/compatible")?;
+            let chip = c.split('\0').find_map(|x| x.strip_prefix("apple,t"))?;
+            Some(match chip { "8103" => "Apple M1", "8112" => "Apple M2", "6000" => "Apple M1 Pro", "6001" => "Apple M1 Max", "6002" => "Apple M1 Ultra", "6020" => "Apple M2 Pro", "6021" => "Apple M2 Max", "6022" => "Apple M2 Ultra", _ => "Apple silicon" }.to_string())
+        });
+        let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+        let mem = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("MemTotal:").and_then(|v| v.trim().trim_end_matches(" kB").parse::<u64>().ok())));
+        let mut facts = vec![];
+        if let Some(m) = model {
+            facts.push(("Computer", m));
+        }
+        if let Some(c) = cpu {
+            facts.push(("Processor", if cores > 0 { format!("{}, {} cores", c, cores) } else { c }));
+        }
+        if let Some(m) = mem {
+            facts.push(("Memory", format!("{} GB", (m as f64 / 1048576.0).round().max(1.0))));
+        }
+        if let Some(f) = sys::room(Path::new("/")) {
+            facts.push(("Disk", format!("{} free", size_text(f))));
+        }
+        if let Some(h) = read("/etc/hostname") {
+            facts.push(("Name", h));
+        }
+        let channel = if read("/etc/kilobyte/channel").as_deref() == Some("test") { "test versions" } else { "the usual updates" };
+        let commit = read("/usr/share/kilobyte/commit").map(|c| c.chars().take(7).collect::<String>()).filter(|c| c != "unknown");
+        let version = format!("Version {}{} · {}", env!("CARGO_PKG_VERSION"), commit.map_or(String::new(), |c| format!(" ({})", c)), channel);
+        About { facts, version, asks: vec![], button: Rect::default() }
+    }
+}
 
 impl Native for About {
     fn title(&self) -> String {
         "About Megabyte".into()
     }
     fn size(&self) -> (i32, i32) {
-        (430, 262)
+        (500, 190 + 22 * self.facts.len() as i32 + 60)
     }
     fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look) {
         c.fill(r, l.panel);
-        icons::logo(c, r.x + 22, r.y + 26, 12, crate::look::sign(l));
-        c.text_big(r.x + 124, r.y + 20, "Megabyte", l.text, 3);
-        c.text(r.x + 126, r.y + 72, &format!("Desktop {}", env!("CARGO_PKG_VERSION")), l.dim);
-        let t = "Kilobyte with real pixels: every program of Kilobyte in a window of its own, on a desktop drawn pixel by pixel, with a pixel font made for it.\n\nFree software (GNU GPL, version 3 or later). Its design follows DiomedesOS Shell. The font in the text windows is the console font of Debian.";
-        for (i, line) in wrap(t, r.w - 44).iter().enumerate() {
-            c.text(r.x + 22, r.y + 112 + 17 * i as i32, line, l.text);
+        // the sign and the name, on a band of the accent colour
+        let band = Rect::new(r.x, r.y, r.w, 112);
+        c.fill(band, mix(l.panel, l.accent, 30));
+        icons::logo(c, r.x + 28, r.y + 26, 10, crate::look::sign(l));
+        c.text_big(r.x + 116, r.y + 26, "Megabyte", l.text, 3);
+        c.text_fit(r.x + 118, r.y + 78, r.w - 130, &self.version, l.dim);
+        let mut y = band.bottom() + 20;
+        for (k, v) in &self.facts {
+            c.text(r.x + 28, y, k, l.dim);
+            c.text_fit(r.x + 128, y, r.w - 150, v, l.text);
+            y += 22;
         }
+        self.button = Rect::new(r.x + 28, y + 10, 170, 30);
+        button(c, self.button, "Check for updates", l, false);
+        let credit = "Free software (GNU GPL 3 or later), made with Debian and Kilobyte. Its design follows DiomedesOS Shell.";
+        for (i, line) in wrap(credit, r.w - 56).iter().take(2).enumerate() {
+            c.text(r.x + 28, r.bottom() - 44 + 17 * i as i32, line, mix(l.dim, l.panel, 60));
+        }
+        // (the button is found from the inside's top left)
+        self.button = Rect::new(self.button.x - r.x, self.button.y - r.y, self.button.w, self.button.h);
     }
     fn key(&mut self, _: &Key) -> bool {
         false
     }
-    fn mouse(&mut self, _: Mouse, _: i32, _: i32, _: Rect) -> bool {
+    fn mouse(&mut self, m: Mouse, x: i32, y: i32, _: Rect) -> bool {
+        if m == Mouse::Down(1) && self.button.contains(x, y) {
+            self.asks.push(Ask::Start("Settings:Update".into()));
+        }
         false
+    }
+    fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.asks)
     }
 }
 
@@ -2029,6 +2099,10 @@ mod tests {
     fn all_of_them_draw_at_any_size() {
         for line in TABLE.lines() {
             let id = line.split('|').next().unwrap();
+            // (the Terminal is a window of text: desk.rs, open_terminal)
+            if id == "mb:terminal" {
+                continue;
+            }
             let mut n = make(id, None, &Settings::load()).unwrap();
             for (w, h) in [n.size(), (120, 60), (1, 1), (1500, 900)] {
                 let mut c = Canvas::new(w, h);

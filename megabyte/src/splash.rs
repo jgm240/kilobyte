@@ -240,6 +240,51 @@ pub fn run() -> i32 {
     0
 }
 
+/// The last picture, while the computer turns off or restarts
+/// (`megabyte --goodbye poweroff|reboot`, megabyte-goodbye@.service): the sign
+/// as at the end of the start, and what happens. It is drawn again and again,
+/// as the desktop and the login put the console back to text while they end,
+/// until it is ended itself; then the picture stays to the last.
+pub fn goodbye(what: &str) -> i32 {
+    let Ok(tty) = sys::open_rw("/dev/tty1") else { return 1 };
+    let Ok(signals) = sys::catch(&[sys::SIGTERM, sys::SIGINT, sys::SIGHUP]) else { return 1 };
+    let words = if what == "reboot" { "Restarting…" } else { "Turning off…" };
+    let mut screen: Option<Screen> = None;
+    let mut small = Canvas::new(1, 1);
+    let since = Instant::now();
+    loop {
+        let _ = sys::ioctl_int(tty.as_raw_fd(), KDSETMODE, 1);
+        // (the desktop lets go of the screen a moment after it is told to end)
+        if screen.is_none() {
+            screen = Screen::open().ok();
+        }
+        if let Some(s) = &mut screen {
+            s.scale = (s.full().1 / 400).max(1);
+            let (w, h) = s.size();
+            if (small.w, small.h) != (w, h) {
+                small = Canvas::new(w, h);
+            }
+            last_picture(&mut small, words);
+            s.show(&small, small.all());
+            s.flush();
+        }
+        let mut fd = [sys::PollFd { fd: signals.as_raw_fd(), events: sys::POLLIN, revents: 0 }];
+        if sys::wait_for(&mut fd, if since.elapsed() < Duration::from_secs(5) { 150 } else { 500 }) {
+            return 0;
+        }
+    }
+}
+
+/// The picture of the end: the sign, and below it what happens.
+pub fn last_picture(c: &mut Canvas, words: &str) {
+    frame(c, 30.0);
+    let (w, h) = (c.w, c.h);
+    let y = h * 53 / 100;
+    let x = (w - text_width(words)) / 2;
+    c.text(x + 1, y + 1, words, mix(0x1b1726, 0, 80));
+    c.text(x, y, words, 0xf4e7c8);
+}
+
 /// The desktop is here: the picture ends, and the screen is ours.
 pub fn end() {
     let dir = Path::new(DIR);
@@ -276,5 +321,18 @@ mod tests {
         assert!(a.px == b.px);
         frame(&mut b, 3.0);
         assert!(a.px != b.px);
+    }
+
+    #[test]
+    fn the_last_picture_says_what_happens() {
+        let (mut a, mut b) = (Canvas::new(640, 400), Canvas::new(640, 400));
+        last_picture(&mut a, "Turning off…");
+        frame(&mut b, 30.0);
+        // (the words are there, below the sign)
+        let diff: Vec<usize> = (0..a.px.len()).filter(|i| a.px[*i] != b.px[*i]).collect();
+        assert!(!diff.is_empty() && diff.iter().all(|i| *i as i32 / 640 >= 212 && *i as i32 / 640 < 232));
+        if let Some(d) = std::env::var_os("MB_SHOT") {
+            crate::png::save(&std::path::Path::new(&d).join("goodbye.png"), &a.px, 640, 400).unwrap();
+        }
     }
 }

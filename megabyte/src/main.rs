@@ -27,6 +27,8 @@ mod forecast;
 mod form;
 mod games;
 mod haptic;
+mod hdd;
+mod setup;
 mod buzz;
 mod gate;
 mod gfx;
@@ -125,6 +127,7 @@ fn main() {
             }
         },
         Some("--splash") => splash::run(),
+        Some("--goodbye") => splash::goodbye(args.get(1).map_or("poweroff", String::as_str)),
         Some("--login") if args.len() == 2 => greet::run(&args[1]),
         Some("--login-picture") => greet::picture(&args[1..]),
         Some("--sound") if args.len() == 2 => tones::alone(&args[1]),

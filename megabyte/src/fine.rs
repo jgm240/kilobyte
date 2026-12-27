@@ -82,6 +82,9 @@ pub fn ridge(x: f32, seed: i32) -> f32 {
 
 /// What a wallpaper of this name looks like at `w` x `h`, or None: there is none.
 pub fn paint(name: &str, l: &Look, w: i32, h: i32) -> Option<Canvas> {
+    if name == "hdd" {
+        return Some(crate::hdd::Hdd::new(w, h, 1, l).picture());
+    }
     if name == "living" {
         let m = crate::living::Moment::now();
         return Some(crate::valley::paint(w, h, &m, &crate::living::Air::now(&m, "")));

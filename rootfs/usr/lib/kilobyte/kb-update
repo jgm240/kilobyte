@@ -154,7 +154,7 @@ cmd_apply() {
     # Every program is checked in its own language before anything is installed.
     for f in "$src/usr/bin/kilobyte" "$src"/usr/sbin/kilobyte-* "$src"/usr/lib/kilobyte/*.sh \
              "$src"/usr/lib/kilobyte/apps/* "$src"/usr/lib/kilobyte/kb-* "$src"/usr/lib/kilobyte/py/*.py \
-             "$src"/usr/lib/kilobyte/quick "$src"/usr/lib/kilobyte/m1n1-logo; do
+             "$src"/usr/lib/kilobyte/quick "$src"/usr/lib/kilobyte/m1n1-logo "$src"/usr/lib/kilobyte/megabyte-identity; do
         [ -f "$f" ] || continue
         case "$f $(head -n 1 "$f")" in
             *.py\ * | *python*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], "rb").read())' "$f" ;;
@@ -180,7 +180,7 @@ cmd_apply_from() {
 OWN_FILES="usr/bin/kilobyte usr/bin/kbutils usr/bin/megabyte usr/sbin/kilobyte-install usr/sbin/kilobyte-firstboot etc/profile.d/kilobyte.sh
     etc/sudoers.d/kilobyte etc/gpm.conf etc/elinks/elinks.conf etc/default/grub etc/grub.d/11_kilobyte_undo
     etc/systemd/system/kilobyte-wifi.service etc/systemd/system/kilobyte-post.service
-    etc/systemd/system/kilobyte-resize.service etc/systemd/system/kilobyte-bootlogo.service etc/systemd/system/megabyte-splash.service
+    etc/systemd/system/kilobyte-resize.service etc/systemd/system/kilobyte-bootlogo.service etc/systemd/system/megabyte-splash.service etc/systemd/system/megabyte-goodbye@.service
     etc/systemd/system/kilobyte-swap.service etc/systemd/system/kilobyte-undo.service
     etc/systemd/system/kilobyte-backup.service etc/systemd/system/kilobyte-backup.timer
     etc/systemd/system/kilobyte-access.service etc/systemd/system/kilobyte-bbs.service etc/systemd/system/kilobyte-fan.service
@@ -304,7 +304,7 @@ install_tree() {
     chmod 755 /usr/lib/kilobyte/kb-* /usr/lib/kilobyte/wifi-up /usr/lib/kilobyte/post \
         /usr/lib/kilobyte/resize-root /usr/lib/kilobyte/apps/*
     [ -f /usr/lib/kilobyte/bootlogo ] && chmod 755 /usr/lib/kilobyte/bootlogo
-    for f in quick m1n1-logo; do [ ! -f "/usr/lib/kilobyte/$f" ] || chmod 755 "/usr/lib/kilobyte/$f"; done
+    for f in quick m1n1-logo megabyte-identity; do [ ! -f "/usr/lib/kilobyte/$f" ] || chmod 755 "/usr/lib/kilobyte/$f"; done
     [ -f /usr/lib/kilobyte/boot-style ] && chmod 755 /usr/lib/kilobyte/boot-style
     install -m 755 "$src/usr/bin/kilobyte" /usr/bin/kilobyte
     [ ! -f /usr/bin/megabyte.new ] || mv /usr/bin/megabyte.new /usr/bin/megabyte
@@ -326,6 +326,7 @@ install_tree() {
              etc/systemd/system/kilobyte-access.service etc/systemd/system/kilobyte-bbs.service \
              etc/systemd/system/kilobyte-bbs-update.service etc/systemd/system/kilobyte-bbs-update.path \
              etc/systemd/system/kilobyte-fan.service etc/systemd/system/megabyte-splash.service \
+             etc/systemd/system/megabyte-goodbye@.service \
              etc/systemd/system/kilobyte-graphics.service \
              etc/systemd/network/15-kilobyte-screen-go.network etc/systemd/network/15-kilobyte-screen-client.network \
              etc/alsa/conf.d/60-kilobyte-screen.conf \
@@ -470,6 +471,8 @@ install_tree() {
     if [ "$variant" = megabyte ]; then
         systemctl enable megabyte-splash.service 2>/dev/null || true
         /usr/lib/kilobyte/boot-style config
+        # (its own name, and its last picture)
+        /usr/lib/kilobyte/megabyte-identity 2>/dev/null || true
     fi
     # The boot menu gets its "undo the last update" entry.
     if [ ! -d /run/live/medium ] && command -v update-grub >/dev/null; then

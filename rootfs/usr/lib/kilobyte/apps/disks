@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Disks: a careful partition manager. It can make a new partition in free space,
-# give one a fresh file system, or turn one back into free space. It never
+# give one a fresh file system, check and repair one, or turn one back into
+# free space; copy a whole disk onto another, write a disk image (ISO) onto a
+# USB stick, save a disk as an image file, or make a disk one empty drive. It never
 # touches the partition the computer runs from, and on Macs with Apple's chips
 # it never touches Apple's own partitions (changing them can mean restoring the
 # whole Mac). Destructive steps run as root behind your password and check
@@ -58,6 +60,28 @@ protected() { # protected DEV
             echo "only partitions Megabyte made can be changed on a Mac"; return 0
         fi
     fi
+    return 1
+}
+
+# True if a whole disk must not be overwritten, with the reason on stdout:
+# the computer's own disk, the stick a live system runs from, anything in use
+# as the system, and every disk with Apple's partitions on it.
+disk_protected() { # disk_protected DISK
+    local disk=$1 m t
+    [ -b "$disk" ] || { echo "it is not there"; return 0; }
+    [ "${disk#/dev/}" = "$(system_disk)" ] && { echo "the computer runs from it"; return 0; }
+    while read -r m; do
+        case $m in
+            / | /boot | /boot/efi | /run/live/medium) echo "the computer runs from it"; return 0 ;;
+            "[SWAP]") echo "it holds the swap area in use"; return 0 ;;
+        esac
+    done < <(lsblk -lno MOUNTPOINT "$disk" 2>/dev/null)
+    # (from the partition table itself: it does not need udev to know)
+    while read -r t; do
+        case $t in
+            "$APFS" | "$APFS_ISC" | "$APFS_RECOVERY" | "$APPLE_BOOT") echo "macOS is on it"; return 0 ;;
+        esac
+    done < <(sfdisk -d "$disk" 2>/dev/null | grep -o 'type=[0-9A-Fa-f-]*' | cut -d= -f2 | tr 'A-Z' 'a-z')
     return 1
 }
 
@@ -120,6 +144,79 @@ act() { # act FUNC ARGS... : run one step, show what it said
     return $rc
 }
 
+# A gauge for a step that prints percentages, one a line.
+with_gauge() { # with_gauge TITLE FUNC ARGS...
+    local title=$1 rc
+    shift
+    rm -f /run/kilobyte-disks.result
+    { "$@" 2>/run/kilobyte-disks.why; echo $? > /run/kilobyte-disks.result; } | kb_dialog --title " $title " --gauge "Working... do not take any drive out." 8 66 0
+    rc=$(cat /run/kilobyte-disks.result 2>/dev/null || echo 1)
+    if [ "$rc" = 0 ]; then
+        kb_msg "$title" "$(tail -n 3 /run/kilobyte-disks.why | grep -v '^[0-9]*$' | tail -n 1)" 9 66
+    else
+        kb_msg "$title" "\Z1It did not work.\Zn\n\n$(tail -n 2 /run/kilobyte-disks.why)" 11 66
+    fi
+    return "$rc"
+}
+
+# The disks there are, but this one: DEV and a line about it.
+other_disks() { # other_disks EXCEPT [usb]
+    local d size name tran rm
+    while read -r d size tran rm; do
+        [ "/dev/$d" = "$1" ] && continue
+        [ "${2:-}" = usb ] && [ "$tran" != usb ] && [ "$rm" != 1 ] && continue
+        name=$(lsblk -dno MODEL "/dev/$d" 2>/dev/null | xargs)
+        printf '%s\t%s  %s%s\n' "/dev/$d" "$size" "${name:-disk}" "$([ "$tran" = usb ] && echo "  (USB)")"
+    done < <(lsblk -dno NAME,SIZE,TRAN,RM -e 7,11 2>/dev/null | grep -vE '^(loop|sr|ram|zram)')
+}
+
+clone_menu() { # clone_menu SOURCE
+    local src=$1 items=() dst line why
+    while IFS=$'\t' read -r dst line; do items+=("$dst" "$line"); done < <(other_disks "$src")
+    [ ${#items[@]} -gt 0 ] || { kb_msg "Copy a disk" "There is no other disk to copy onto. Plug one in." 8 60; return; }
+    dst=$(kb_dialog --title " Copy $src onto... " --ok-label "Next" --cancel-label "Back" --no-tags --menu \
+        "Everything on $src is copied onto the disk you choose: partitions, files, all of it. What is on that disk now is erased." 15 72 6 "${items[@]}") || return
+    why=$(disk_protected "$dst") && { kb_msg "Copy a disk" "\Z1$dst cannot be written: $why.\Zn" 8 60; return; }
+    kb_yesno "Copy a disk" "Copy \Zb$src\Zn ($(lsblk -dno SIZE,MODEL "$src" | xargs))\nonto \Zb$dst\Zn ($(lsblk -dno SIZE,MODEL "$dst" | xargs))?\n\n\Z1Everything on $dst is erased.\Zn This cannot be undone." 12 70 || return
+    with_gauge "Copying $src" root_clone "$src" "$dst"
+}
+
+# Disk images in the usual places, newest first.
+images() {
+    local h=${SUDO_USER:+$(getent passwd "$SUDO_USER" | cut -d: -f6)}
+    h=${h:-$HOME}
+    find "$h" "$h/Downloads" "$h/Desktop" -maxdepth 1 -type f \( -iname '*.iso' -o -iname '*.img' -o -iname '*.img.xz' -o -iname '*.img.gz' -o -iname '*.iso.xz' -o -iname '*.img.zst' -o -iname '*.raw' \) -printf '%T@\t%p\n' 2>/dev/null | sort -rn | cut -f2 | awk '!seen[$0]++' | head -n 12
+}
+
+flash_menu() {
+    local items=() f img dst line why
+    while read -r f; do items+=("$f" "$(basename "$f")  $(ssize "$(stat -c %s "$f")")"); done < <(images)
+    items+=("other" "Another file...")
+    img=$(kb_dialog --title " Write a disk image " --ok-label "Next" --cancel-label "Back" --no-tags --menu \
+        "Which image? (ISO and IMG files, also packed as .xz, .gz or .zst)" 17 74 9 "${items[@]}") || return
+    if [ "$img" = other ]; then
+        img=$(kb_dialog --title " Choose the image " --fselect "${SUDO_HOME:-$HOME}/" 14 70) || return
+    fi
+    [ -f "$img" ] || { kb_msg "Write a disk image" "That is not a file." 7 50; return; }
+    items=()
+    while IFS=$'\t' read -r dst line; do items+=("$dst" "$line"); done < <(other_disks "" usb)
+    [ ${#items[@]} -gt 0 ] || { kb_msg "Write a disk image" "No USB stick or memory card was found. Plug one in and try again." 8 64; return; }
+    dst=$(kb_dialog --title " Onto which stick? " --ok-label "Next" --cancel-label "Back" --no-tags --menu \
+        "$(basename "$img") is written onto the stick you choose. Everything on it now is erased." 14 72 6 "${items[@]}") || return
+    why=$(disk_protected "$dst") && { kb_msg "Write a disk image" "\Z1$dst cannot be written: $why.\Zn" 8 60; return; }
+    kb_yesno "Write a disk image" "Write \Zb$(basename "$img")\Zn\nonto \Zb$dst\Zn ($(lsblk -dno SIZE,MODEL "$dst" | xargs))?\n\n\Z1Everything on $dst is erased.\Zn" 11 70 || return
+    with_gauge "Writing $(basename "$img")" root_flash "$img" "$dst"
+}
+
+save_menu() { # save_menu DISK
+    local src=$1 h name file
+    h=${SUDO_USER:+$(getent passwd "$SUDO_USER" | cut -d: -f6)}
+    name="$(basename "$src")-$(date +%Y-%m-%d).img.gz"
+    file=$(kb_input "Save as an image" "Where should the image go? (a folder on another drive with enough room)" "${h:-$HOME}/$name") || return
+    case $file in "$src"* | /dev/*) kb_msg "Save as an image" "That is a disk, not a file." 7 50; return ;; esac
+    with_gauge "Saving $src" root_save "$src" "$file"
+}
+
 partition_menu() { # partition_menu DISK DEV
     local disk=$1 dev=$2 why fs label size info
     why=$(protected "$dev") && {
@@ -130,6 +227,7 @@ partition_menu() { # partition_menu DISK DEV
         sel=$(kb_dialog --title " $dev " --ok-label "Do it" --cancel-label "Back" --no-tags --menu \
             "$(root_info "$dev")" 15 68 3 \
             format "Give it a fresh file system (erases it)" \
+            check  "Check it and repair what is wrong" \
             erase  "Turn it into free space (erases it)" \
             name   "Only change its name (label)") || return
         case $sel in
@@ -144,6 +242,8 @@ partition_menu() { # partition_menu DISK DEV
             name)
                 label=$(kb_input "Name" "A new name for the drive:" "") || continue
                 act root_label "$dev" "$label" && return ;;
+            check)
+                act root_check "$dev" ;;
         esac
     done
 }
@@ -178,9 +278,18 @@ disk_menu() { # disk_menu DISK
             [ -n "$first" ] && items+=("f:$first:$all" "free space  $(ssize $((all * 512)))")
         done < <(free_gaps "$disk" $((ALIGN * 16)))
         [ ${#items[@]} -gt 0 ] || items=(x "No partitions and no free space here.")
+        items=("w:copy" "» Copy this whole disk onto another..." "w:save" "» Save it as an image file..." "w:empty" "» Make it one empty drive (erases everything)..." "${items[@]}")
         sel=$(kb_dialog --title " $disk " --ok-label "Open" --cancel-label "Back" --no-tags --menu \
             "${sys_warn}Choose a partition, or free space to make a new one:" 18 72 9 "${items[@]}") || return
         case $sel in
+            w:copy) clone_menu "$disk" ;;
+            w:save) save_menu "$disk" ;;
+            w:empty)
+                why=$(disk_protected "$disk") && { kb_msg "$disk" "\Z1$disk cannot be erased: $why.\Zn" 8 60; continue; }
+                fs=$(choose_fs) || continue
+                label=$(kb_input "Name" "A name for the drive:" "Disk") || continue
+                kb_yesno "Erase $disk" "All of \Zb$disk\Zn ($(lsblk -dno SIZE,MODEL "$disk" | xargs)) becomes one empty \Zb$fs\Zn drive.\n\n\Z1Everything on it is erased.\Zn This cannot be undone." 11 70 || continue
+                act root_empty "$disk" "$fs" "$label" ;;
             p:*) partition_menu "$disk" "${sel#p:}" ;;
             f:*) first=${sel#f:}; create_menu "$disk" "${first%%:*}" "${first#*:}" ;;
         esac
@@ -202,9 +311,13 @@ menu() {
             items+=("/dev/$disk" "$size  ${name:-disk}")
         done < <(lsblk -dno NAME -e 7,11 2>/dev/null | grep -vE '^(loop|sr|ram|zram)')
         [ ${#items[@]} -gt 0 ] || { kb_msg "Disks" "No disks were found." 7 40; return; }
+        items+=("flash" "» Write a disk image (ISO) onto a USB stick...")
         disk=$(kb_dialog --title " Disks " --ok-label "Open" --cancel-label "Close" --no-tags --menu \
-            "Partitions and drives on this computer:" 16 70 8 "${items[@]}") || return
-        disk_menu "$disk"
+            "Partitions and drives on this computer:" 17 72 9 "${items[@]}") || return
+        case $disk in
+            flash) flash_menu ;;
+            *) disk_menu "$disk" ;;
+        esac
     done
 }
 
@@ -321,6 +434,130 @@ for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
     [ -b "$dev" ] || { echo "The partition was made; please reopen Disks to format it." >&2; exit 0; }
     make_fs "$dev" "$fs" "$label"
     echo "Done. A new $fs drive of $(ssize $((n * $(blockdev --getss "$disk")))) was made."
+}
+
+# Stop for a whole disk that must not be written; close all of it.
+guard_disk() { # guard_disk DISK
+    local why p
+    why=$(disk_protected "$1") && { echo "Refused: $why." >&2; exit 1; }
+    for p in $(lsblk -lnpo NAME "$1" | tail -n +2); do umount "$p" 2>/dev/null || true; done
+    if lsblk -lno MOUNTPOINT "$1" | grep -q .; then
+        echo "Something on $1 is in use and could not be closed." >&2; exit 1
+    fi
+}
+
+# dd with the share done (0-100) on stdout, one number a line.
+copy_with_share() { # copy_with_share TOTAL_BYTES dd-args...
+    local total=$1
+    shift
+    { dd "$@" bs=4M conv=fsync status=progress 2>&1 >/dev/null; echo "dd-exit $?"; } | tr '\r' '\n' | awk -v t="$total" '
+        / bytes / { n = int($1 * 100 / t); if (n > 99) n = 99; if (n != last) { print n; fflush(); last = n } }
+        /^dd-exit/ { rc = $2 }
+        /error|No space|failed/ { print > "/dev/stderr" }
+        END { exit rc }'
+}
+
+# Copy a whole disk onto another (as large or larger).
+root_clone() { # root_clone SOURCE TARGET
+    local src=$1 dst=$2 a b
+    [ -b "$src" ] && [ -b "$dst" ] && [ "$src" != "$dst" ] || { echo "Two different disks, please." >&2; exit 1; }
+    [ "${src#/dev/}" != "$(system_disk)" ] || { echo "The disk the computer runs from cannot be copied while it runs. Start from the Megabyte stick for that." >&2; exit 1; }
+    guard_disk "$dst"
+    a=$(blockdev --getsize64 "$src") b=$(blockdev --getsize64 "$dst")
+    [ "$b" -ge "$a" ] || { echo "$dst ($(ssize "$b")) is smaller than $src ($(ssize "$a"))." >&2; exit 1; }
+    copy_with_share "$a" if="$src" of="$dst" iflag=fullblock || { echo "The copy stopped halfway: $dst is not complete." >&2; exit 1; }
+    # (a larger disk: its partition table's second copy goes to its end)
+    [ "$(blkid -p -s PTTYPE -o value "$dst" 2>/dev/null)" != gpt ] || sfdisk --relocate gpt-bak-std "$dst" >/dev/null 2>&1 || true
+    partx -u "$dst" >/dev/null 2>&1 || true
+    echo 100
+    echo "Done. $dst is a copy of $src ($(ssize "$a"))." >&2
+}
+
+# Write a disk image (raw, or packed with xz, gzip or zstd) onto a disk.
+root_flash() { # root_flash IMAGE TARGET
+    local img=$1 dst=$2 size out cat=cat
+    [ -f "$img" ] && [ -b "$dst" ] || { echo "An image file and a disk, please." >&2; exit 1; }
+    guard_disk "$dst"
+    case $img in
+        *.xz)  cat="xz -dc";  size=$(xz --robot -l "$img" 2>/dev/null | awk '/^totals/ {print $5}') ;;
+        *.gz)  cat="gzip -dc"; size=$(gzip -l "$img" 2>/dev/null | awk 'NR==2 {print $2}') ;;
+        *.zst) cat="zstd -dc"; size=$(zstd -lv "$img" 2>/dev/null | awk '/Decompressed Size/ {gsub(/[(),]/, ""); for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/ && $(i+1) == "B") s = $i} END {print s}') ;;
+        *)     size=$(stat -c %s "$img") ;;
+    esac
+    size=${size:-$(stat -c %s "$img")}
+    [ "$size" -le "$(blockdev --getsize64 "$dst")" ] || { echo "The image ($(ssize "$size")) does not fit on $dst." >&2; exit 1; }
+    $cat "$img" | copy_with_share "$size" of="$dst" iflag=fullblock || { echo "Writing stopped halfway: $dst is not complete." >&2; exit 1; }
+    sync
+    partx -u "$dst" >/dev/null 2>&1 || true
+    out="Done. $(basename "$img") is on $dst."
+    # (an image as it is: what is on the disk now is compared with it)
+    if [ "$cat" = cat ]; then
+        if cmp -s -n "$size" "$img" "$dst"; then out="$out It was checked: every byte is right."; else echo "Written, but what is on $dst is not the same as the image. Try another stick." >&2; exit 1; fi
+    fi
+    echo 100
+    echo "$out" >&2
+}
+
+# Save a whole disk as a packed image file.
+root_save() { # root_save DISK FILE
+    local src=$1 file=$2 dir a rc
+    [ -b "$src" ] || { echo "no such disk" >&2; exit 1; }
+    dir=$(dirname "$file")
+    [ -d "$dir" ] || { echo "The folder $dir is not there." >&2; exit 1; }
+    case $(df --output=source "$dir" | tail -n 1) in "$src"*) echo "The image cannot go onto the disk that is saved." >&2; exit 1 ;; esac
+    a=$(blockdev --getsize64 "$src")
+    # (read once: the share from what dd has read, packed on the way)
+    # ((the share goes to the gauge, fd 3, never into the image))
+    { dd if="$src" bs=4M status=progress 2> >(tr '\r' '\n' | awk -v t="$a" '/ bytes / { n = int($1 * 100 / t); if (n > 99) n = 99; if (n != l) { print n; fflush(); l = n } }' >&3) | gzip -1 > "$file.part"; rc=("${PIPESTATUS[@]}"); } 3>&1
+    if [ "${rc[0]}" != 0 ] || [ "${rc[1]}" != 0 ]; then
+        rm -f "$file.part"
+        echo "It could not be saved (is there enough room?)." >&2; exit 1
+    fi
+    mv "$file.part" "$file"
+    [ -z "${SUDO_USER:-}" ] || chown "$SUDO_USER:" "$file" 2>/dev/null || true
+    echo 100
+    echo "Done. $src is saved as $file ($(ssize "$(stat -c %s "$file")"))." >&2
+}
+
+# One partition over all of a disk, with a fresh file system.
+root_empty() { # root_empty DISK FS LABEL
+    local disk=$1 fs=$2 label=$3 type dev
+    guard_disk "$disk"
+    type=$LINUX_DATA; [ "$fs" = ext4 ] || type=$MS_DATA
+    wipefs -aq "$disk" >/dev/null 2>&1 || true
+    printf 'label: gpt\nstart=%s, type=%s, name=%s\n' "$ALIGN" "$type" "$(on_apple && echo megabyte || echo kbdata)" | sfdisk --wipe always "$disk" >/dev/null 2>&1 || { echo "The new table could not be written." >&2; exit 1; }
+    partx -u "$disk" >/dev/null 2>&1 || true
+    udevadm settle 2>/dev/null || true
+    for _ in $(seq 20); do
+        dev=$(lsblk -lnpo NAME "$disk" | sed -n 2p)
+        [ -b "${dev:-}" ] && break
+        partx -a "$disk" >/dev/null 2>&1 || true
+        sleep 0.2
+    done
+    [ -b "${dev:-}" ] || { echo "The partition was made; please reopen Disks to format it." >&2; exit 0; }
+    make_fs "$dev" "$fs" "$label"
+    echo "Done. $disk is one empty $fs drive."
+}
+
+# Check a partition's file system and repair what can be repaired.
+root_check() { # root_check DEV
+    local dev=$1 fs p out rc
+    guard "$dev"
+    for p in $(lsblk -lnpo NAME "$dev"); do umount "$p" 2>/dev/null || true; done
+    mountpoint -q "$dev" && { echo "It is in use and could not be closed." >&2; exit 1; }
+    fs=$(blkid -p -s TYPE -o value "$dev" 2>/dev/null)
+    case $fs in
+        ext2|ext3|ext4) out=$(e2fsck -f -y "$dev" 2>&1); rc=$? ;;
+        exfat) out=$(fsck.exfat -y "$dev" 2>&1); rc=$? ;;
+        vfat) out=$(fsck.vfat -a "$dev" 2>&1); rc=$? ;;
+        *) echo "Drives of the kind \"${fs:-unknown}\" cannot be checked here." >&2; exit 1 ;;
+    esac
+    # (e2fsck: 0 all well, 1 repaired, 2 repaired and a restart is good)
+    case $rc in
+        0) echo "Checked: nothing is wrong with $dev." ;;
+        1 | 2) echo "Checked and repaired: $dev is in order again." ;;
+        *) echo "Some of it could not be repaired:" >&2; echo "$out" | tail -n 4 >&2; exit 1 ;;
+    esac
 }
 
 # --- start ------------------------------------------------------------------

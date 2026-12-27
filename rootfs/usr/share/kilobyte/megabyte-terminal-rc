@@ -1,0 +1,12 @@
+# Megabyte's Terminal (megabyte/src/desk.rs, open_terminal): the usual
+# start-up files, the editor of Settings, Ctrl+Space for Find, and windows for
+# X programs typed here when the desktop runs without an X server (gate.rs).
+[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
+[ -r ~/.bashrc ] && . ~/.bashrc
+if [ -r /usr/lib/kilobyte/lib.sh ]; then
+    . /usr/lib/kilobyte/lib.sh 2>/dev/null && kb_export_editor 2>/dev/null
+fi
+bind -x '"\C-@": /usr/lib/kilobyte/apps/kbfind' 2>/dev/null
+[ -n "${DISPLAY:-}" ] || [ -z "${KB_X_DISPLAY:-}" ] || export DISPLAY="$KB_X_DISPLAY"
+# (the window's title follows the folder)
+PROMPT_COMMAND='printf "\033]0;%s\007" "${PWD/#$HOME/~}"'${PROMPT_COMMAND:+"; $PROMPT_COMMAND"}

@@ -63,5 +63,29 @@ ok "and it is not protected"               '! protected "$(p 2)" >/dev/null'
 ok "the macOS container is still there, untouched" 'blkid -p -s PART_ENTRY_TYPE -o value "$(p 1)" | grep -qi 7c3457ef'
 rm -f /etc/kilobyte/apple
 
+echo "== whole disks: copy, write an image, save, one empty drive"
+img2=$(mktemp); truncate -s 480M "$img2"
+disk2=$(losetup --find --show -P "$img2") || { echo "no second loop device"; exit 1; }
+trap 'losetup -d "$disk" "$disk2" 2>/dev/null; rm -f "$img" "$img2" "$t"/*; rmdir "$t" 2>/dev/null' EXIT
+t=$(mktemp -d)
+ok "a disk is copied onto a larger one"   '(root_clone "$disk" "$disk2") >/dev/null 2>&1 && cmp -s -n $((400 * 1048576)) "$disk" "$disk2"'
+no "nor onto a smaller one"               '(root_clone "$disk2" "$disk") >/dev/null 2>&1'
+no "nor onto itself"                      '(root_clone "$disk" "$disk") >/dev/null 2>&1'
+head -c 20000000 /dev/urandom > "$t/stick.img"
+ok "an image is written, and checked"     '(root_flash "$t/stick.img" "$disk2") 2>&1 >/dev/null | grep -q "every byte" && cmp -s -n 20000000 "$t/stick.img" "$disk2"'
+xz -T0 -1 -k "$t/stick.img" && rm "$t/stick.img"
+ok "a packed one, too"                    '(root_flash "$t/stick.img.xz" "$disk2") >/dev/null 2>&1 && xz -dc "$t/stick.img.xz" | cmp -s -n 20000000 - "$disk2"'
+ok "a disk is saved as a packed image"    '(root_save "$disk2" "$t/saved.img.gz") >/dev/null 2>&1 && [ "$(gzip -dc "$t/saved.img.gz" | wc -c)" = $((480 * 1048576)) ]'
+ok "a disk becomes one empty drive"       '(root_empty "$disk2" exfat Stick) >/dev/null 2>&1; [ "$(sfdisk -l "$disk2" 2>/dev/null | grep -c "^$disk2")" = 1 ]'
+# a pretend Mac disk: macOS is on it, so it is never overwritten
+sfdisk "$disk2" >/dev/null 2>&1 <<PART
+label: gpt
+start=2048, size=102400, type=7c3457ef-0000-11aa-aa11-00306543ecac, name=Container
+PART
+partx -u "$disk2" >/dev/null 2>&1; sleep 1
+no "a disk with macOS is never written"   '(root_flash "$t/stick.img.xz" "$disk2") >/dev/null 2>&1'
+ok "and says why"                         'disk_protected "$disk2" | grep -q macOS'
+ok "the partition with macOS is untouched" 'sfdisk -d "$disk2" | grep -qi "type=7c3457ef"'
+
 [ $bad = 0 ] && echo "ALL OK"
 exit $bad

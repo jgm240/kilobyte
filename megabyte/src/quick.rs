@@ -6,7 +6,7 @@ const QUICK: &str = "/usr/lib/kilobyte/quick";
 const QUICK_W: i32 = 400;
 const QROW: i32 = 32;
 /// The switches on the first page.
-const TOGGLES: [&str; 6] = ["Do not disturb", "Dark", "Night light", "Wireless screen", "Screenshot", "Full resolution"];
+const TOGGLES: [&str; 6] = ["Do not disturb", "Dark", "Night light", "Show on TV", "Screenshot", "Full resolution"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Net {
@@ -313,7 +313,7 @@ impl Desk {
     fn draw_quick_main(&self, c: &mut Canvas, r: Rect, l: &Look) {
         let [wt, bt] = Desk::quick_tiles(r);
         let (wsub, won) = match &self.quick.wifi {
-            None => ("…".to_string(), false),
+            None => ("Looking…".to_string(), false),
             Some(w) if w.state == "NONE" => ("No adapter".into(), false),
             Some(w) if w.state == "OFF" => ("Off".into(), false),
             Some(w) if w.now.is_empty() => ("Not connected".into(), true),
@@ -321,7 +321,7 @@ impl Desk {
         };
         self.quick_tile(c, wt, "Settings:Wi-Fi", "Wi-Fi", &wsub, won, l);
         let (bsub, bon) = match &self.quick.bt {
-            None => ("…".to_string(), false),
+            None => ("Looking…".to_string(), false),
             Some(b) if b.state == "NONE" => ("No adapter".into(), false),
             Some(b) if b.state == "OFF" => ("Off".into(), false),
             Some(b) => match b.devs.iter().filter(|d| d.now).count() {
@@ -339,7 +339,18 @@ impl Desk {
                 "Do not disturb" => self.set_on("quiet"),
                 _ => false,
             };
-            button(c, q, t, l, on);
+            // a sign and the words, as everywhere else
+            button(c, q, "", l, on);
+            let sign = match t {
+                "Do not disturb" => "Settings:Notes",
+                "Dark" => "Settings:Night",
+                "Night light" => "Settings:Light",
+                "Show on TV" => "mb:cast",
+                "Screenshot" => "Camera",
+                _ => "Settings:Screen",
+            };
+            crate::icons::draw(c, q.x + 8, q.y + (q.h - 16) / 2, 1, sign, "", "system");
+            c.text_fit(q.x + 29, q.y + (q.h - 15) / 2, q.w - 34, t, if on { l.on_accent } else { l.text });
         }
         let [_, _, up, vol, _] = &self.status;
         let (light, volq, mute, play, y) = self.quick_rows(r);

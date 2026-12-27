@@ -308,7 +308,14 @@ impl Greeter {
                 }
             }
         }
-        let (m, col) = if !ready { ("One moment...", l.dim) } else { (self.message, l.accent) };
+        let (m, col) = if !ready {
+            ("One moment...", l.dim)
+        } else if self.message.is_empty() {
+            // (as the lock screen says it)
+            (if self.who.is_some() || !self.at_name { "Press Enter to log in" } else { "" }, l.dim)
+        } else {
+            (self.message, l.accent)
+        };
         c.text_center(Rect::new(k.x, k.bottom() - 32, k.w, 18), m, col);
         c.text(18, self.size.1 - 34, &self.host, dim);
     }

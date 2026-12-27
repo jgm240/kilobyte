@@ -100,6 +100,8 @@ enum Job {
     Ejected(Drive, Result<(), String>),
     /// The living valley in full resolution, for a screen of that size.
     Valley(Canvas),
+    /// The open hard drive, painted aside: for this size of the desktop and its pixels.
+    Hdd(Box<crate::hdd::Hdd>, (i32, i32), i32),
     /// A picture of the screen: its file, the same as bytes, a small one.
     Shot(Result<PathBuf, String>, Vec<u8>, Canvas),
     /// What Quick settings asked for.
@@ -378,6 +380,11 @@ pub struct Desk {
     /// Each monitor's part, in the screen's own pixels, the computer's own
     /// first (empty: one screen).
     screens: Vec<Rect>,
+    /// Windows on their way out of the dock or into it (motion.rs).
+    zooms: Vec<Zoom>,
+    /// The wallpaper of the open hard drive: it, since when, the next picture.
+    hdd: Option<(Box<crate::hdd::Hdd>, Instant, Instant)>,
+    zoom_last: Vec<Rect>,
     quick: Quick,
 }
 
@@ -485,6 +492,9 @@ impl Desk {
             asleep: false,
             click_trial: None,
             screens: vec![],
+            zooms: vec![],
+            hdd: None,
+            zoom_last: vec![],
             quick: Quick::default(),
         };
         d.find_notch();
@@ -670,7 +680,8 @@ impl Desk {
     fn set_focus(&mut self, id: Option<u32>) {
         if let Some(i) = id.and_then(|id| self.index(id)) {
             let mut w = self.windows.remove(i);
-            if w.minimised {
+            let back = w.minimised;
+            if back {
                 tones::play("up");
             }
             w.minimised = false;
@@ -680,6 +691,9 @@ impl Desk {
             self.hurt(r);
             if space != self.space {
                 self.go_space(space);
+            }
+            if back {
+                self.zoom_dock(id.unwrap_or(0), true);
             }
         }
         if self.focus != id {
@@ -766,6 +780,7 @@ impl Desk {
         self.pop = None;
         self.set_focus(Some(id));
         self.hurt_all();
+        self.zoom_dock(id, true);
         id
     }
 
@@ -835,6 +850,8 @@ impl Desk {
                 "Help" => return self.open_native("mb:help", Some(Path::new(rest))),
                 "file" => return self.open(Path::new(rest), false),
                 "Settings" => return self.settings_page(rest),
+                // (in this folder)
+                "Terminal" => return self.open_terminal(Some(rest)),
                 "Drive" => {
                     return match rest.split_once(':') {
                         Some(("open", d)) => self.open_drive(d),
@@ -847,6 +864,9 @@ impl Desk {
         }
         if id == "mb:sticky" {
             return self.stickies(true);
+        }
+        if self.native_for(id).as_deref() == Some("mb:terminal") || id == "mb:terminal" {
+            return self.open_terminal(None);
         }
         if let Some(n) = self.native_for(id) {
             return self.open_native(&n, None);
@@ -873,6 +893,15 @@ impl Desk {
         }
         let argv = if self.kilobyte { vec!["/usr/bin/kilobyte".into(), "--app".into(), id.into()] } else { vec![std::env::var("SHELL").unwrap_or("/bin/sh".into())] };
         self.open_term(id, &name, &size, &argv, None);
+    }
+
+    /// Megabyte's Terminal: the shell itself, in a window (no Program Manager
+    /// around it, as in Kilobyte's).
+    pub fn open_terminal(&mut self, cwd: Option<&str>) {
+        let shell = std::env::var("SHELL").ok().filter(|s| s.ends_with("bash")).unwrap_or("/bin/bash".into());
+        let rc = "/usr/share/kilobyte/megabyte-terminal-rc";
+        let argv: Vec<String> = if Path::new(rc).exists() { vec![shell, "--rcfile".into(), rc.into(), "-i".into()] } else { vec![shell, "-i".into()] };
+        self.open_term("mb:terminal", "Terminal", "M", &argv, cwd);
     }
 
     /// A page of Settings, in the place of the Settings window if that is open.
@@ -1153,6 +1182,9 @@ impl Desk {
 
     fn close(&mut self, id: u32) {
         let Some(i) = self.index(id) else { return };
+        if self.windows[i].space == self.space && !self.windows[i].minimised {
+            self.zoom_dock(id, false);
+        }
         let w = self.windows.remove(i);
         if w.space == self.space && !w.minimised {
             tones::play("close");
@@ -1242,6 +1274,7 @@ impl Desk {
             }
             Do::Minimise(id) => {
                 tones::play("down");
+                self.zoom_dock(id, false);
                 self.hurt_window(id);
                 if let Some(w) = self.win(id) {
                     w.minimised = true;
@@ -1444,7 +1477,7 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
+            "motion" | "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
             "speak_lang" => {}
             "quiet" => crate::haptic::listen(&self.settings),
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
@@ -1591,6 +1624,18 @@ impl Desk {
             return self.paint_valley();
         }
         self.valley = None;
+        if name == "hdd" {
+            // (always in all the screen's pixels; that takes a moment: aside, the desk's colour until then)
+            if !self.hdd.as_ref().is_some_and(|d| (d.0.w, d.0.h) == (w * n, h * n)) {
+                self.hdd = None;
+                self.wall = Canvas::new(w, h);
+                self.wall.fill(self.wall.all(), 0x8a6a45);
+                let (tx, look) = (self.jobs.0.clone(), self.look);
+                std::thread::spawn(move || tx.send(Job::Hdd(Box::new(crate::hdd::Hdd::new(w * n, h * n, n, &look)), (w, h), n)));
+            }
+            return;
+        }
+        self.hdd = None;
         if name == "picture" {
             let path = self.settings.get("picture", "");
             match &self.wall_picture {
@@ -1727,6 +1772,13 @@ impl Desk {
             self.notes.remove(0);
         }
         self.hurt(self.notes_rect());
+        // (it comes in from the edge of the screen: motion.rs; not the volume, which comes often)
+        if title != "Volume" {
+            if let Some(r) = self.note_rects().last().copied() {
+                let edge = self.all().right();
+                self.zoom(Rect::new(edge - 4, r.y, 4, r.h), r);
+            }
+        }
     }
 
     /// At the lower right, the newest at the bottom: there they are not over
@@ -2012,7 +2064,7 @@ impl Desk {
             Body::Native(n) => n.fd().is_some() && n.lively(),
             Body::Term(t) => t.over.as_ref().is_some_and(|o| o.native.fd().is_some() && o.native.lively()),
         });
-        if self.saver.is_some() { 8 } else if pixels { 12 } else if lively || self.pets.iter().any(|p| p.lively()) { 40 } else if self.valley.as_ref().is_some_and(|v| v.falling.is_some()) { 60 } else { 150 }
+        if self.saver.is_some() { 8 } else if self.zooming() || pixels { 12 } else if self.hdd.is_some() { 40 } else if lively || self.pets.iter().any(|p| p.lively()) { 40 } else if self.valley.as_ref().is_some_and(|v| v.falling.is_some()) { 60 } else { 150 }
     }
 
     pub fn tick(&mut self) {
@@ -2096,6 +2148,7 @@ impl Desk {
         if self.saver.is_none() && self.lock.is_none() {
             self.visits();
             self.valley_tick();
+            self.hdd_tick();
             self.inside_tick();
             let away = self.last_input.elapsed() > Duration::from_secs(90);
             let world = self.world();
@@ -2144,6 +2197,26 @@ impl Desk {
             }
             true
         });
+    }
+
+    /// The open hard drive's next picture, while it can be seen and somebody is there.
+    fn hdd_tick(&mut self) {
+        let Some((d, _, next)) = &self.hdd else { return };
+        let now = Instant::now();
+        if now < *next {
+            return;
+        }
+        let n = self.scale.max(1);
+        let a = d.area;
+        let r = Rect::new(a.x / n, a.y / n, a.w / n, a.h / n);
+        let covered = self.windows.iter().any(|w| self.visible(w) && w.rect.and(r) == r) || self.saver.is_some() || self.lock.is_some();
+        let away = self.last_input.elapsed() > Duration::from_secs(240);
+        let Some((d, since, next)) = &mut self.hdd else { return };
+        *next = now + Duration::from_millis(if covered || away { 1000 } else { 80 });
+        if !covered && !away {
+            d.draw(since.elapsed().as_secs_f32());
+            self.hurt(r);
+        }
     }
 
     fn slowly(&mut self) {
@@ -2203,6 +2276,15 @@ impl Desk {
                 }
                 Job::Wall(..) => {}
                 Job::Valley(c) => self.fine_valley(c),
+                Job::Hdd(d, size, n) => {
+                    if self.settings.get("wallpaper", "hills") == "hdd" && size == self.size && n == self.scale {
+                        let (w, h) = size;
+                        self.wall = Desk::smaller(&d.base, w, h, n);
+                        self.fine_wall = Some(Some(d.base.clone()));
+                        self.hdd = Some((d, Instant::now(), Instant::now()));
+                        self.hurt_all();
+                    }
+                }
                 Job::Shot(r, d, small) => self.shot_kept(r, d, small),
                 Job::Drives(sign, v) => self.new_drives(sign, v),
                 Job::Opened(d, r) => self.drive_opened(d, r),
@@ -2541,7 +2623,8 @@ impl Desk {
             self.hurt(self.notes_rect());
             let n = self.notes.remove(i);
             self.hurt(self.notes_rect());
-            if let Some((_, d)) = n.act.filter(|_| y >= r.bottom() - 40) {
+            // (a click puts it away; its button is for the left one only)
+            if let Some((_, d)) = n.act.filter(|_| b == 1 && y >= r.bottom() - 40) {
                 self.act(d);
             }
             return;
@@ -2947,3 +3030,4 @@ include!("pops.rs");
 include!("snap.rs");
 include!("toprow.rs");
 include!("quick.rs");
+include!("motion.rs");
