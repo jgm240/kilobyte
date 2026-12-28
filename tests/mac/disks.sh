@@ -29,16 +29,16 @@ ok "it finds the free space after it" 'free_gaps "$disk" 2048 | grep -q "^104448
 echo "== making a partition in free space (exFAT, like a shared drive)"
 first=$(free_gaps "$disk" 2048 | head -n1 | cut -d" " -f1)
 all=$(free_gaps "$disk" 2048 | head -n1 | cut -d" " -f2)
-ok "a 100 MB exFAT drive is made"     'root_create "$disk" "$first" 204800 exfat Shared >/dev/null; blkid -p -s TYPE -o value "$(p 2)" | grep -q exfat'
+ok "a 100 MB exFAT drive is made"     '(root_create "$disk" "$first" 204800 exfat Shared >/dev/null); blkid -p -s TYPE -o value "$(p 2)" | grep -q exfat'
 ok "nothing else changed"             '[ "$(table "$disk" | grep -c .)" = 2 ]'
 
 echo "== a fresh file system, and a new name"
-ok "format the first as ext4"         'root_format "$(p 1)" ext4 Work >/dev/null; blkid -s TYPE -o value "$(p 1)" | grep -q ext'
+ok "format the first as ext4"         '(root_format "$(p 1)" ext4 Work >/dev/null); blkid -s TYPE -o value "$(p 1)" | grep -q ext'
 ok "its name is Work"                 'blkid -s LABEL -o value "$(p 1)" | grep -q Work'
-ok "rename it to Jobs"                'root_label "$(p 1)" Jobs >/dev/null; blkid -s LABEL -o value "$(p 1)" | grep -q Jobs'
+ok "rename it to Jobs"                '(root_label "$(p 1)" Jobs >/dev/null); blkid -s LABEL -o value "$(p 1)" | grep -q Jobs'
 
 echo "== turning a partition back into free space"
-ok "erase the exFAT one"              'root_erase "$(p 2)" >/dev/null; [ "$(table "$disk" | grep -c .)" = 1 ]'
+ok "erase the exFAT one"              '(root_erase "$(p 2)" >/dev/null); [ "$(table "$disk" | grep -c .)" = 1 ]'
 ok "its space is free again"          'free_gaps "$disk" 2048 | grep -q "^104448 "'
 
 echo "== on a Mac, Apple's partitions are protected"
@@ -53,12 +53,12 @@ PART
 partx -u "$disk" >/dev/null 2>&1; sleep 1
 ok "the macOS partition is protected"     'protected "$(p 1)" | grep -qi macos'
 ok "a non-Megabyte Linux one is protected too" 'protected "$(p 2)" >/dev/null'
-no "formatting the macOS partition is refused" 'root_format "$(p 1)" ext4 X 2>/dev/null'
-no "erasing the macOS partition is refused"    'root_erase "$(p 1)" 2>/dev/null'
+no "formatting the macOS partition is refused" '(root_format "$(p 1)" ext4 X 2>/dev/null)'
+no "erasing the macOS partition is refused"    '(root_erase "$(p 1)" 2>/dev/null)'
 # a partition Megabyte itself made (name megabyte) may be changed
 sfdisk --delete "$disk" 2 >/dev/null 2>&1
 first=$(free_gaps "$disk" 2048 | head -n1 | cut -d" " -f1)
-ok "a new drive made on a Mac is named megabyte" 'root_create "$disk" "$first" 102400 exfat Share >/dev/null; blkid -p -s PART_ENTRY_NAME -o value "$(p 2)" | grep -qx megabyte'
+ok "a new drive made on a Mac is named megabyte" '(root_create "$disk" "$first" 102400 exfat Share >/dev/null); blkid -p -s PART_ENTRY_NAME -o value "$(p 2)" | grep -qx megabyte'
 ok "and it is not protected"               '! protected "$(p 2)" >/dev/null'
 ok "the macOS container is still there, untouched" 'blkid -p -s PART_ENTRY_TYPE -o value "$(p 1)" | grep -qi 7c3457ef'
 rm -f /etc/kilobyte/apple
