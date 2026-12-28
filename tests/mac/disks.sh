@@ -68,7 +68,10 @@ img2=$(mktemp); truncate -s 480M "$img2"
 disk2=$(losetup --find --show -P "$img2") || { echo "no second loop device"; exit 1; }
 trap 'losetup -d "$disk" "$disk2" 2>/dev/null; rm -f "$img" "$img2" "$t"/*; rmdir "$t" 2>/dev/null' EXIT
 t=$(mktemp -d)
-ok "a disk is copied onto a larger one"   '(root_clone "$disk" "$disk2") >/dev/null 2>&1 && cmp -s -n $((400 * 1048576)) "$disk" "$disk2"'
+# (past the partition table: its second copy is moved to the larger disk's end, which its header says)
+ok "a disk is copied onto a larger one"   '(root_clone "$disk" "$disk2") >/dev/null 2>&1 && cmp -s -i 1048576 -n $((398 * 1048576)) "$disk" "$disk2"'
+# (the copy has the pretend Mac's partition, too: the second disk is cleared for what follows)
+wipefs -aq "$disk2"
 no "nor onto a smaller one"               '(root_clone "$disk2" "$disk") >/dev/null 2>&1'
 no "nor onto itself"                      '(root_clone "$disk" "$disk") >/dev/null 2>&1'
 head -c 20000000 /dev/urandom > "$t/stick.img"
