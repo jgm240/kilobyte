@@ -587,6 +587,7 @@ fn art_for(id: &str) -> Option<&'static str> {
         "Settings:Light" => "light",
         "Settings:Off" => "lock",
         "Settings:Monitors" => "remote",
+        "Settings:Extend" => "light",
         "Settings:Reset" => "again",
         "mb:welcome" => "welcome",
         "mb:shop" => "shop",

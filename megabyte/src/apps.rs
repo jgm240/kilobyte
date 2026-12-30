@@ -901,6 +901,42 @@ fn event(line: &str) -> (String, String) {
     }
 }
 
+/// The next appointment from now on, today or tomorrow: when (HH:MM, or
+/// "tomorrow HH:MM"), and what (Extend Notch shows it).
+pub fn next_appointment() -> Option<(String, String)> {
+    let data = std::env::var_os("XDG_DATA_HOME").map_or(home().join(".local/share"), PathBuf::from).join("calcurse");
+    let dir = if home().join(".calcurse").is_dir() { home().join(".calcurse") } else { data };
+    let text = std::fs::read_to_string(dir.join("apts")).ok()?;
+    let t = sys::now();
+    let today = (t.year + 1900, t.month + 1, t.day);
+    let now = format!("{:02}:{:02}", t.hour, t.min);
+    let tomorrow = {
+        let s = std::time::SystemTime::now() + std::time::Duration::from_secs(86400);
+        let n = sys::at(s.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64));
+        (n.year + 1900, n.month + 1, n.day)
+    };
+    let mut v: Vec<(u8, String, String)> = text
+        .lines()
+        .filter_map(|l| {
+            let d = date_of(l)?;
+            let (at, what) = event(l);
+            // (whole days have no time: they are not "next")
+            if at.is_empty() || what.is_empty() {
+                return None;
+            }
+            if d == today && at >= now {
+                Some((0, at, what))
+            } else if d == tomorrow {
+                Some((1, at, what))
+            } else {
+                None
+            }
+        })
+        .collect();
+    v.sort();
+    v.into_iter().next().map(|(day, at, what)| (if day == 0 { at } else { format!("tomorrow {}", at) }, what))
+}
+
 impl Calendar {
     pub fn new() -> Calendar {
         let t = sys::now();

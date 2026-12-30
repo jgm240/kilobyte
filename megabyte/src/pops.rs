@@ -126,10 +126,10 @@ impl Desk {
         let b = self.rail_box();
         let mut v = vec![];
         if self.upright() {
-            let (x, h) = (if self.side == Side::Right { b.x + 2 } else { 0 }, b.h);
-            v.push((Rect::new(x, 0, RAIL - 2, 48), Hit::Programs));
+            let (x, h, t) = (if self.side == Side::Right { b.x + 2 } else { 0 }, b.bottom(), b.y);
+            v.push((Rect::new(x, t, RAIL - 2, 48), Hit::Programs));
             for (i, a) in self.rail_apps().into_iter().enumerate() {
-                v.push((Rect::new(x, 54 + i as i32 * PIN, RAIL - 2, PIN), Hit::App(a)));
+                v.push((Rect::new(x, t + 54 + i as i32 * PIN, RAIL - 2, PIN), Hit::App(a)));
             }
             for i in 0..if self.set_on("spaces") { SPACES as i32 } else { 0 } {
                 v.push((Rect::new(x + 10 + i % 2 * 19, h - 164 + i / 2 * 19, 17, 17), Hit::Space(i as usize)));
@@ -137,10 +137,19 @@ impl Desk {
             v.push((Rect::new(x, h - 122, RAIL - 2, 32), Hit::Status));
             v.push((Rect::new(x, h - 88, RAIL - 2, 88), Hit::Clock));
         } else {
-            let (y, w) = (if self.side == Side::Bottom { b.y + 2 } else { b.y }, b.w);
+            // (at the top the dock may be higher than its buttons: they sit at its bottom, below the notch's edge)
+            let (y, w) = (if self.side == Side::Bottom { b.y + 2 } else { b.bottom() - RAIL }, b.w);
             v.push((Rect::new(0, y, 54, RAIL - 2), Hit::Programs));
-            for (i, a) in self.rail_apps().into_iter().enumerate() {
-                v.push((Rect::new(60 + i as i32 * PIN, y, PIN, RAIL - 2), Hit::App(a)));
+            // (the apps go round the notch, when it is in the dock)
+            let notch = if self.side == Side::Top && self.band() == 0 { self.notch } else { Rect::default() };
+            let mut x = 60;
+            for a in self.rail_apps() {
+                let mut r = Rect::new(x, y, PIN, RAIL - 2);
+                if !notch.empty() && r.x < notch.right() && r.right() > notch.x {
+                    r.x = notch.right() + 6;
+                }
+                x = r.right();
+                v.push((r, Hit::App(a)));
             }
             for i in 0..if self.set_on("spaces") { SPACES as i32 } else { 0 } {
                 v.push((Rect::new(w - 212 + i % 2 * 19, y + 9 + i / 2 * 19, 17, 17), Hit::Space(i as usize)));
@@ -807,6 +816,9 @@ impl Desk {
         self.hurt_all();
         let (x, y) = self.pointer;
         let Some(from) = self.icons.get(i).map(|k| k.path.clone()) else { return };
+        if self.extend_drop(&from) {
+            return;
+        }
         let to = (0..self.icons.len()).find(|n| *n != i && self.icon_rect(*n).contains(x, y)).map(|n| &self.icons[n]);
         match to.map(|k| (k.kind, k.dir, k.path.clone())) {
             Some(("trash", ..)) => self.throw_away(vec![from]),
@@ -993,6 +1005,14 @@ impl Desk {
                 icons::draw(c, self.pointer.0 - 16, self.pointer.1 - 16, 2, icons::file_kind(&k.name, k.dir), "", "");
             }
         }
+        // the notch hidden: a black band over all of it, as if the screen began below
+        let b = self.band();
+        if b > 0 {
+            c.fill(Rect::new(0, 0, self.size.0, b), 0x000000);
+        }
+        // Extend Notch, over everything (extend.rs)
+        let l = self.look;
+        self.draw_extend(c, &l);
     }
 
     /// A panel with its outline and light edge.
@@ -1660,7 +1680,8 @@ mod tests {
             let w = d.work();
             assert!(w.y >= 34 && w.bottom() <= 832, "{:?}: {:?}", side, w);
             let b = d.rail_box();
-            assert!(!b.hits(d.notch) || matches!(side, Side::Left | Side::Right), "{:?}: {:?}", side, b);
+            // (at the top the dock holds the notch, as a Mac's menu bar does)
+            assert!(!b.hits(d.notch) || matches!(side, Side::Left | Side::Right | Side::Top), "{:?}: {:?}", side, b);
             // (the dock's own buttons, too)
             assert!(d.rail().iter().all(|(r, _)| !r.hits(d.notch)), "{:?}", side);
         }
@@ -1673,6 +1694,25 @@ mod tests {
         assert!(d.win(id).unwrap().rect.y >= 34);
         d.maximise(id);
         assert!(d.win(id).unwrap().rect.y >= 34);
+        // at the top: in the notch's row, its buttons round it, windows below
+        d.side = Side::Top;
+        assert_eq!(d.rail_box(), Rect::new(0, 0, 1280, RAIL));
+        assert_eq!(d.work().y, RAIL);
+        for k in 0..14 {
+            d.pins.push(format!("app{}", k));
+        }
+        let apps: Vec<Rect> = d.rail().into_iter().filter(|(_, h)| matches!(h, Hit::App(_))).map(|(r, _)| r).collect();
+        assert!(apps.iter().any(|r| r.x >= d.notch.right()) && apps.iter().all(|r| !r.hits(d.notch)));
+        d.pins.truncate(d.pins.len() - 14);
+        // the notch hidden: a black band, everything below it
+        d.change("notch_show", "0");
+        assert_eq!((d.band(), d.rail_box().y, d.work().y), (34, 34, 34 + RAIL));
+        d.side = Side::Left;
+        assert_eq!((d.rail_box().y, d.rail_box().h), (34, 832 - 34));
+        d.hurt_all();
+        d.compose();
+        assert!(d.canvas.px[(10 * 1280 + 300) as usize] & 0xffffff == 0 && d.canvas.px[(10 * 1280 + 10) as usize] & 0xffffff == 0);
+        d.settings.unset("notch_show");
         // without a notch, nothing changes
         d.notch = Rect::default();
         assert_eq!(d.work(), Rect::new(RAIL, 0, 1280 - RAIL, 832));
@@ -1913,6 +1953,99 @@ mod tests {
         d.input(Input::Button(1, false));
         assert!(d.win(id).unwrap().rect.w > r.w && d.ghost.is_none());
         d.settings.unset("drag_full");
+    }
+
+    #[test]
+    fn extend_notch_grows_out_of_it() {
+        let (mut d, _one) = desk(1280, 832);
+        // a screen without a notch: nothing while nothing goes on
+        d.extend_tick();
+        assert!(d.extend_rect().is_none());
+        d.notch = Rect::new(560, 0, 160, 34);
+        d.extend_tick();
+        assert_eq!(d.extend_rect(), Some(d.notch), "at rest it is the notch");
+        let shot = |d: &mut Desk, name: &str| {
+            if let Some(dir) = std::env::var_os("MB_SHOT") {
+                d.hurt_all();
+                d.compose();
+                let v: Vec<u32> = d.canvas.px.iter().map(|p| p & 0xffffff).collect();
+                // (the top of the screen, twice as large)
+                let (w, h) = (640, 220);
+                let mut big = vec![0u32; (w * 2 * h * 2) as usize];
+                for y in 0..h * 2 {
+                    for x in 0..w * 2 {
+                        big[(y * w * 2 + x) as usize] = v[((y / 2) * 1280 + 320 + x / 2) as usize];
+                    }
+                }
+                crate::png::save(&std::path::Path::new(&dir).join(format!("extend-{}.png", name)), &big, w * 2, h * 2).unwrap();
+            }
+        };
+        // volume: at the notch, not a note
+        d.note("Volume", "42%", 2);
+        assert!(d.notes.is_empty() && d.extend.hud.is_some());
+        if let Some(h) = d.extend.hud.as_mut() {
+            h.3 = Instant::now() - Duration::from_millis(900);
+        }
+        assert!(d.extend_rect().unwrap().h > 34);
+        shot(&mut d, "volume");
+        d.extend.hud = None;
+        // pointed at: it opens, as a spring, to its panel
+        d.input(Input::Move(640, 10));
+        d.extend.hover = Some(Instant::now() - Duration::from_millis(400));
+        d.extend_tick();
+        assert!(d.extend.open);
+        d.extend.turned = Some(Instant::now() - Duration::from_secs(2));
+        let r = d.extend_rect().unwrap();
+        assert_eq!((r.w, r.h), (EXT_W, 34 + EXT_H));
+        shot(&mut d, "home");
+        d.hurt_all();
+        d.compose();
+        // its pages; Focus starts and keeps the messages quiet
+        let focus = d.extend.hits.iter().find(|h| h.1 == ExtHit::Page(2)).unwrap().0;
+        click(&mut d, focus.x + 3, focus.y + 3, 1);
+        assert_eq!(d.extend.page, 2);
+        d.extend.page_at = None;
+        d.hurt_all();
+        d.compose();
+        let start = d.extend.hits.iter().find(|h| h.1 == ExtHit::Focus).unwrap().0;
+        click(&mut d, start.x + 3, start.y + 3, 1);
+        assert!(d.extend.focus.is_some() && d.set_on("quiet"));
+        shot(&mut d, "focus");
+        // the pointer leaves: it closes, and shows the time left beside the notch
+        d.input(Input::Move(640, 600));
+        d.extend.leave = Some(Instant::now() - Duration::from_millis(400));
+        d.extend_tick();
+        d.extend.turned = Some(Instant::now() - Duration::from_secs(2));
+        d.extend.side.2 = Some(Instant::now() - Duration::from_secs(2));
+        assert!(!d.extend.open && d.extend_rect().unwrap().w == 160 + 2 * EXT_SIDE);
+        shot(&mut d, "focus-closed");
+        // stopped: as it was
+        d.extend_turn(true);
+        d.extend.turned = Some(Instant::now() - Duration::from_secs(2));
+        d.hurt_all();
+        d.compose();
+        let stop = d.extend.hits.iter().find(|h| h.1 == ExtHit::Focus).unwrap().0;
+        click(&mut d, stop.x + 3, stop.y + 3, 1);
+        assert!(d.extend.focus.is_none() && !d.set_on("quiet"));
+        // a file let go on it goes onto the shelf
+        let f = home().join("Desktop/shelf-test.txt");
+        let _ = std::fs::create_dir_all(f.parent().unwrap());
+        std::fs::write(&f, "x").unwrap();
+        d.pointer = (640, 10);
+        assert!(d.extend_drop(&f));
+        assert!(d.shelf().contains(&f) && d.extend.page == 1);
+        d.extend.page_at = None;
+        shot(&mut d, "shelf");
+        d.keep_shelf(vec![]);
+        d.settings.unset("quiet");
+    }
+
+    #[test]
+    fn springs_overshoot_and_settle() {
+        let s = |t: f32| spring(t, 0.36, 0.78);
+        assert_eq!(s(0.0), 0.0);
+        assert!((0..100).map(|i| s(i as f32 / 100.0)).any(|v| v > 1.0), "a little over, as a spring");
+        assert!((s(2.0) - 1.0).abs() < 0.01, "and then still");
     }
 
     #[test]

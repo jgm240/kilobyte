@@ -387,6 +387,8 @@ pub struct Desk {
     zoom_last: Vec<Rect>,
     /// Only an outline moves (Settings: Show window contents while moving, off): which window, where.
     ghost: Option<(u32, Rect)>,
+    /// Extend Notch (extend.rs).
+    extend: Extend,
     quick: Quick,
 }
 
@@ -498,6 +500,7 @@ impl Desk {
             hdd: None,
             zoom_last: vec![],
             ghost: None,
+            extend: Extend::default(),
             quick: Quick::default(),
         };
         d.find_notch();
@@ -542,6 +545,16 @@ impl Desk {
         self.work_at(s.x + s.w / 2, s.y + s.h / 2)
     }
 
+    /// A Mac's notch hidden (Settings: Show the notch, off): a black band across
+    /// the top, as high as the notch, where nothing is; its height.
+    fn band(&self) -> i32 {
+        if self.notch.empty() || self.set_on("notch_show") { 0 } else { self.notch.bottom() }
+    }
+    /// How high the dock is at the top: with the notch shown, it is in it, as a
+    /// Mac's menu bar is (and at least as high as the notch).
+    fn top_rail(&self) -> i32 {
+        if self.band() == 0 { RAIL.max(self.notch.bottom() + 6) } else { RAIL }
+    }
     /// Where windows go: everything but the rail.
     /// (Below a Mac's notch: windows are not put under it.)
     fn work(&self) -> Rect {
@@ -550,17 +563,19 @@ impl Desk {
         match self.side {
             Side::Left => Rect::new(RAIL, t, w - RAIL, h - t),
             Side::Right => Rect::new(0, t, w - RAIL, h - t),
-            Side::Top => Rect::new(0, t + RAIL, w, h - RAIL - t),
+            Side::Top => Rect::new(0, self.band() + self.top_rail(), w, h - self.band() - self.top_rail()),
             Side::Bottom => Rect::new(0, t, w, h - RAIL - t),
         }
     }
     fn rail_box(&self) -> Rect {
         let (w, h) = self.size;
+        let b = self.band();
         match self.side {
-            Side::Left => Rect::new(0, 0, RAIL, h),
-            Side::Right => Rect::new(w - RAIL, 0, RAIL, h),
-            // (at the top, below a Mac's notch; at the sides it is beside it)
-            Side::Top => Rect::new(0, self.notch.bottom(), w, RAIL),
+            // (beside the notch; below its band when it is hidden)
+            Side::Left => Rect::new(0, b, RAIL, h - b),
+            Side::Right => Rect::new(w - RAIL, b, RAIL, h - b),
+            // (at the top, the notch in it)
+            Side::Top => Rect::new(0, b, w, self.top_rail()),
             Side::Bottom => Rect::new(0, h - RAIL, w, RAIL),
         }
     }
@@ -1480,7 +1495,7 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "motion" | "drag_full" | "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
+            "motion" | "drag_full" | "extend" | "extend_hud" | "extend_focus" | "extend_privacy" | "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
             "speak_lang" => {}
             "quiet" => crate::haptic::listen(&self.settings),
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
@@ -1549,6 +1564,10 @@ impl Desk {
             }
             "haptic_strength" | "haptic_rate" | "haptic_events" => crate::haptic::listen(&self.settings),
             "screens" | "screens_side" => self.wants.push(Want::Screens),
+            "notch_show" => {
+                self.fit_windows();
+                self.hurt_all();
+            }
             "x_size" | "x_sharp" => self.note("Programs for other desktops", "Windows opened from now on get the new size. Close and open the others again.", 8),
             "haptic_soft" => {
                 let _ = sys::quiet(&["sudo", "-n", &format!("{}/kb-root", LIB), "haptic", "softness", v], &[]);
@@ -1752,6 +1771,10 @@ impl Desk {
     }
 
     fn note_with(&mut self, title: &str, text: &str, seconds: u64, act: Option<(String, Do)>) {
+        // (volume and brightness: at the notch, if Extend Notch is there)
+        if act.is_none() && self.extend_hud(title, text) {
+            return;
+        }
         // (what somebody just did themself, and an empty battery, is always said)
         let must = matches!(title, "Battery low" | "Volume" | "In the trash" | "Screenshot" | "Not moved" | "Worked out" | "Hints");
         if self.set_on("quiet") && !must {
@@ -2067,7 +2090,7 @@ impl Desk {
             Body::Native(n) => n.fd().is_some() && n.lively(),
             Body::Term(t) => t.over.as_ref().is_some_and(|o| o.native.fd().is_some() && o.native.lively()),
         });
-        if self.saver.is_some() { 8 } else if self.zooming() || pixels { 12 } else if self.hdd.is_some() { 40 } else if lively || self.pets.iter().any(|p| p.lively()) { 40 } else if self.valley.as_ref().is_some_and(|v| v.falling.is_some()) { 60 } else { 150 }
+        if self.saver.is_some() { 8 } else if self.zooming() || pixels || self.extend_moves() { 12 } else if self.hdd.is_some() { 40 } else if lively || self.pets.iter().any(|p| p.lively()) { 40 } else if self.valley.as_ref().is_some_and(|v| v.falling.is_some()) { 60 } else { 150 }
     }
 
     pub fn tick(&mut self) {
@@ -2152,6 +2175,7 @@ impl Desk {
             self.visits();
             self.valley_tick();
             self.hdd_tick();
+            self.extend_tick();
             self.inside_tick();
             let away = self.last_input.elapsed() > Duration::from_secs(90);
             let world = self.world();
@@ -2562,6 +2586,7 @@ impl Desk {
             }
             None => {
                 self.hover(x, y);
+                self.extend_moved(x, y);
                 match self.pop {
                     Some(_) => self.pop_moved(x, y),
                     None => {
@@ -2643,6 +2668,9 @@ impl Desk {
         let (t, lx, ly, lb) = self.last_click;
         let twice = lb == b && t.elapsed() < Duration::from_millis(self.setting("double").max(200) as u64) && (x - lx).abs() + (y - ly).abs() < 6;
         self.last_click = (if twice { t - Duration::from_secs(9) } else { Instant::now() }, x, y, b);
+        if self.extend_pressed(x, y, b) {
+            return;
+        }
         if let Some(i) = self.note_rects().iter().position(|r| r.contains(x, y)) {
             let r = self.note_rects()[i];
             self.hurt(self.notes_rect());
@@ -3077,3 +3105,4 @@ include!("snap.rs");
 include!("toprow.rs");
 include!("quick.rs");
 include!("motion.rs");
+include!("extend.rs");

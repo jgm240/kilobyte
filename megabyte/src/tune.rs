@@ -97,6 +97,7 @@ pub const TABS: &[Tab] = &[
         row("rewind", "Keep versions of my files", "For Rewind: Documents, Desktop and Pictures, once an hour", "1", Switch),
         row("x_size", "Programs for other desktops", "How large X programs are drawn, such as Claude, GIMP, LibreOffice and the Browser. Windows opened after the change", "100", Choice(&[("50", "50%"), ("75", "75%"), ("100", "100%"), ("125", "125%"), ("150", "150%"), ("200", "200%")])),
         row("x_sharp", "Sharp X programs", "In all the pixels of a large screen. Off: in the desktop's pixels, if a program is slow", "1", Switch),
+        row("notch_show", "Show the notch", "A Mac's screen: off, a black band across the top, as high as the notch, and everything below it", "1", Switch),
         row("drag_full", "Show window contents while moving", "Off: only an outline moves, and the window follows when you let go", "1", Switch),
         row("motion", "Motion", "Windows grow out of the dock and go back into it", "1", Switch),
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
@@ -120,6 +121,12 @@ pub const TABS: &[Tab] = &[
     Tab { id: "Keys", title: "Typing", help: "How soon a held key repeats", rows: &[
         row("key_delay", "A held key repeats after", "Longer helps if letters come twice", "400", Choice(&[("250", "Soon"), ("400", "Normal"), ("700", "Late"), ("1200", "Very late")])),
         row("key_rate", "and then", "", "33", Choice(&[("60", "Slowly"), ("33", "Normal"), ("18", "Fast")])),
+    ] },
+    Tab { id: "Extend", title: "Extend Notch", help: "Music, Focus, a shelf at the notch", rows: &[
+        row("extend", "Extend Notch", "Point at the notch (or the top of the screen): what plays, the next appointment, a shelf for files, Focus", "1", Switch),
+        row("extend_hud", "Volume and brightness", "Shown at the notch, not as a note in the corner", "1", Switch),
+        row("extend_focus", "Focus lasts", "Do not disturb is on while it runs", "25", Choice(&[("15", "15 min"), ("25", "25"), ("45", "45"), ("60", "1 hour")])),
+        row("extend_privacy", "Camera and microphone", "A green or an orange dot while one of them is used", "1", Switch),
     ] },
     Tab { id: "Monitors", title: "Two screens", help: "A second monitor or a television", rows: &[
         row("screens", "With a second one", "Plug it in: it is used at once", "extend", Choice(&[("extend", "Side by side"), ("mirror", "The same on both"), ("one", "Only one")])),
@@ -149,7 +156,7 @@ pub fn page(id: &str, s: &Settings) -> Option<Box<dyn Native>> {
 }
 
 /// The light edition's own: no motion, no shadows, no sharp X programs.
-const LIGHT_USUAL: [(&str, &str); 4] = [("motion", "0"), ("shadows", "0"), ("x_sharp", "0"), ("drag_full", "0")];
+const LIGHT_USUAL: [(&str, &str); 5] = [("motion", "0"), ("shadows", "0"), ("x_sharp", "0"), ("drag_full", "0"), ("extend_privacy", "0")];
 
 /// What a setting is when nobody changed it.
 pub fn usual(key: &str) -> &'static str {
