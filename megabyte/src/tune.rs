@@ -97,6 +97,7 @@ pub const TABS: &[Tab] = &[
         row("rewind", "Keep versions of my files", "For Rewind: Documents, Desktop and Pictures, once an hour", "1", Switch),
         row("x_size", "Programs for other desktops", "How large X programs are drawn, such as Claude, GIMP, LibreOffice and the Browser. Windows opened after the change", "100", Choice(&[("50", "50%"), ("75", "75%"), ("100", "100%"), ("125", "125%"), ("150", "150%"), ("200", "200%")])),
         row("x_sharp", "Sharp X programs", "In all the pixels of a large screen. Off: in the desktop's pixels, if a program is slow", "1", Switch),
+        row("drag_full", "Show window contents while moving", "Off: only an outline moves, and the window follows when you let go", "1", Switch),
         row("motion", "Motion", "Windows grow out of the dock and go back into it", "1", Switch),
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
         row("clips", "Remember what I copied", "Logo key and V shows the last 30. Only until you log out", "1", Switch),
@@ -125,7 +126,7 @@ pub const TABS: &[Tab] = &[
         row("screens_side", "The second one stands", "Side by side: where it is on your desk", "right", Choice(&[("right", "Right"), ("left", "Left")])),
     ] },
     Tab { id: "Light", title: "Brightness", help: "The screen of a laptop", rows: &[
-        row("light", "Brightness", "", "", Slider(5, 100, 5, "%")),
+        row("light", "Brightness", "0 is the darkest it goes and still on; the brightness keys go on to off", "", Slider(0, 100, 5, "%")),
     ] },
     Tab { id: "Off", title: "Screen off", help: "When the computer is left alone", rows: &[
         row("screen_off", "Turn the screen off after", "Not while a film plays here. Music goes on", "10", Choice(&[("0", "Never"), ("2", "2 min"), ("5", "5"), ("10", "10"), ("15", "15"), ("30", "30"), ("60", "1 hour")])),
@@ -148,7 +149,7 @@ pub fn page(id: &str, s: &Settings) -> Option<Box<dyn Native>> {
 }
 
 /// The light edition's own: no motion, no shadows, no sharp X programs.
-const LIGHT_USUAL: [(&str, &str); 3] = [("motion", "0"), ("shadows", "0"), ("x_sharp", "0")];
+const LIGHT_USUAL: [(&str, &str); 4] = [("motion", "0"), ("shadows", "0"), ("x_sharp", "0"), ("drag_full", "0")];
 
 /// What a setting is when nobody changed it.
 pub fn usual(key: &str) -> &'static str {

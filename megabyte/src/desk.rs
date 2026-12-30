@@ -385,6 +385,8 @@ pub struct Desk {
     /// The wallpaper of the open hard drive: it, since when, the next picture.
     hdd: Option<(Box<crate::hdd::Hdd>, Instant, Instant)>,
     zoom_last: Vec<Rect>,
+    /// Only an outline moves (Settings: Show window contents while moving, off): which window, where.
+    ghost: Option<(u32, Rect)>,
     quick: Quick,
 }
 
@@ -495,6 +497,7 @@ impl Desk {
             zooms: vec![],
             hdd: None,
             zoom_last: vec![],
+            ghost: None,
             quick: Quick::default(),
         };
         d.find_notch();
@@ -1477,7 +1480,7 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "motion" | "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
+            "motion" | "drag_full" | "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
             "speak_lang" => {}
             "quiet" => crate::haptic::listen(&self.settings),
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
@@ -2443,6 +2446,28 @@ impl Desk {
         ((x - i.x).div_euclid(CELL_W), (y - i.y).div_euclid(CELL_H))
     }
 
+    /// Where a dragged window would snap to, shown while it is dragged.
+    fn snap_at(&mut self, x: i32, y: i32, work: Rect) {
+        // (on the monitor under the pointer; between two monitors nothing snaps)
+        let here = self.work_at(x, y);
+        let snap = if y <= here.y + 1 {
+            Some(here)
+        } else if x >= work.right() - 2 && here.right() == work.right() {
+            Some(Rect::new(here.x + here.w / 2, here.y, here.w - here.w / 2, here.h))
+        } else if x < work.x.max(2) && here.x == work.x {
+            Some(Rect::new(here.x, here.y, here.w / 2, here.h))
+        } else {
+            None
+        }
+        .filter(|_| self.set_on("snap"));
+        if snap != self.snap {
+            for r in [self.snap, snap].into_iter().flatten() {
+                self.hurt(r);
+            }
+            self.snap = snap;
+        }
+    }
+
     fn moved(&mut self, x: i32, y: i32) {
         let old = std::mem::replace(&mut self.pointer, (x, y));
         let work = self.work();
@@ -2452,6 +2477,20 @@ impl Desk {
                     return;
                 }
                 started = true;
+                // only an outline: it moves, the window stays until it is let go
+                if !self.set_on("drag_full") {
+                    let Some(w) = self.win_ref(id) else { return };
+                    let mut r = self.ghost.map_or(w.rect, |g| g.1);
+                    if let (Some(old), None) = (w.restore, self.ghost) {
+                        dx = dx * old.w / w.rect.w.max(1);
+                        (r.w, r.h) = (old.w, old.h);
+                    }
+                    r.x = (x - dx).clamp(work.x + 60 - r.w, work.right() - 40);
+                    r.y = (y - dy).clamp(work.y, work.bottom() - 26);
+                    self.ghost = Some((id, r));
+                    self.drag = Some(Drag::Move { id, dx, dy, from, started });
+                    return self.snap_at(x, y, work);
+                }
                 let Some(w) = self.win(id) else { return };
                 let before = w.with_shadow();
                 if let Some(r) = w.restore.take() {
@@ -2465,27 +2504,11 @@ impl Desk {
                 self.drag = Some(Drag::Move { id, dx, dy, from, started });
                 self.hurt(before);
                 self.hurt(after);
-                // (on the monitor under the pointer; between two monitors nothing snaps)
-                let here = self.work_at(x, y);
-                let snap = if y <= here.y + 1 {
-                    Some(here)
-                } else if x >= work.right() - 2 && here.right() == work.right() {
-                    Some(Rect::new(here.x + here.w / 2, here.y, here.w - here.w / 2, here.h))
-                } else if x < work.x.max(2) && here.x == work.x {
-                    Some(Rect::new(here.x, here.y, here.w / 2, here.h))
-                } else {
-                    None
-                }
-                .filter(|_| self.set_on("snap"));
-                if snap != self.snap {
-                    for r in [self.snap, snap].into_iter().flatten() {
-                        self.hurt(r);
-                    }
-                    self.snap = snap;
-                }
+                self.snap_at(x, y, work);
             }
             Some(Drag::Size { id, edges, start, at }) => {
                 let (dx, dy) = (x - at.0, y - at.1);
+                let full = self.set_on("drag_full");
                 let Some(w) = self.win(id) else { return };
                 let least = outer(20 * CELL_W + 2 * PAD.0, 5 * CELL_H + 2 * PAD.1);
                 let cells = matches!(w.body, Body::Term(_));
@@ -2506,7 +2529,9 @@ impl Desk {
                     r.y = (start.bottom() - high).max(work.y);
                 }
                 (r.w, r.h) = (wide, high);
-                if r != w.rect {
+                if !full {
+                    self.ghost = Some((id, r));
+                } else if r != w.rect {
                     let before = w.with_shadow();
                     w.restore = None;
                     w.place(r);
@@ -2688,10 +2713,31 @@ impl Desk {
     fn let_go(&mut self, b: u8) {
         match self.drag.take() {
             Some(Drag::Move { id, .. }) => {
+                let ghost = self.ghost.take();
                 if let Some(r) = self.snap.take() {
                     self.hurt(r);
                     let a = self.work_at(self.pointer.0, self.pointer.1);
                     self.dock_in(id, if r == a { 4 } else if r.x == a.x { 1 } else { 2 }, a);
+                } else if let Some((_, r)) = ghost {
+                    // (the window goes where its outline is)
+                    if let Some(w) = self.win(id) {
+                        let before = w.with_shadow();
+                        w.restore = None;
+                        w.place(r);
+                        let after = w.with_shadow();
+                        self.hurt(before.or(after));
+                    }
+                }
+            }
+            Some(Drag::Size { id, .. }) => {
+                if let Some((_, r)) = self.ghost.take() {
+                    if let Some(w) = self.win(id) {
+                        let before = w.with_shadow();
+                        w.restore = None;
+                        w.place(r);
+                        let after = w.with_shadow();
+                        self.hurt(before.or(after));
+                    }
                 }
             }
             Some(Drag::Select { id, .. }) => self.copy_from(id),

@@ -50,7 +50,7 @@ impl Desk {
 
     /// Whether outlines are on their way (and frames have to come quickly).
     fn zooming(&self) -> bool {
-        !self.zooms.is_empty() || !self.zoom_last.is_empty()
+        !self.zooms.is_empty() || !self.zoom_last.is_empty() || self.ghost.is_some()
     }
 
     /// The outlines of this moment over the picture. Gives back the pixels
@@ -80,6 +80,11 @@ impl Desk {
                     Rect::new(r.right() - thick, r.y, thick, r.h),
                 ]);
             }
+        }
+        // a window's outline while it is moved (Show window contents while moving, off)
+        if let Some((_, r)) = self.ghost {
+            outline(c, r, 2, false, self.look.text, &mut saved);
+            drawn.extend([Rect::new(r.x, r.y, r.w, 2), Rect::new(r.x, r.bottom() - 2, r.w, 2), Rect::new(r.x, r.y, 2, r.h), Rect::new(r.right() - 2, r.y, 2, r.h)]);
         }
         let last = TRAIL[TRAIL.len() - 1].0;
         self.zooms.retain(|z| (now.saturating_duration_since(z.start).as_millis() as f32) < ZOOM_MS as f32 * (1.0 + last));

@@ -281,8 +281,8 @@ impl Desk {
     fn light_at_x(&mut self, x: i32) {
         let r = self.quick_rect();
         let Some(q) = self.quick_rows(r).0 else { return };
-        // (the slider stops at 5: the keys can go darker, off)
-        let v = ((x - q.x) * 100 / q.w.max(1)).clamp(5, 100);
+        // (down to 0: the darkest the screen goes while it is on; the keys go on to off)
+        let v = ((x - q.x) * 100 / q.w.max(1)).clamp(0, 100);
         self.light_at = Some((v, Instant::now()));
         self.wish_light("light", v);
         self.hurt_pop();

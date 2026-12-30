@@ -1871,6 +1871,51 @@ mod tests {
     }
 
     #[test]
+    fn only_an_outline_moves_if_so_wished() {
+        let (mut d, _one) = desk(1000, 700);
+        d.change("drag_full", "0");
+        d.open_native("mb:calc", None);
+        let id = d.focus.unwrap();
+        d.zooms.clear();
+        d.zoom_last.clear();
+        let r = d.win(id).unwrap().rect;
+        d.input(Input::Move(r.x + 40, r.y + 10));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(r.x + 140, r.y + 90));
+        // the window stays; its outline is where it will go, and on the screen
+        assert_eq!(d.win(id).unwrap().rect, r);
+        assert_eq!(d.ghost, Some((id, Rect::new(r.x + 100, r.y + 80, r.w, r.h))));
+        // (drawn over the picture: on the screen, not in the desktop's own picture)
+        let mut screen = Canvas::new(1000, 700);
+        d.render(|c, q| {
+            let q = q.and(c.all());
+            for y in q.y..q.bottom() {
+                let i = (y * c.w + q.x) as usize;
+                screen.px[i..i + q.w as usize].copy_from_slice(&c.px[i..i + q.w as usize]);
+            }
+        });
+        // (the outline is dotted, every other pixel: one of its dots)
+        let (gx, gy) = (r.x + 100 + (r.x + r.y + 180) % 2, r.y + 80);
+        let at = (gy * 1000 + gx) as usize;
+        assert!(screen.px[at] == d.look.text && d.canvas.px[at] != d.look.text);
+        assert!(d.zooming());
+        d.input(Input::Button(1, false));
+        // let go: the window is there, the outline gone
+        assert_eq!(d.win(id).unwrap().rect, Rect::new(r.x + 100, r.y + 80, r.w, r.h));
+        assert!(d.ghost.is_none());
+        // the same for its size
+        let r = d.win(id).unwrap().rect;
+        d.input(Input::Move(r.right() - 1, r.bottom() - 1));
+        d.input(Input::Button(1, true));
+        d.input(Input::Move(r.right() + 60, r.bottom() + 40));
+        assert!(d.ghost.is_some_and(|g| g.1.w > r.w), "{:?}", d.ghost);
+        assert_eq!(d.win(id).unwrap().rect, r);
+        d.input(Input::Button(1, false));
+        assert!(d.win(id).unwrap().rect.w > r.w && d.ghost.is_none());
+        d.settings.unset("drag_full");
+    }
+
+    #[test]
     fn what_was_copied_comes_back() {
         let (mut d, _one) = desk(900, 700);
         let v = Key { sym: Sym::Char('v'), mods: SUPER, repeat: false };
