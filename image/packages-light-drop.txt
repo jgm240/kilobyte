@@ -1,0 +1,8 @@
+# Left out of Megabyte's light edition (the first Raspberry Pis, 256 or 512 MB):
+# what is in the other lists but costs memory or room it does not have. It is
+# noX, so no X server (Xvfb stays: X programs still get a window); printing
+# and the encyclopedia's server can come later from Get Programs.
+xserver-xorg-core xserver-xorg-legacy xserver-xorg-input-libinput xserver-xorg-video-fbdev xinit
+xdotool matchbox-window-manager
+cups cups-client cups-filters ipp-usb
+kiwix-tools

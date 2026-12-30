@@ -212,7 +212,9 @@ impl Screen {
     /// Every pixel of the desktop is this many pixels of the screen, both ways.
     pub fn set_scale(&mut self, want: i32) {
         let most = (self.xres / 640).min(self.yres / 400).max(1);
-        self.scale = if want > 0 { want.min(most) } else if self.yres >= 1400 { (self.yres / 700).min(most) } else { 1 };
+        // (the light edition: larger pixels from a television's size on, a quarter as many to draw)
+        let tall = if crate::look::light() { 800 } else { 1400 };
+        self.scale = if want > 0 { want.min(most) } else if self.yres >= tall { (self.yres / (tall / 2)).min(most) } else { 1 };
     }
 
     /// The screen's own pixels.

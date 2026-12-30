@@ -147,8 +147,17 @@ pub fn page(id: &str, s: &Settings) -> Option<Box<dyn Native>> {
     })
 }
 
+/// The light edition's own: no motion, no shadows, no sharp X programs.
+const LIGHT_USUAL: [(&str, &str); 3] = [("motion", "0"), ("shadows", "0"), ("x_sharp", "0")];
+
 /// What a setting is when nobody changed it.
 pub fn usual(key: &str) -> &'static str {
+    // (on a slow computer what costs much is off until it is asked for)
+    if crate::look::light() {
+        if let Some((_, v)) = LIGHT_USUAL.iter().find(|(k, _)| *k == key) {
+            return v;
+        }
+    }
     TABS.iter().flat_map(|t| t.rows).find(|r| r.key == key).map_or("", |r| r.usual)
 }
 
@@ -182,7 +191,7 @@ const HEAD: i32 = 66;
 impl Tune {
     pub fn new(page: &str, s: &Settings) -> Option<Tune> {
         let tab = TABS.iter().find(|t| t.id == page)?;
-        let mut v: HashMap<&'static str, String> = tab.rows.iter().map(|r| (r.key, s.get(r.key, r.usual))).collect();
+        let mut v: HashMap<&'static str, String> = tab.rows.iter().map(|r| (r.key, s.get(r.key, usual(r.key)))).collect();
         if page == "Light" {
             v.insert("light", light().unwrap_or(100).to_string());
         }

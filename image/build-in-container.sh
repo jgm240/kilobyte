@@ -82,6 +82,12 @@ fi
 MEGA=${MEGA:-}
 # Its noX edition (NOX=1): the desktop never runs on an X server.
 NOX=${NOX:-}
+# Megabyte on the first Raspberry Pis (armel, 700 MHz, no X programs at all):
+# always noX, and light (packages-megabyte-light.txt, lighter settings).
+LIGHT=
+if [ "$ARCH" = armel ] && [ -n "$MEGA" ]; then
+    NOX=1 LIGHT=1
+fi
 # The drivers version (DRIVERS=1, amd64): NVIDIA's own driver (Debian's
 # non-free and contrib sections, built for the kernel with DKMS) and more
 # firmware, see image/packages-drivers.txt.
@@ -99,7 +105,7 @@ elif [ $KIND = wsl ]; then
 elif [ $KIND = pc ]; then
     NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-$ARCH${LITE:+-lite}${CD:+-cd}${MAC:+-mac}${APPLE:+-apple}${NOX:+-nox}${DRIVERS:+-drivers}"
 else
-    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-raspberrypi-$ARCH${LITE:+-lite}"
+    NAME="$([ -n "$MEGA" ] && echo megabyte || echo kilobyte)-$VERSION-raspberrypi-$ARCH${LITE:+-lite}${NOX:+-nox}"
 fi
 
 tools() {
@@ -253,11 +259,18 @@ stage_base() {
         lists+=("/src/image/packages-$ARCH.txt")
     fi
     [ -n "$MAC" ] && lists+=(/src/image/packages-mac.txt)
-    [ -n "$MEGA" ] && lists+=(/src/image/packages-megabyte.txt)
+    [ -n "$MEGA" ] && lists+=("/src/image/packages-megabyte${LIGHT:+-light}.txt")
     [ -n "$DRIVERS" ] && lists+=(/src/image/packages-drivers.txt)
     # The screen reader: not on the CD version (no room), see packages-accessibility.txt.
     [ $KIND = wsl ] || [ $KIND = kindle ] || [ -n "${CD:-}" ] || lists+=(/src/image/packages-accessibility.txt)
     packages="$(pkgs "${lists[@]}")${KERNEL:+,$KERNEL}${EFI:+,$EFI}${EFI32:+,$EFI32}"
+    # (the light edition leaves some out: packages-light-drop.txt)
+    if [ -n "$LIGHT" ]; then
+        local drop
+        drop=" $(sed 's/#.*//' /src/image/packages-light-drop.txt | tr -s ' \n' ' ') "
+        packages=$(tr ',' '\n' <<< "$packages" | while read -r p; do [[ $drop == *" $p "* ]] || printf '%s,' "$p"; done)
+        packages=${packages%,}
+    fi
     [ -n "${LITE:-}" ] || [ $KIND = kindle ] || [ $KIND = wsl ] || packages="$packages,$(pkgs /src/image/packages-wifi.txt)"
 
     key=$(base_key "$packages")
@@ -413,6 +426,8 @@ stage_rootfs() {
     if [ -n "$NOX" ]; then
         : > "$r/etc/kilobyte/nox"
     fi
+    # (customize.sh and Megabyte look for this: lighter settings)
+    if [ -n "$LIGHT" ]; then : > "$r/etc/kilobyte/light"; fi
     [ -n "$MEGA" ] || rm -rf "$r/usr/share/xsessions"
     # (kb-session x: put aside, for whoever switches X on later)
     [ -z "$NOX" ] || mv "$r/usr/share/xsessions/megabyte.desktop" "$r/usr/share/xsessions/megabyte.desktop.off"

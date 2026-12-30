@@ -1,0 +1,5 @@
+# Megabyte on the first Raspberry Pis (armel: the Pi 1, the Zero and Zero W):
+# its noX edition, light. Instead of packages-megabyte.txt: no Browser
+# (Debian has no Chromium for armel), no Remote Computer, no dictation, no
+# coloured emoji. Web, Email, Files and the rest are Megabyte's own.
+fonts-dejavu-core

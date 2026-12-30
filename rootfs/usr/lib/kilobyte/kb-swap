@@ -9,8 +9,9 @@
 #   kb-swap boot               set up the compressed memory at start-up
 #                              (kilobyte-swap.service)
 #
-# Settings are kept in /etc/kilobyte/swap (zram=PERCENT), /etc/fstab (the
-# swap file) and /etc/sysctl.d/90-kilobyte-swap.conf (swappiness).
+# Settings are kept in /etc/kilobyte/swap (zram=PERCENT, and algo=NAME if it
+# packs with another than zstd: lz4 is quicker on slow processors), /etc/fstab
+# (the swap file) and /etc/sysctl.d/90-kilobyte-swap.conf (swappiness).
 set -u
 
 CONF=/etc/kilobyte/swap
@@ -21,6 +22,7 @@ need_root() { [ "$(id -u)" -eq 0 ] || { echo "kb-swap: this needs root" >&2; exi
 is_number() { case $1 in '' | *[!0-9]*) return 1 ;; esac; }
 mem_kb() { awk '/^MemTotal/ { print $2 }' /proc/meminfo; }
 zram_setting() { sed -n 's/^zram=//p' "$CONF" 2>/dev/null | tail -n 1; }
+zram_algo() { sed -n 's/^algo=//p' "$CONF" 2>/dev/null | tail -n 1 | tr -cd 'a-z0-9-'; }
 zram_devices() { swapon --noheadings --raw --show=NAME 2>/dev/null | grep '^/dev/zram'; }
 # The live system runs from memory: a file on "/" would be in RAM itself.
 on_disk() { [ ! -d /run/live/medium ] && [ "$(findmnt -no FSTYPE /)" != overlay ]; }
@@ -40,8 +42,9 @@ zram_start() { # zram_start PERCENT
     [ -e /sys/class/zram-control ] || [ -b /dev/zram0 ] ||
         { echo "kb-swap: this kernel has no compressed memory (zram)" >&2; return 1; }
     size=$(( $(mem_kb) * $1 / 100 ))K
-    # zstd packs best; older kernels only have their default.
-    dev=$(zramctl --find --algorithm zstd --size "$size" 2>/dev/null) ||
+    # zstd packs best (or what the settings say); older kernels only have their default.
+    dev=$(zramctl --find --algorithm "$(zram_algo | grep . || echo zstd)" --size "$size" 2>/dev/null) ||
+        dev=$(zramctl --find --algorithm zstd --size "$size" 2>/dev/null) ||
         dev=$(zramctl --find --size "$size") || return 1
     mkswap -q "$dev" >/dev/null && swapon --priority 100 "$dev"
 }
@@ -75,7 +78,8 @@ case "${1:-}" in
             { echo "usage: kb-swap zram PERCENT (10-200) | off" >&2; exit 2; }
         zram_stop || true
         if zram_start "$arg"; then
-            echo "zram=$arg" > "$CONF"
+            algo=$(zram_algo)
+            { echo "zram=$arg"; [ -z "$algo" ] || echo "algo=$algo"; } > "$CONF"
         else
             exit 1
         fi

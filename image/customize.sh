@@ -191,6 +191,24 @@ systemctl disable wpa_supplicant.service hostapd.service 2>/dev/null || true   #
 systemctl disable ssh.service ssh.socket 2>/dev/null || true
 rm -f /etc/ssh/ssh_host_*
 systemctl mask systemd-networkd-wait-online.service
+# Megabyte's light edition (the first Raspberry Pis): the log in memory stays
+# small, and what runs at all is only what is needed.
+if [ -e /etc/kilobyte/light ]; then
+    mkdir -p /etc/systemd/journald.conf.d
+    printf '[Journal]\nRuntimeMaxUse=8M\nSystemMaxUse=32M\n' > /etc/systemd/journald.conf.d/kilobyte-light.conf
+    systemctl disable cups.service cups-browsed.service ModemManager.service 2>/dev/null || true
+    # compressed memory of 1.5 times the memory, packed with lz4 (quick on an
+    # ARM11), and swapped to readily, as is usual with it (Settings > Swap)
+    printf 'zram=150\nalgo=lz4\n' > /etc/kilobyte/swap
+    printf '# Set in Settings > Swap.\nvm.swappiness = 100\n' > /etc/sysctl.d/90-kilobyte-swap.conf
+    # The graphics chip keeps less of the memory (64 MB at first): Megabyte
+    # draws everything itself. 32, not 16: the screen's picture lives there
+    # with Debian's kernel on a Pi 1, and at 16 the firmware is a cut-down one.
+    # (raspi-firmware adds this file to config.txt at every kernel update)
+    if [ "$(dpkg --print-architecture)" = armel ]; then
+        grep -qs '^gpu_mem=' /etc/default/raspi-firmware-custom || printf 'gpu_mem=32\n' >> /etc/default/raspi-firmware-custom
+    fi
+fi
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 passwd -l root
 

@@ -10,7 +10,7 @@ use crate::sys;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1448,7 +1448,8 @@ pub struct Playing {
     children: Vec<Child>,
     stop: Arc<AtomicBool>,
     pub pause: Arc<AtomicBool>,
-    pub frames: Arc<AtomicU64>,
+    /// (as wide as a pointer: the first Raspberry Pis have no 64-bit atomics)
+    pub frames: Arc<AtomicUsize>,
     pub ended: Arc<AtomicBool>,
     samples: Arc<Mutex<Vec<f32>>>,
     offset: f64,
@@ -1519,7 +1520,7 @@ impl Playing {
                 if n == 0 || to.write_all(&buf[..n]).is_err() {
                     break;
                 }
-                frames.fetch_add(n as u64 / 4, Relaxed);
+                frames.fetch_add(n / 4, Relaxed);
                 if let Ok(mut s) = samples.lock() {
                     let s16 = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]) as f32;
                     s.extend(buf[..n].chunks_exact(8).map(|f| (s16(f) + s16(&f[2..])) / 65536.0));
@@ -1899,7 +1900,7 @@ impl Native for Music {
         let over = self.playing.as_ref().is_some_and(|p| p.ended.load(Relaxed));
         if over {
             // (nothing at all was heard: no sound card; do not run through the list)
-            if self.playing.as_ref().is_some_and(|p| p.frames.load(Relaxed) < RATE as u64) {
+            if self.playing.as_ref().is_some_and(|p| p.frames.load(Relaxed) < RATE as usize) {
                 self.error = "The sound could not be played (is there a sound card?)".into();
                 self.playing = None;
             } else {

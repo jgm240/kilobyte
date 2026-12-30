@@ -948,7 +948,16 @@ pub struct Shop {
     query: String,
 }
 const SHOP_ROW: i32 = 58;
-const ARCH: &str = if cfg!(target_arch = "aarch64") { "arm64" } else if cfg!(target_arch = "x86") { "i386" } else { "amd64" };
+const ARCH: &str = if cfg!(target_arch = "aarch64") {
+    "arm64"
+} else if cfg!(target_arch = "x86") {
+    "i386"
+} else if cfg!(target_arch = "arm") {
+    // (hard floats: armhf, the Pi 2 and 3; soft ones: armel, the Pi 1 and Zero)
+    if cfg!(target_abi = "eabihf") { "armhf" } else { "armel" }
+} else {
+    "amd64"
+};
 
 impl Shop {
     pub fn new() -> Shop {

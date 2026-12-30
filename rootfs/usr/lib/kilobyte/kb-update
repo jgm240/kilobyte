@@ -277,7 +277,13 @@ install_tree() {
     # their own lists and nothing else.
     case $variant in
         kindle | wsl) new_pkgs=$(package_list "$src/../image/packages-$variant.txt") ;;
-        megabyte)     new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt" "$src/../image/packages-megabyte.txt")" | sort -u) ;;
+        megabyte)
+            # (the first Raspberry Pis have the light list: no Chromium for armel)
+            mb_list="$src/../image/packages-megabyte.txt"
+            [ ! -e /etc/kilobyte/light ] && [ "$(dpkg --print-architecture)" != armel ] || mb_list="$src/../image/packages-megabyte-light.txt"
+            new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt" "$mb_list")" | sort -u)
+            # (and what the light edition leaves out stays out)
+            [ ! -e /etc/kilobyte/light ] || new_pkgs=$(comm -23 <(printf '%s\n' "$new_pkgs") <(package_list "$src/../image/packages-light-drop.txt")) ;;
         cd)           ;;   # (the screen reader: "kbutils dl accessibility")
         mac)          new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt" "$src/../image/packages-mac.txt")" | sort -u) ;;
         *)            new_pkgs=$(printf '%s\n' "$new_pkgs" "$(package_list "$src/../image/packages-accessibility.txt")" | sort -u) ;;

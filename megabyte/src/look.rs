@@ -261,6 +261,13 @@ pub fn no_x() -> bool {
     std::path::Path::new("/etc/kilobyte/nox").exists()
 }
 
+/// The light edition (the first Raspberry Pis): lighter settings until
+/// somebody changes them (tune.rs), and larger pixels (console.rs).
+pub fn light() -> bool {
+    static LIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LIGHT.get_or_init(|| std::path::Path::new("/etc/kilobyte/light").exists())
+}
+
 impl Settings {
     pub fn load() -> Settings {
         let path = config().join("megabyte/settings");
