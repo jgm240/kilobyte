@@ -12,7 +12,8 @@
 #
 #   disks                 the menu (as you)
 #   disks --root VERB ...  one step, as root; checks on its own and is not for
-#                          anybody to call by hand
+#                          anybody to call by hand (Megabyte's Setup, through
+#                          kb-root on the live system: create, erase)
 set -u
 
 # Apple's own partition types, and the data type we give new partitions.
@@ -22,6 +23,7 @@ APFS_RECOVERY=52637672-7900-11aa-aa11-00306543ecac
 APPLE_BOOT=426f6f74-0000-11aa-aa11-00306543ecac
 APPLE_EFI=c12a7328-f81f-11d2-ba4b-00a0c93ec93b   # the EFI system partition
 LINUX_DATA=0fc63daf-8483-4772-8e79-3d69d8477de4
+BIOS_BOOT=21686148-6449-6e6f-744e-656564454649     # GRUB's place on a GPT disk of a PC with BIOS
 MS_DATA=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
 ALIGN=2048                                        # 1 MiB, in 512-byte sectors
 
@@ -351,6 +353,8 @@ root_format() { # root_format DEV FS LABEL
 
 make_fs() { # make_fs DEV FS LABEL
     case $2 in
+        efi)   mkfs.vfat -F 32 -n EFI "$1" >/dev/null ;;
+        bios)  : ;;
         ext4)  mkfs.ext4 -q -F -L "${3:0:16}" "$1" >/dev/null ;;
         exfat) mkfs.exfat -L "${3:0:15}" "$1" >/dev/null ;;
         fat32) mkfs.vfat -F 32 -n "$(echo "${3:0:11}" | tr 'a-z' 'A-Z')" "$1" >/dev/null ;;
@@ -395,15 +399,21 @@ root_create() { # root_create DISK FIRST SECTORS FS LABEL
     local disk=$1 first=$2 n=$3 fs=$4 label=$5 type before after new dev
     [ -b "$disk" ] || { echo "no such disk" >&2; exit 1; }
     [ "$disk" = "/dev/$(system_disk)" ] && on_apple && : # allowed: only free space is used, checked below
-    type=$LINUX_DATA; [ "$fs" = ext4 ] || type=$MS_DATA
+    case $fs in
+        ext4) type=$LINUX_DATA ;;
+        efi)  type=$APPLE_EFI ;;          # (an EFI system partition: the boot part of a PC with UEFI)
+        bios) type=$BIOS_BOOT ;;          # (no file system: GRUB puts itself there)
+        *)    type=$MS_DATA ;;
+    esac
     # the gap must really be free, now
     free_gaps "$disk" 1 | grep -qx "$first $n" || {
         # allow asking for less than the whole gap
         free_gaps "$disk" 1 | awk -v f="$first" -v n="$n" '$1==f && $2>=n {ok=1} END{exit !ok}' \
             || { echo "That space is not free any more." >&2; exit 1; }
     }
+    # (an empty table has no lines, but it can be read)
+    sfdisk --json "$disk" >/dev/null 2>&1 || { echo "The partition table cannot be read." >&2; exit 1; }
     before=$(table "$disk")
-    [ -n "$before" ] || { echo "The partition table cannot be read." >&2; exit 1; }
     sfdisk --dump "$disk" > "/var/log/kilobyte-partitions-before.txt" 2>/dev/null || true
     # a rehearsal first, then for real; never re-read a mounted disk's table
     printf 'start=%s, size=%s, type=%s, name=%s\n' "$first" "$n" "$type" "$(on_apple && echo megabyte || echo kbdata)" \
@@ -434,6 +444,17 @@ for p in json.load(sys.stdin)["partitiontable"]["partitions"]:
     [ -b "$dev" ] || { echo "The partition was made; please reopen Disks to format it." >&2; exit 0; }
     make_fs "$dev" "$fs" "$label"
     echo "Done. A new $fs drive of $(ssize $((n * $(blockdev --getss "$disk")))) was made."
+}
+
+# A new, empty partition table (GPT) on a disk that has none: nothing is on it.
+root_table() { # root_table DISK
+    local disk=$1
+    guard_disk "$disk"
+    [ -z "$(blkid -p -s PTTYPE -o value "$disk" 2>/dev/null)" ] || { echo "$disk has a partition table already." >&2; exit 1; }
+    [ -z "$(blkid -p -s TYPE -o value "$disk" 2>/dev/null)" ] || { echo "There is a file system on all of $disk." >&2; exit 1; }
+    echo 'label: gpt' | sfdisk --wipe always "$disk" >/dev/null 2>&1 || { echo "The table could not be made." >&2; exit 1; }
+    partx -u "$disk" >/dev/null 2>&1 || true
+    echo "Done. $disk has an empty partition table."
 }
 
 # Stop for a whole disk that must not be written; close all of it.
@@ -562,8 +583,22 @@ root_check() { # root_check DEV
 
 # --- start ------------------------------------------------------------------
 
-# For the test (tests/mac/disks.sh): load the functions only.
+# For the test (tests/mac/disks.sh) and kilobyte-install: load the functions only.
 [ -n "${KB_DISKS_TEST:-}" ] && return 0 2>/dev/null
+
+# One step for Megabyte's Setup (as root, through kb-root): it checks on its own.
+if [ "${1:-}" = --root ]; then
+    [ "$(id -u)" = 0 ] || { echo "disks --root: as root only" >&2; exit 1; }
+    verb=${2:-}
+    shift 2 || true
+    case $verb in
+        create) [ $# = 5 ] || exit 2; root_create "$@" ;;
+        erase)  [ $# = 1 ] || exit 2; root_erase "$1" ;;
+        table)  [ $# = 1 ] || exit 2; root_table "$1" ;;
+        *) echo "disks --root: create DISK FIRST SECTORS FS LABEL | erase DEV | table DISK" >&2; exit 2 ;;
+    esac
+    exit $?
+fi
 
 # A partition manager needs administrator rights; ask once, then the menu runs
 # as root. Every destructive step still checks on its own before it acts.

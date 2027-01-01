@@ -81,6 +81,18 @@ case "${1:-} ${2:-}" in
         for d in /sys/class/leds/*kbd_backlight; do
             [ -w "$d/brightness" ] && echo $(($(cat "$d/max_brightness") * n / 100)) > "$d/brightness"
         done ;;
+    "install create" | "install erase" | "install table")
+        # Setup's own partitions (setup.rs): as the partition manager makes
+        # them, with all its checks. Only on the live system.
+        [ -d /run/live/medium ] || { echo "this computer runs from its own disk already" >&2; exit 1; }
+        verb=$2
+        shift 2
+        # (only on a disk Setup offers: never the stick it runs from)
+        d=${1:-}
+        [ "$verb" = erase ] && d=/dev/$(lsblk -dno PKNAME "$d" 2>/dev/null)
+        /usr/sbin/kilobyte-install --plan 2>/dev/null | awk -F '\t' '$1 == "disk" {print $2}' | grep -qxF -- "$d" \
+            || { echo "$d is not a disk to install on" >&2; exit 1; }
+        exec /usr/lib/kilobyte/apps/disks --root "$verb" "$@" ;;
     "install plan" | "install answers")
         # Megabyte's Setup (megabyte/src/setup.rs): what can be chosen, then
         # the answers on standard input. Only on the live system.

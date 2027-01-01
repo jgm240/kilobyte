@@ -37,7 +37,7 @@ if [ $HOW = answers ]; then
     while IFS= read -r line; do
         k=${line%%=*} v=${line#*=}
         case $k in
-            MODE | DISK | KB_SIZE | APPLE_SPACE | KEYMAP | TZONE | HOST | NAME | PW1 | AUTOLOGIN) printf -v "$k" '%s' "$v" ;;
+            MODE | DISK | PART | KB_SIZE | APPLE_SPACE | KEYMAP | TZONE | HOST | NAME | PW1 | AUTOLOGIN) printf -v "$k" '%s' "$v" ;;
         esac
     done
 fi
@@ -161,6 +161,9 @@ list_disks() {
         [ "$size" -ge $((4 * 1024 * 1024 * 1024)) ] || continue
         printf '/dev/%s\t%s\t%s\t%s\n' "$name" "$size" "${tran:--}" "${model:-disk}"
     done < <(lsblk -dnbo NAME,SIZE,TYPE,TRAN,MODEL)
+    # (tests/setup-answers.sh: a loop device as a disk)
+    [ -b "${KB_INSTALL_TEST_DISK:-}" ] && printf '%s\t%s\t-\ttest\n' "$KB_INSTALL_TEST_DISK" "$(blockdev --getsize64 "$KB_INSTALL_TEST_DISK")"
+    return 0
 }
 
 # --plan: what can be chosen, one thing a line (tabs between):
@@ -189,6 +192,52 @@ plan() {
         fi
     fi
     list_disks | sed 's/^/disk\t/'
+    # each disk's partitions and free space, for installing into one
+    #   firmware uefi|bios      table DISK gpt|dos|-
+    #   part DISK DEVICE START BYTES FS LABEL ROLE WHY
+    #        (ROLE: efi, bios, extended or -; WHY: why it cannot be used, or -)
+    #   free DISK FIRST SECTORS START BYTES   (START and BYTES in bytes)
+    printf 'firmware\t%s\n' "$([ -d /sys/firmware/efi ] && echo uefi || echo bios)"
+    local d dev bytes fs label why role start
+    while IFS=$'\t' read -r d _; do
+        printf 'table\t%s\t%s\n' "$d" "$(blkid -p -s PTTYPE -o value "$d" 2>/dev/null || echo -)"
+        ss=$(blockdev --getss "$d" 2>/dev/null || echo 512)
+        while read -r dev start role; do
+            bytes=$(blockdev --getsize64 "$dev" 2>/dev/null || echo 0)
+            fs=$(blkid -p -s TYPE -o value "$dev" 2>/dev/null)
+            label=$(blkid -s LABEL -o value "$dev" 2>/dev/null)
+            why=$(protected "$dev") || why=-
+            printf 'part\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$d" "$dev" $((start * ss)) "$bytes" "${fs:--}" "${label:--}" "$role" "${why:--}"
+        done < <(part_roles "$d")
+        while read -r first n; do
+            [ -n "$first" ] && printf 'free\t%s\t%s\t%s\t%s\t%s\n' "$d" "$first" "$n" $((first * ss)) $((n * ss))
+        done < <(free_gaps "$d" "$ALIGN")
+    done < <(list_disks)
+}
+
+# Each partition of DISK: DEVICE START(sectors) ROLE (efi, bios, extended or -).
+part_roles() { # part_roles DISK
+    sfdisk --json "$1" 2>/dev/null | python3 -c '
+import json, sys
+t = sys.stdin.read()
+for p in (json.loads(t)["partitiontable"].get("partitions", []) if t.strip() else []):
+    ty = p.get("type", "").lower()
+    role = {"c12a7328-f81f-11d2-ba4b-00a0c93ec93b": "efi", "ef": "efi",
+            "21686148-6449-6e6f-744e-656564454649": "bios",
+            "5": "extended", "f": "extended", "85": "extended"}.get(ty, "-")
+    print(p["node"], p["start"], role)'
+}
+
+# The boot partition a partition of DISK can start from: its EFI system partition.
+esp_of() { # esp_of DISK
+    sfdisk --json "$1" 2>/dev/null | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["partitiontable"].get("partitions", []):
+    if p.get("type", "").lower() in ("c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "ef"):
+        print(p["node"]); break'
+}
+has_bios_boot() { # has_bios_boot DISK
+    sfdisk -d "$1" 2>/dev/null | grep -qi "type=21686148-6449-6e6f-744e-656564454649"
 }
 
 # --answers: everything is checked again here, as with dialogs; WHY says what
@@ -215,12 +264,30 @@ check_answers() {
             apple_check || { WHY=$(printf '%b' "$APPLE_WHY" | tr '\n' ' '); return 1; }
             apple_free "$DISK" | awk '{ print $1 ":" $2 }' | grep -qxF -- "${APPLE_SPACE:-}" || { WHY="that free space is not there"; return 1; }
             APPLE_FIRST=${APPLE_SPACE%:*} APPLE_SECTORS=${APPLE_SPACE#*:} ;;
+        part)
+            [ -b "${PART:-}" ] && [ "$(lsblk -dno TYPE "$PART" 2>/dev/null)" = part ] || { WHY="${PART:-that} is not a partition"; return 1; }
+            DISK=/dev/$(lsblk -dno PKNAME "$PART")
+            list_disks | cut -f 1 | grep -qxF -- "$DISK" || { WHY="$DISK is not a disk to install on"; return 1; }
+            local why role
+            role=$(part_roles "$DISK" | awk -v p="$PART" '$1 == p {print $3}')
+            [ "$role" = - ] || { WHY="$PART is a boot partition, not one to install on"; return 1; }
+            why=$(protected "$PART") && { WHY="$PART cannot be used: $why"; return 1; }
+            [ "$(blockdev --getsize64 "$PART")" -ge $((4 * GIB)) ] || { WHY="$PART is smaller than 4 GB"; return 1; }
+            if [ -d /sys/firmware/efi ]; then
+                EFI_PART=$(esp_of "$DISK")
+                [ -n "$EFI_PART" ] && [ "$EFI_PART" != "$PART" ] || { WHY="$DISK has no boot partition (EFI): make one of 512 MB first"; return 1; }
+            else
+                EFI_PART=
+                [ "$(blkid -p -s PTTYPE -o value "$DISK")" != gpt ] || has_bios_boot "$DISK" || { WHY="$DISK needs a BIOS boot partition of 1 MB first"; return 1; }
+            fi ;;
         *) WHY="where to install"; return 1 ;;
     esac
 }
 
 if [ $HOW != dialog ]; then
     . /usr/lib/kilobyte/setup-questions.sh
+    # (the partition manager's checks: what must never be changed)
+    KB_DISKS_TEST=1 . /usr/lib/kilobyte/apps/disks
     [ $HOW = answers ] || { plan; exit 0; }
     check_answers || { printf 'fail\t%s\n' "$WHY"; exit 1; }
 fi
@@ -343,9 +410,10 @@ fi
 part() { # part DISK N -> partition device (sda -> sda3, nvme0n1 -> nvme0n1p3)
     case $1 in *[0-9]) echo "${1}p$2" ;; *) echo "$1$2" ;; esac
 }
-[ $MODE = apple ] || EFI_PART=$(part "$DISK" 2)
+[ $MODE = apple ] || [ $MODE = part ] || EFI_PART=$(part "$DISK" 2)
 ROOT_PART=$(part "$DISK" 3)
 [ $MODE != apple ] || ROOT_PART=
+[ $MODE != part ] || ROOT_PART=$PART
 
 progress() { printf 'XXX\n%d\n\n  %s\nXXX\n' "$1" "$2"; log "== $1% $2"; }
 [ $HOW = dialog ] || progress() { printf '%d %s\n' "$1" "$2" > "$PROGRESS"; log "== $1% $2"; }
@@ -357,8 +425,21 @@ install_system() {
     trap 'echo "failed at line $LINENO" > "$STATUS"' ERR
 
     swapoff -a 2>/dev/null || true
-    [ $MODE = apple ] || for p in $(lsblk -lno PATH "$DISK" | tail -n +2); do umount "$p" 2>/dev/null || true; done
-    if [ $MODE = apple ]; then
+    if [ $MODE = part ]; then
+        # (only what is used: the rest of the disk may be in use)
+        for p in "$ROOT_PART" ${EFI_PART:+"$EFI_PART"}; do umount "$p" 2>/dev/null || true; done
+    elif [ $MODE != apple ]; then
+        for p in $(lsblk -lno PATH "$DISK" | tail -n +2); do umount "$p" 2>/dev/null || true; done
+    fi
+    if [ $MODE = part ]; then
+        progress 4 "Preparing $ROOT_PART..."
+        # (its boot partition is used as it is: other systems start from it, too;
+        # only a new one without a file system yet gets one)
+        wipefs -af "$ROOT_PART" >> "$LOG" 2>&1
+        if [ -n "${EFI_PART:-}" ] && [ -z "$(blkid -p -s TYPE -o value "$EFI_PART" 2>/dev/null)" ]; then
+            mkfs.vfat -F 32 -n EFI "$EFI_PART" >> "$LOG" 2>&1
+        fi
+    elif [ $MODE = apple ]; then
         progress 3 "Adding one partition in the free space..."
         ROOT_PART=$(apple_add "$DISK" "$APPLE_FIRST" "$APPLE_SECTORS" 2>> "$LOG") || ROOT_PART=
         log "It goes on ${ROOT_PART:-nothing}"
@@ -434,7 +515,7 @@ EOF
     wait "$cp_pid"
 
     progress 80 "Configuring the system..."
-    if [ $MODE != alongside ]; then
+    if [ $MODE != alongside ] && [ -n "${EFI_PART:-}" ]; then
         mkdir -p "$TARGET/boot/efi"
         mount "$EFI_PART" "$TARGET/boot/efi"
     fi
@@ -443,7 +524,7 @@ EOF
     {
         echo "# <file system>  <mount point>  <type>  <options>  <dump>  <pass>"
         echo "UUID=$(blkid -s UUID -o value "$ROOT_PART")  /          ext4  errors=remount-ro  0  1"
-        [ $MODE != alongside ] && echo "UUID=$(blkid -s UUID -o value "$EFI_PART")  /boot/efi  vfat  umask=0077         0  2"
+        [ $MODE != alongside ] && [ -n "${EFI_PART:-}" ] && echo "UUID=$(blkid -s UUID -o value "$EFI_PART")  /boot/efi  vfat  umask=0077         0  2"
         echo "/dev/sr0  /media/cdrom  udf,iso9660  ro,user,noauto  0  0"
     } > "$TARGET/etc/fstab"
     echo "$HOST" > "$TARGET/etc/hostname"
@@ -519,7 +600,7 @@ EOF
         sleep 1
         return 0
     fi
-    in_target grub-install --target=i386-pc "$DISK"
+    [ $MODE = part ] || in_target grub-install --target=i386-pc "$DISK"
     # The graphics options this start needed (safe graphics, the Mac
     # version's "graphics driver off") are needed by the installed system too.
     local o gfx=""
@@ -532,6 +613,32 @@ EOF
         mkdir -p "$TARGET/etc/default/grub.d"
         printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT%s"\n' "$gfx" \
             > "$TARGET/etc/default/grub.d/kilobyte-graphics.cfg"
+    fi
+    if [ $MODE = part ]; then
+        # Into a partition: beside what is on the disk. GRUB under its own name
+        # (the others keep theirs), and a menu with the other systems in it.
+        local BOOT_ID=kilobyte
+        [ -e "$TARGET/usr/bin/megabyte" ] && BOOT_ID=megabyte
+        mkdir -p "$TARGET/etc/default/grub.d"
+        printf 'GRUB_DISABLE_OS_PROBER=false\nGRUB_TIMEOUT=5\nGRUB_TIMEOUT_STYLE=menu\n' > "$TARGET/etc/default/grub.d/kilobyte-others.cfg"
+        if [ -n "${EFI_PART:-}" ]; then
+            local fw=$efi
+            [ "$(cat /sys/firmware/efi/fw_platform_size 2>/dev/null)" = 32 ] && [ -n "$efi32" ] && fw=$efi32
+            in_target grub-install --target=$fw --efi-directory=/boot/efi --bootloader-id=$BOOT_ID
+            # (a new boot partition: also where the firmware looks by itself)
+            [ -e "$TARGET/boot/efi/EFI/BOOT/BOOTX64.EFI" ] || [ -e "$TARGET/boot/efi/EFI/BOOT/BOOTIA32.EFI" ] \
+                || in_target grub-install --target=$efi --efi-directory=/boot/efi --bootloader-id=$BOOT_ID --removable --no-nvram || true
+        else
+            in_target grub-install --target=i386-pc "$DISK"
+        fi
+        in_target update-grub
+        progress 98 "Finishing..."
+        sync
+        cleanup
+        progress 100 "Done."
+        echo ok > "$STATUS"
+        sleep 1
+        return 0
     fi
     if [ $MODE = alongside ]; then
         # A menu with both at every start; Windows starts from its own drive.
