@@ -448,7 +448,7 @@ impl Forecast {
             let b = Rect::new(q.x + 16, q.y + 78 + i as i32 * 30, q.w - 32, 28);
             let on = i == a.sel;
             c.chip(b, if on { l.accent } else { l.well });
-            c.text_fit(b.x + 10, b.y + 6, b.w / 2, &p.name, if on { l.on_accent } else { l.text });
+            crate::words::raw(|| c.text_fit(b.x + 10, b.y + 6, b.w / 2, &p.name, if on { l.on_accent } else { l.text }));
             let x = b.x + 20 + text_width(&fit(&p.name, b.w / 2));
             c.text_fit(x, b.y + 6, b.right() - x - 8, &p.region, if on { l.on_accent } else { l.dim });
             self.hits.push((b.shift(-r.x, -r.y), Act::Found(i)));

@@ -327,10 +327,14 @@ impl Desk {
     /// One's picture, below the categories of Programs.
     fn me_box(&self) -> Rect {
         let r = self.pop_rect().unwrap_or_default();
-        Rect::new(r.x + 45, r.y + 46 + CATEGORIES.len() as i32 * 30 + 6, 52, 52)
+        Rect::new(r.x + 45, r.y + 46 + self.shown_cats().len() as i32 * 30 + 6, 52, 52)
     }
     fn first_page(&self) -> usize {
-        if self.settings.get("first", "start") == "all" { 1 } else { 0 }
+        if self.settings.get("first", "start") == "all" || !self.set_on("start_here") { 1 } else { 0 }
+    }
+    /// The groups in the Programs menu, in their order (Start here can be switched off).
+    fn shown_cats(&self) -> Vec<usize> {
+        (0..CATEGORIES.len()).filter(|i| CATEGORIES[*i].0 != "start" || self.set_on("start_here")).collect()
     }
     fn toggle_launcher(&mut self) {
         if matches!(self.pop, Some(Pop::Launcher(_))) {
@@ -370,14 +374,16 @@ impl Desk {
             .enumerate()
             .filter(|(i, _)| self.first(*i))
             .filter_map(|(_, a)| {
-                let name = a.name.to_lowercase();
-                let rank = if name.starts_with(&q) {
+                // (by its name in English and, when the desktop speaks German, in German)
+                let names = [a.name.to_lowercase(), crate::words::tr(&a.name).to_lowercase()];
+                let help = format!("{} {}", a.help, crate::words::tr(&a.help)).to_lowercase();
+                let rank = if names.iter().any(|n| n.starts_with(&q)) {
                     0
-                } else if name.split([' ', '-', '(']).any(|w| w.starts_with(&q)) {
+                } else if names.iter().any(|n| n.split([' ', '-', '(']).any(|w| w.starts_with(&q))) {
                     1
-                } else if name.contains(&q) {
+                } else if names.iter().any(|n| n.contains(&q)) {
                     2
-                } else if a.help.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) || a.id.to_lowercase().starts_with(&q) || easy::words(&a.id).split(' ').any(|w| w.starts_with(&q)) {
+                } else if help.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&q)) || a.id.to_lowercase().starts_with(&q) || easy::words(&a.id).split(' ').any(|w| w.starts_with(&q)) {
                     3
                 } else {
                     return None;
@@ -388,7 +394,8 @@ impl Desk {
         // settings, files and what Help knows come after the programs
         let has = |t: &str, k: i32| q.replace('-', "").split_whitespace().all(|w| t.to_lowercase().replace('-', "").split(|c: char| !c.is_alphanumeric()).any(|p| p.starts_with(w))).then_some(k);
         v.extend(self.extra.iter().filter_map(|a| {
-            let rank = has(&a.name, 2).or_else(|| if a.cat == "setting" { has(&format!("{} {}", a.name, a.help), 4) } else { None })?;
+            let name = format!("{} {}", a.name, crate::words::tr(&a.name));
+            let rank = has(&name, 2).or_else(|| if a.cat == "setting" { has(&format!("{} {} {}", name, a.help, crate::words::tr(&a.help)), 4) } else { None })?;
             Some((rank, a))
         }));
         if q.len() > 1 {
@@ -530,8 +537,10 @@ impl Desk {
                 let (g, cols, rows) = grid;
                 if x < g.x {
                     let i = (y - r.y - 46).div_euclid(30);
-                    if (0..CATEGORIES.len() as i32).contains(&i) {
-                        *l = Launcher { cat: i as usize, query: String::new(), sel: 0, top: 0 };
+                    let cats = self.shown_cats();
+                    if let Some(&cat) = usize::try_from(i).ok().and_then(|i| cats.get(i)) {
+                        let Some(Pop::Launcher(l)) = &mut self.pop else { return true };
+                        *l = Launcher { cat, query: String::new(), sel: 0, top: 0 };
                         self.hurt_pop();
                     }
                 } else if g.contains(x, y) {
@@ -620,8 +629,11 @@ impl Desk {
                         (l.sel, l.top) = (0, 0);
                     }
                     Sym::Tab => {
-                        let n = CATEGORIES.len();
-                        let cat = (l.cat + if k.mods & SHIFT != 0 { n - 1 } else { 1 }) % n;
+                        let cats = self.shown_cats();
+                        let n = cats.len();
+                        let Some(Pop::Launcher(l)) = &mut self.pop else { return };
+                        let at = cats.iter().position(|c| *c == l.cat).unwrap_or(0);
+                        let cat = cats[(at + if k.mods & SHIFT != 0 { n - 1 } else { 1 }) % n];
                         *l = Launcher { cat, query: String::new(), sel: 0, top: 0 };
                     }
                     Sym::Enter => return self.launcher_start(),
@@ -991,7 +1003,7 @@ impl Desk {
             self.raised(c, r, &l);
             c.fill(Rect::new(r.x + 2, r.y + 2, 5, r.h - 4), l.accent);
             c.cut(&under, rim(&l));
-            c.text(r.x + 17, r.y + 8, &n.title, l.accent);
+            crate::words::raw(|| c.text(r.x + 17, r.y + 8, &n.title, l.accent));
             for (i, t) in n.lines.iter().enumerate() {
                 c.text(r.x + 17, r.y + 28 + 17 * i as i32, t, l.text);
             }
@@ -1326,7 +1338,7 @@ impl Desk {
                         c.chip(q, l.accent);
                     }
                     w.icon(c, q.x + 6, q.y + 3, 2);
-                    c.text_fit(q.x + 48, q.y + 11, q.w - 60, &w.title, if i == *on { l.on_accent } else { l.text });
+                    crate::words::raw(|| c.text_fit(q.x + 48, q.y + 11, q.w - 60, &w.title, if i == *on { l.on_accent } else { l.text }));
                 }
             }
             None => {}
@@ -1343,8 +1355,9 @@ impl Desk {
         if p.query.is_empty() {
             c.text(f.x + 38, f.y + 6, "Type what you want: a program, a file, a question, 12*7…", l.dim);
         }
-        for (i, (_, name, icon)) in CATEGORIES.iter().enumerate() {
-            let q = Rect::new(r.x + 10, r.y + 46 + i as i32 * 30, 122, 28);
+        for (row, i) in self.shown_cats().into_iter().enumerate() {
+            let (_, name, icon) = CATEGORIES[i];
+            let q = Rect::new(r.x + 10, r.y + 46 + row as i32 * 30, 122, 28);
             if q.bottom() > r.bottom() - 60 {
                 break;
             }
@@ -1356,7 +1369,7 @@ impl Desk {
             c.text(q.x + 29, q.y + 6, name, if on { l.on_accent } else { l.text });
         }
         let ((g, cols, rows), tile) = (self.launcher_grid(), self.tile());
-        let low = r.y + 46 + CATEGORIES.len() as i32 * 30;
+        let low = r.y + 46 + self.shown_cats().len() as i32 * 30;
         if r.bottom() - 64 - low > 98 {
             let name = easy::first_name();
             c.text_center(Rect::new(r.x + 8, low + 62, 126, 16), easy::greeting(), l.dim);
@@ -1822,6 +1835,8 @@ mod tests {
     fn a_tour_in_pictures() {
         let Some(dir) = std::env::var_os("MB_SHOT") else { return };
         let dir = std::path::PathBuf::from(dir);
+        // (MB_GERMAN=1: the same in German)
+        crate::words::set_german(std::env::var_os("MB_GERMAN").is_some());
         let (mut d, _one) = desk(1280, 800);
         let shot = |d: &mut Desk, name: &str| {
             d.hurt_all();
@@ -2631,6 +2646,22 @@ mod tests {
         assert!(d.dump().starts_with("Connect to Wi-Fi"), "{}", d.dump());
         d.start("Help:3");
         assert!(d.windows.len() == 1 && d.dump().starts_with("Write a letter"));
+        // without Start here: Programs begins with all of them, and Start here is not in the list
+        d.end_pop();
+        d.change("start_here", "0");
+        d.toggle_launcher();
+        assert!(matches!(&d.pop, Some(Pop::Launcher(l)) if l.cat == 1));
+        assert!(!d.shown_cats().contains(&0));
+        d.compose();
+        let r = d.pop_rect().unwrap();
+        click(&mut d, r.x + 20, r.y + 46 + 30 + 10, 1);
+        assert!(matches!(&d.pop, Some(Pop::Launcher(l)) if CATEGORIES[l.cat].0 == "recent"), "(the second line is Recent files now)");
+        key(&mut d, "tab");
+        assert!(matches!(&d.pop, Some(Pop::Launcher(l)) if CATEGORIES[l.cat].0 == "main"));
+        key(&mut d, "shift+tab");
+        key(&mut d, "shift+tab");
+        key(&mut d, "shift+tab");
+        assert!(matches!(&d.pop, Some(Pop::Launcher(l)) if CATEGORIES[l.cat].0 == "system"), "(round, past where Start here was)");
     }
 
     #[test]

@@ -74,6 +74,7 @@ mod window;
 mod wire;
 mod x11;
 mod wm;
+mod words;
 mod xapp;
 mod xseat;
 mod xserver;
@@ -92,6 +93,8 @@ const NOT_HERE: i32 = 3;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // the words in the chosen language (the login screen: the computer's)
+    words::set_german(look::Settings::load().get("language", tune::usual("language")) == "de");
     let rc = match args.first().map(String::as_str) {
         None => session(),
         Some("--x") => {

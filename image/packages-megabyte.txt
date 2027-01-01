@@ -8,3 +8,7 @@ freerdp3-x11
 # Dictation (the microphone key): speech to text on the computer itself, no
 # Internet. The language model (Whisper) is fetched once on first use.
 whisper.cpp-tools
+
+# In German, too (Settings > Language): the locales for the programs (LANG),
+# and the Browser's own German.
+locales chromium-l10n

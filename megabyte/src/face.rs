@@ -323,7 +323,7 @@ impl Native for FacePage {
         let left = Rect::new(r.x, r.y + HEAD, 212, (r.h - HEAD).max(0));
         c.fill(left, mix(l.panel, l.line, 60));
         draw(c, Rect::new(r.x + 32, r.y + HEAD + 26, 148, 148), &self.name, l);
-        c.text_center(Rect::new(left.x, r.y + HEAD + 186, left.w, 18), &self.name, l.text);
+        crate::words::raw(|| c.text_center(Rect::new(left.x, r.y + HEAD + 186, left.w, 18), &self.name, l.text));
         c.text_center(Rect::new(left.x, r.y + HEAD + 208, left.w, 18), "This is how you look", l.dim);
         button(c, Rect::new(r.x + 36, r.y + HEAD + 240, 140, 30), "Only my letter", l, false);
         for (i, t) in TABS.iter().enumerate() {

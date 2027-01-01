@@ -80,7 +80,11 @@ impl Field {
         }
         from
     }
+    /// (what was typed is drawn as it is: never translated)
     pub fn draw(&self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
+        crate::words::raw(|| self.draw_typed(c, r, l, active))
+    }
+    fn draw_typed(&self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
         c.chip(r, if active { l.accent } else { mix(l.well, l.text, 60) });
         c.chip_in(r, if active { 2 } else { 1 }, l.well);
         let i = Rect::new(r.x + 8, r.y + 2, r.w - 16, r.h - 4);
@@ -445,7 +449,11 @@ impl Area {
         self.cur = (n, b);
     }
 
+    /// (what was typed is drawn as it is: never translated)
     pub fn draw(&mut self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
+        crate::words::raw(|| self.draw_typed(c, r, l, active))
+    }
+    fn draw_typed(&mut self, c: &mut Canvas, r: Rect, l: &Look, active: bool) {
         c.fill(r, l.well);
         let (cols, rows) = (((r.w - 14) / CW).max(4) as usize, (r.h / CH).max(1) as usize);
         if (cols, rows) != (self.cols, self.rows) {

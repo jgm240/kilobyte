@@ -202,9 +202,9 @@ impl Native for Trash {
             c.chip(q, if on { l.accent } else { mix(l.panel, l.text, 40) });
             c.chip_in(q, 1, if on { mix(l.panel, l.accent, 60) } else { mix(l.panel, l.text, 14) });
             icons::draw(c, q.x + 8, q.y + 4, 2, icons::file_kind(&t.name, t.dir), "", "");
-            c.text_fit(q.x + 50, q.y + 4, q.w - 60, &t.from.file_name().map_or(t.name.clone(), |n| n.to_string_lossy().into_owned()), l.text);
+            crate::words::raw(|| c.text_fit(q.x + 50, q.y + 4, q.w - 60, &t.from.file_name().map_or(t.name.clone(), |n| n.to_string_lossy().into_owned()), l.text));
             let h = home();
-            let at = t.from.parent().map_or(String::new(), |d| d.strip_prefix(&h).map_or(d.display().to_string(), |d| if d.as_os_str().is_empty() { "Home".into() } else { d.display().to_string() }));
+            let at = t.from.parent().map_or(String::new(), |d| d.strip_prefix(&h).map_or(d.display().to_string(), |d| if d.as_os_str().is_empty() { crate::words::home().into() } else { d.display().to_string() }));
             c.text_fit(q.x + 50, q.y + 21, q.w - 60, &format!("from {}   {}", at, t.when.replace('T', "  ").get(..17).unwrap_or(&t.when)), l.dim);
         }
         if self.all.is_empty() {
@@ -1346,7 +1346,7 @@ impl Native for Recorder {
             well(c, q, l);
             icons::draw(c, q.x + 10, q.y + 10, 1, "audio", "", "");
             let s = n.saturating_sub(44) / 88200;
-            c.text_fit(q.x + 36, q.y + 10, q.w - 190, &p.file_stem().unwrap_or_default().to_string_lossy(), l.text);
+            crate::words::raw(|| c.text_fit(q.x + 36, q.y + 10, q.w - 190, &p.file_stem().unwrap_or_default().to_string_lossy(), l.text));
             c.text(q.right() - 146, q.y + 10, &format!("{}:{:02}", s / 60, s % 60), l.dim);
             button(c, Rect::new(q.right() - 104, q.y + 4, 56, 28), "Play", l, false);
             icons::draw(c, q.right() - 34, q.y + 10, 1, "Trash", "", "");

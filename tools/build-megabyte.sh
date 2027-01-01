@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../megabyte"
 
 if [ "${1:-}" = source-id ]; then
-    find Cargo.toml src font -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d ' ' -f 1
+    find Cargo.toml src font lang -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d ' ' -f 1
     exit 0
 fi
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/megabyte-target}

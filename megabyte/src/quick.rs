@@ -469,7 +469,7 @@ impl Desk {
                     c.fill(Rect::new(q.x + 7, q.y + 14, 4, 8), l.text);
                     c.fill(Rect::new(q.x + 21, q.y + 14, 4, 8), l.text);
                 }
-                c.text_fit(q.x + 34, q.y + 7, q.w - 140, &d.name, l.text);
+                crate::words::raw(|| c.text_fit(q.x + 34, q.y + 7, q.w - 140, &d.name, l.text));
                 let tag = if d.now { "Connected" } else { "Not connected" };
                 c.text(q.right() - 8 - text_width(tag), q.y + 7, tag, l.dim);
             }

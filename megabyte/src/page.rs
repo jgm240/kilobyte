@@ -136,7 +136,7 @@ impl Form {
         let short = !self.text.mono && text_width(&more) <= wide && !more.is_empty();
         let n = if text_width(&self.title) * 2 <= wide { 2 } else { 1 };
         let y = r.y + match (n, short) { (2, true) => 7, (2, false) => 17, (_, true) => 15, _ => 25 };
-        c.text_big(x, y, &fit(&self.title, wide / n), l.text, n);
+        crate::words::raw(|| c.text_big(x, y, &fit(&self.title, wide / n), l.text, n));
         if short {
             c.text_fit(x, r.y + 43, wide, &more, mix(l.text, band, 90));
         }
@@ -203,7 +203,7 @@ impl Form {
         if !self.title.is_empty() {
             let n = if text_width(&self.title) * 2 < r.w - 40 { 2 } else { 1 };
             let w = text_width(&self.title) * n;
-            c.text_big(r.x + (r.w - w) / 2, y, &fit(&self.title, (r.w - 20) / n), l.text, n);
+            crate::words::raw(|| c.text_big(r.x + (r.w - w) / 2, y, &fit(&self.title, (r.w - 20) / n), l.text, n));
             y += 17 * n + 10;
         }
         let w = (r.w - 60).min(self.text.widest().clamp(260, 480));
@@ -296,7 +296,7 @@ impl Form {
                     }
                 }
                 let two = tall && !t.more.is_empty();
-                c.text_fit(x, q.y + if two { 9 } else { (h - 16) / 2 }, right - x, &t.name, l.text);
+                crate::words::raw(|| c.text_fit(x, q.y + if two { 9 } else { (h - 16) / 2 }, right - x, &t.name, l.text));
                 if two {
                     c.text_fit(x, q.y + 27, right - x, &t.more, l.dim);
                 } else if !t.more.is_empty() {
@@ -330,7 +330,7 @@ impl Form {
                     }
                 }
                 let x = q.x + 36;
-                let end = c.text_fit(x, q.y + 9, q.right() - x - 8, &t.name, l.text);
+                let end = crate::words::raw(|| c.text_fit(x, q.y + 9, q.right() - x - 8, &t.name, l.text));
                 if !t.more.is_empty() && end + 40 < q.right() {
                     c.text_fit(end + 14, q.y + 9, q.right() - end - 22, &t.more, l.dim);
                 }

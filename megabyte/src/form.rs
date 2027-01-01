@@ -697,7 +697,7 @@ impl Form {
             let ask = self.buttons.len() > 1 || !matches!(self.kind, Kind::Message);
             let sign = if red { "!" } else if ask { "?" } else { "i" };
             c.text_big(q.x + (30 - 2 * text_width(sign)) / 2, q.y - 1, sign, if red { 0xffffff } else { l.on_accent }, 2);
-            c.text_fit(k.x + 62, k.y + 21, k.w - 80, &self.title, l.text);
+            crate::words::raw(|| c.text_fit(k.x + 62, k.y + 21, k.w - 80, &self.title, l.text));
         }
         let t = Rect::new(k.x + 20, k.y + head, k.w - 40, th.min(k.h - head - foot - bh - gap));
         let old = c.push_clip(k.inset(3));
@@ -813,7 +813,7 @@ impl Form {
                     let s = if e.dir { String::new() } else { size_text(e.size) };
                     let sw = text_width(&s);
                     c.text(q.right() - sw - 8, q.y + 5, &s, if on && active { l.on_accent } else { l.dim });
-                    c.text_fit(x + 24, q.y + 5, q.right() - sw - 24 - x - 24, if e.name == ".." { "Up one folder" } else { &e.name }, ink);
+                    if e.name == ".." { c.text_fit(x + 24, q.y + 5, q.right() - sw - 24 - x - 24, "Up one folder", ink) } else { crate::words::raw(|| c.text_fit(x + 24, q.y + 5, q.right() - sw - 24 - x - 24, &e.name, ink)) };
                 }
                 _ => {}
             }

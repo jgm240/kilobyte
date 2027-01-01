@@ -739,7 +739,7 @@ impl Rich {
                     if s.mono {
                         t.chars().enumerate().filter(|(_, ch)| *ch != ' ').for_each(|(i, ch)| c.cell(q.x + i as i32 * 8, q.y + 1, ch, ink, None, false));
                     } else {
-                        c.text_big(q.x, q.y + 1, t, ink, if s.head > 0 { 2 } else { 1 });
+                        crate::words::raw(|| c.text_big(q.x, q.y + 1, t, ink, if s.head > 0 { 2 } else { 1 }));
                     }
                     if s.link.is_some() {
                         let w = size_of(t.trim_end_matches(' '), *s).0;
@@ -750,7 +750,7 @@ impl Rich {
                 Shape::Rule => c.fill(Rect::new(q.x, q.y + 4, q.w, 1), mix(l.well, l.dim, 130)),
                 Shape::Picture(_, alt, at) => {
                     c.frame(q, 1, mix(l.well, l.dim, 110));
-                    c.text_fit(q.x + 8, q.y + 5, q.w - 14, alt, if at.is_some() { link } else { l.dim });
+                    crate::words::raw(|| c.text_fit(q.x + 8, q.y + 5, q.w - 14, alt, if at.is_some() { link } else { l.dim }));
                 }
                 Shape::Input(_) => {}
             }
@@ -1330,7 +1330,7 @@ impl Native for Web {
                     if s.mono {
                         t.chars().enumerate().filter(|(_, ch)| *ch != ' ').for_each(|(i, ch)| c.cell(q.x + i as i32 * 8, q.y + 1, ch, ink, None, false));
                     } else {
-                        c.text_big(q.x, q.y + 1, t, ink, if s.head > 0 { 2 } else { 1 });
+                        crate::words::raw(|| c.text_big(q.x, q.y + 1, t, ink, if s.head > 0 { 2 } else { 1 }));
                     }
                     if s.link.is_some() {
                         let w = size_of(t.trim_end_matches(' '), *s).0;
@@ -1347,7 +1347,7 @@ impl Native for Web {
                     }
                     s => {
                         c.frame(q, 1, mix(l.well, l.dim, 110));
-                        c.text_fit(q.x + 8, q.y + 5, q.w - 14, if s.is_none() && alt.is_empty() { "…" } else { alt }, if at.is_some() { link } else { l.dim });
+                        crate::words::raw(|| c.text_fit(q.x + 8, q.y + 5, q.w - 14, if s.is_none() && alt.is_empty() { "…" } else { alt }, if at.is_some() { link } else { l.dim }));
                     }
                 },
                 Shape::Input(i) => {

@@ -291,7 +291,7 @@ impl Greeter {
                     let (name, px) = match hit { Hit::Person(i) => (self.people[i].0.name.as_str(), self.people[i].1.as_deref()), _ => ("Somebody else", None) };
                     let sign = if hit == Hit::Other { "?" } else { name };
                     crate::face::round_picture(c, Rect::new(r.x + (r.w - 56) / 2, r.y + 10, 56, 56), px, sign, l);
-                    c.text_center(Rect::new(r.x + 2, r.y + 72, r.w - 4, 18), name, if on { l.text } else { white });
+                    crate::words::raw(|| c.text_center(Rect::new(r.x + 2, r.y + 72, r.w - 4, 18), name, if on { l.text } else { white }));
                 }
                 Hit::Name | Hit::Password => {
                     let (f, hint, here) = if hit == Hit::Name { (&self.name, "Name", self.at_name) } else { (&self.password, "Password", !self.at_name) };

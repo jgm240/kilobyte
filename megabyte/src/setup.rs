@@ -290,13 +290,12 @@ impl Setup {
         s
     }
     fn empty() -> Setup {
-        let lang = std::env::var("LANGUAGE").or_else(|_| std::env::var("LANG")).unwrap_or_default();
         Setup {
             step: 0,
             plan: None,
             place: 0,
             room: 0,
-            de: lang.starts_with("de"),
+            de: crate::words::german(),
             parts_page: false,
             pdisk: 0,
             prow: 0,
@@ -585,6 +584,7 @@ impl Setup {
             ("NAME", self.user.get()),
             ("PW1", self.pass.get().replace('\n', "")),
             ("AUTOLOGIN", if self.auto { "yes" } else { "no" }.to_string()),
+            ("SETUP_LANGUAGE", if self.de { "de" } else { "en" }.to_string()),
         ]);
         v.iter().map(|(k, x)| format!("{}={}\n", k, x)).collect()
     }
@@ -1448,7 +1448,11 @@ impl Native for Setup {
                     self.next();
                 }
             }
-            Some(("lang", w)) => self.de = w == "de",
+            Some(("lang", w)) => {
+                // (the whole desktop with it, for this session)
+                self.de = w == "de";
+                crate::words::set_german(self.de);
+            }
             Some(("pdisk", i)) if !busy => self.choose_disk(i.parse().unwrap_or(0)),
             Some(("prow", i)) if !busy => {
                 let i = i.parse().unwrap_or(0);

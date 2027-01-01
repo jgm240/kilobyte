@@ -79,6 +79,9 @@ pub const TABS: &[Tab] = &[
         row("plug", "A stick or memory card", "Programs on it are never started by themselves", "open", Choice(&[("open", "Open it"), ("ask", "Ask me"), ("nothing", "Nothing")])),
         row("disc", "A CD or DVD", "Music and films play, others are opened", "play", Choice(&[("play", "Play it"), ("ask", "Ask me"), ("nothing", "Nothing")])),
     ] },
+    Tab { id: "Language", title: "Language", help: "English or German", rows: &[
+        row("language", "Language", "The words of the desktop, and of the programs that have them in German", "", Choice(&[("en", "English"), ("de", "Deutsch")])),
+    ] },
     Tab { id: "Clock", title: "Clock and calendar", help: "12 or 24 hours, first weekday", rows: &[
         row("clock12", "The clock", "In the dock, on the lock screen and in the screen saver", "0", Choice(&[("0", "24 hours"), ("1", "12 hours")])),
         row("seconds", "Seconds in the dock", "Time you can watch", "0", Switch),
@@ -103,6 +106,7 @@ pub const TABS: &[Tab] = &[
         row("snap", "Windows fill the edge", "Dragged to a side, a window fills that half of the screen", "1", Switch),
         row("clips", "Remember what I copied", "Logo key and V shows the last 30. Only until you log out", "1", Switch),
         row("shadows", "Shadows", "Under windows and menus", "1", Switch),
+        row("start_here", "Start here in Programs", "The first group of the Programs menu: everyday tasks, one click each", "1", Switch),
         row("first", "Programs opens with", "", "start", Choice(&[("start", "Start here"), ("all", "All programs")])),
         row("recent", "Recent files in Programs", "What you worked on lately", "1", Switch),
     ] },
@@ -160,6 +164,10 @@ const LIGHT_USUAL: [(&str, &str); 5] = [("motion", "0"), ("shadows", "0"), ("x_s
 
 /// What a setting is when nobody changed it.
 pub fn usual(key: &str) -> &'static str {
+    // (the language the computer was set up with)
+    if key == "language" {
+        return crate::words::system_language();
+    }
     // (on a slow computer what costs much is off until it is asked for)
     if crate::look::light() {
         if let Some((_, v)) = LIGHT_USUAL.iter().find(|(k, _)| *k == key) {

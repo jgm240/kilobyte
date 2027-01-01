@@ -6,7 +6,7 @@ name: Megabyte
 on:
   push:
     branches: [megabyte, megabyte-test]
-    paths: ["megabyte/src/**", "megabyte/font/**", "megabyte/Cargo.toml", "tools/build-megabyte.sh", ".github/workflows/megabyte.yml"]
+    paths: ["megabyte/src/**", "megabyte/font/**", "megabyte/lang/**", "megabyte/Cargo.toml", "tools/build-megabyte.sh", ".github/workflows/megabyte.yml"]
   workflow_dispatch:
 permissions:
   contents: write

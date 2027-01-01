@@ -413,7 +413,7 @@ impl Native for Visit {
             button(c, Visit::file_box(r), "Give it a file to carry…", l, false);
             if let Some(f) = &self.file {
                 let n = std::fs::metadata(f).map_or(0, |m| m.len());
-                c.text_fit(q.x, r.y + 198, q.w, &format!("{}, {}", f.file_name().unwrap_or_default().to_string_lossy(), size_text(n)), l.accent);
+                crate::words::raw(|| c.text_fit(q.x, r.y + 198, q.w, &format!("{}, {}", f.file_name().unwrap_or_default().to_string_lossy(), size_text(n)), l.accent));
             }
             button(c, Visit::send_box(r), "Off you go!", l, self.to.is_some());
         }

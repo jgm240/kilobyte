@@ -336,7 +336,7 @@ impl Remote {
         }
         y += 10;
         if !d.name.is_empty() {
-            c.text_fit(q.x + 18, y, q.w - 36, &format!("It calls itself: {}", d.name), l.dim);
+            crate::words::raw(|| c.text_fit(q.x + 18, y, q.w - 36, &format!("It calls itself: {}", d.name), l.dim));
             y += 22;
         }
         if d.seal.len() == 64 {
@@ -400,8 +400,8 @@ impl Native for Remote {
                 }
                 Some(k) => {
                     icons::draw(c, b.x + 11, b.y + 11, 1, if k.kind == Kind::Shell { "Terminal" } else { "Remote" }, "", "");
-                    c.text_fit(b.x + 40, b.y + 3, b.w - 46, &k.title(), ink);
-                    c.text_fit(b.x + 40, b.y + 19, b.w - 46, &format!("{}{}", k.user, if k.name.is_empty() { String::new() } else { format!(", {}", k.address) }), dim);
+                    crate::words::raw(|| c.text_fit(b.x + 40, b.y + 3, b.w - 46, &k.title(), ink));
+                    crate::words::raw(|| c.text_fit(b.x + 40, b.y + 19, b.w - 46, &format!("{}{}", k.user, if k.name.is_empty() { String::new() } else { format!(", {}", k.address) }), dim));
                 }
             }
             self.hits.push((b.shift(-r.x, -r.y), i.map_or(Act::New, Act::See)));

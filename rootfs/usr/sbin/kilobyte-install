@@ -37,7 +37,7 @@ if [ $HOW = answers ]; then
     while IFS= read -r line; do
         k=${line%%=*} v=${line#*=}
         case $k in
-            MODE | DISK | PART | KB_SIZE | APPLE_SPACE | KEYMAP | TZONE | HOST | NAME | PW1 | AUTOLOGIN) printf -v "$k" '%s' "$v" ;;
+            MODE | DISK | PART | KB_SIZE | APPLE_SPACE | KEYMAP | TZONE | HOST | NAME | PW1 | AUTOLOGIN | SETUP_LANGUAGE) printf -v "$k" '%s' "$v" ;;
         esac
     done
 fi
@@ -528,6 +528,12 @@ EOF
         echo "/dev/sr0  /media/cdrom  udf,iso9660  ro,user,noauto  0  0"
     } > "$TARGET/etc/fstab"
     echo "$HOST" > "$TARGET/etc/hostname"
+    # the language chosen in Setup (Megabyte's): German where the system has it
+    if [ "${SETUP_LANGUAGE:-}" = de ]; then
+        local de_locale
+        de_locale=$(chroot "$TARGET" locale -a 2>/dev/null | grep -m1 -x 'de_DE\.utf8' || chroot "$TARGET" locale -a 2>/dev/null | grep -m1 '^de_.*utf8$' || true)
+        [ -z "$de_locale" ] || printf 'LANG=%s\nLANGUAGE=de:en\n' "${de_locale%.utf8}.UTF-8" > "$TARGET/etc/default/locale"
+    fi
     sed -i "s/\bkilobyte\b/$HOST/g" "$TARGET/etc/hosts"
     ln -sf "/usr/share/zoneinfo/$TZONE" "$TARGET/etc/localtime"
     echo "$TZONE" > "$TARGET/etc/timezone"

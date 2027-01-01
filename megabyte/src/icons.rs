@@ -622,6 +622,7 @@ fn art_for(id: &str) -> Option<&'static str> {
         "Settings:Date" => "calendar",
         "Settings:Battery" => "battery",
         "Settings:Swap" | "Settings:Tasks" => "gauge",
+        "Settings:Language" => "globe",
         "Settings:Software" => "shop",
         "Settings:About" => "info",
         "mb:about" => "info",

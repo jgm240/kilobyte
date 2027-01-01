@@ -623,7 +623,7 @@ impl Native for Rewind {
         if !self.dir.is_empty() {
             button(c, Rewind::up_box(r), "↑", l, false);
         }
-        c.text_fit(r.x + if self.dir.is_empty() { 18 } else { 56 }, r.y + HEAD + 12, r.w - SIDE - 90, &if self.dir.is_empty() { "Home".to_string() } else { format!("Home / {}", self.dir.replace('/', " / ")) }, l.dim);
+        c.text_fit(r.x + if self.dir.is_empty() { 18 } else { 56 }, r.y + HEAD + 12, r.w - SIDE - 90, &if self.dir.is_empty() { crate::words::home().to_string() } else { format!("{} / {}", crate::words::home(), self.dir.replace('/', " / ")) }, l.dim);
         let b = Rewind::list(r);
         well(c, b, l);
         self.rows = ((b.h - 8) / ROW).max(1);
@@ -639,7 +639,7 @@ impl Native for Rewind {
             icons::draw(c, q.x + 6, q.y + 3, 2, icons::file_kind(&i.name, i.dir), "", "");
             let note = match i.since { 1 => "changed since", 2 => "gone today", _ => "" };
             let w = text_width(note);
-            c.text_fit(q.x + 46, q.y + 3, q.w - 70 - w, &i.name, ink);
+            crate::words::raw(|| c.text_fit(q.x + 46, q.y + 3, q.w - 70 - w, &i.name, ink));
             let more = i.was.as_ref().map_or("Folder".to_string(), |w| format!("{}, {}", size_text(w.size), when(w.time / 1000, now)));
             c.text_fit(q.x + 46, q.y + 19, q.w - 70 - w, &more, dim);
             if !note.is_empty() {
@@ -658,7 +658,7 @@ impl Native for Rewind {
         c.chip_line(s, mix(l.panel, l.text, 50), mix(l.panel, l.text, 12));
         match self.sel.and_then(|i| self.items.get(i)) {
             Some(i) => {
-                c.text_fit(s.x + 12, s.y + 10, s.w - 24, &i.name, l.text);
+                crate::words::raw(|| c.text_fit(s.x + 12, s.y + 10, s.w - 24, &i.name, l.text));
                 let p = Rect::new(s.x + 10, s.y + 34, s.w - 20, s.h - 88);
                 match &self.shown {
                     Shown::Pic((w, h, px)) => {

@@ -737,14 +737,14 @@ impl Native for Sheet {
         draw_tools(c, r, &SHEET_TOOLS, 6, l, |_| false);
         // the cell and what is in it
         let name = format!("{}{}", column(self.cur.1), self.cur.0 + 1);
-        c.text(r.x + 400, r.y + 11, &name, l.accent);
+        crate::words::raw(|| c.text(r.x + 400, r.y + 11, &name, l.accent));
         let f = Rect::new(r.x + 438, r.y + 6, r.w - 448, 26);
         let raw = self.cells.get(&self.cur).cloned().unwrap_or_default();
         match &self.edit {
             Some(e) => e.draw(c, f, l, self.ask.is_none()),
             None => {
                 well(c, f, l);
-                c.text_fit(f.x + 8, f.y + 5, f.w - 16, &raw, l.text);
+                crate::words::raw(|| c.text_fit(f.x + 8, f.y + 5, f.w - 16, &raw, l.text));
             }
         }
         let worth = Worth { cells: &self.cells, known: RefCell::new(HashMap::new()) };
@@ -779,7 +779,7 @@ impl Native for Sheet {
                 let ink = if matches!(v, Val::Bad(_)) { 0xff6b7a } else { l.text };
                 // (numbers to the right)
                 let tx = if matches!(v, Val::Num(_)) { q.right() - 5 - text_width(&t) } else { q.x + 5 };
-                c.text(tx, q.y + 3, &t, ink);
+                crate::words::raw(|| c.text(tx, q.y + 3, &t, ink));
                 if at == self.cur {
                     c.frame(Rect::new(q.x - 1, q.y - 1, q.w + 2, q.h + 2), 2, l.accent);
                 }

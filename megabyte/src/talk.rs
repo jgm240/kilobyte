@@ -125,7 +125,7 @@ impl Room {
             c.chip(b, face);
             let mut ty = y + 5;
             if named {
-                c.text(x + 11, ty, &m.who, name_colour(&m.who, l));
+                crate::words::raw(|| c.text(x + 11, ty, &m.who, name_colour(&m.who, l)));
                 ty += 17;
             }
             for t in &v {
@@ -154,7 +154,7 @@ fn side(c: &mut Canvas, r: Rect, v: &[(String, String, bool, bool)], l: &Look) {
             c.chip(q, l.accent);
         }
         let ink = if *on { l.on_accent } else { l.text };
-        c.text_fit(q.x + 8, q.y + if sub.is_empty() { 9 } else { 1 }, q.w - 24, name, ink);
+        crate::words::raw(|| c.text_fit(q.x + 8, q.y + if sub.is_empty() { 9 } else { 1 }, q.w - 24, name, ink));
         c.text_fit(q.x + 8, q.y + 16, q.w - 24, sub, if *on { ink } else { l.dim });
         if *news && !*on {
             c.fill(Rect::new(q.right() - 12, q.y + 13, 7, 7), l.accent);
@@ -987,7 +987,7 @@ impl Native for Mail {
                     c.chip(q, l.accent);
                 }
                 let name = if id.eq_ignore_ascii_case("INBOX") { "Inbox" } else { name };
-                c.text_fit(q.x + 8, q.y + 4, q.w - 14, name.rsplit(['/', '.']).next().unwrap_or(name), if on { l.on_accent } else { l.text });
+                crate::words::raw(|| c.text_fit(q.x + 8, q.y + 4, q.w - 14, name.rsplit(['/', '.']).next().unwrap_or(name), if on { l.on_accent } else { l.text }));
             }
             let b = b.shift(r.x, r.y);
             well(c, b, l);
@@ -1007,9 +1007,9 @@ impl Native for Mail {
                     c.text(q.x + 4, q.y + 4, "←", ink);
                 }
                 let w = (q.w / 3).min(220);
-                c.text_fit(q.x + 20, q.y + 4, w - 28, &m.from, ink);
+                crate::words::raw(|| c.text_fit(q.x + 20, q.y + 4, w - 28, &m.from, ink));
                 let dw = text_width(&m.date);
-                c.text_fit(q.x + w, q.y + 4, q.w - w - dw - 20, &m.subject, ink);
+                crate::words::raw(|| c.text_fit(q.x + w, q.y + 4, q.w - w - dw - 20, &m.subject, ink));
                 c.text(q.right() - dw - 6, q.y + 4, &m.date, ink);
             }
             if self.list.is_empty() {
@@ -1020,10 +1020,10 @@ impl Native for Mail {
             let d = d.shift(r.x, r.y);
             well(c, d, l);
             if let Some(m) = &mut self.open {
-                c.text_fit(d.x + 12, d.y + 8, d.w - 24, &m.subject, l.text);
+                crate::words::raw(|| c.text_fit(d.x + 12, d.y + 8, d.w - 24, &m.subject, l.text));
                 let mut line = format!("{}   to {}   {}", m.from, m.to, m.date);
                 line.truncate(line.char_indices().nth(300).map_or(line.len(), |x| x.0));
-                c.text_fit(d.x + 12, d.y + 26, d.w - 24 - if m.files.is_empty() { 0 } else { 130 }, &line, l.dim);
+                crate::words::raw(|| c.text_fit(d.x + 12, d.y + 26, d.w - 24 - if m.files.is_empty() { 0 } else { 130 }, &line, l.dim));
                 if !m.files.is_empty() {
                     button(c, Rect::new(d.right() - 128, d.y + 7, 120, 28), &format!("Save {} file{}", m.files.len(), if m.files.len() == 1 { "" } else { "s" }), l, false);
                 }

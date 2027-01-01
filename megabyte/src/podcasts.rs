@@ -558,7 +558,7 @@ impl Podcasts {
             let have = self.casts.iter().any(|x| x.feed == k.feed);
             let t = if have { "Followed" } else { "+ Follow" };
             let k2 = Rect::new(b.right() - 92, b.y + 7, 84, 26);
-            c.text_fit(b.x + 12, b.y + 4, b.w - 116, &k.title, l.text);
+            crate::words::raw(|| c.text_fit(b.x + 12, b.y + 4, b.w - 116, &k.title, l.text));
             c.text_fit(b.x + 12, b.y + 21, b.w - 116, &k.author, l.dim);
             self.hits.push((b.and(area).shift(-r.x, -r.y), Act::Look(i)));
             button(c, k2, t, l, !have);
@@ -577,7 +577,7 @@ impl Podcasts {
             self.cover(c, Rect::new(x, head.y + 12, 80, 80), &k.feed, &k.title, l);
             x += 94;
             let w = head.right() - x - 12;
-            c.text_big(x, head.y + 8, &fit(&k.title, w / if text_width(&k.title) * 2 <= w { 2 } else { 1 }), l.text, if text_width(&k.title) * 2 <= w { 2 } else { 1 });
+            crate::words::raw(|| c.text_big(x, head.y + 8, &fit(&k.title, w / if text_width(&k.title) * 2 <= w { 2 } else { 1 }), l.text, if text_width(&k.title) * 2 <= w { 2 } else { 1 }));
             c.text_fit(x, head.y + 42, w, if a.author.is_empty() { &a.text } else { &a.author }, l.dim);
         } else {
             c.text(x, head.y + 13, "The newest of every podcast you follow", l.text);
@@ -636,7 +636,7 @@ impl Podcasts {
                 }
                 self.hits.push((p.and(q).shift(-r.x, -r.y), Act::Play(i)));
                 let heard = self.heard.contains(&e.url);
-                c.text_fit(b.x + 48, b.y + 5, b.w - 60, &e.title, if heard { l.dim } else { l.text });
+                crate::words::raw(|| c.text_fit(b.x + 48, b.y + 5, b.w - 60, &e.title, if heard { l.dim } else { l.text }));
                 let mut s = vec![date(&e.day, now)];
                 if cast.is_none() {
                     s.insert(0, e.cast.clone());
@@ -708,7 +708,7 @@ impl Podcasts {
             self.hits.push((b.shift(-r.x, -r.y), a));
             bx += w + 6;
         }
-        c.text_fit(x, q.y + 6, right - all - x - 10, &e.title, l.text);
+        crate::words::raw(|| c.text_fit(x, q.y + 6, right - all - x - 10, &e.title, l.text));
         let s = if !self.error.is_empty() { self.error.clone() } else if waits { format!("Starting{}", ".".repeat(1 + (self.began.elapsed().as_millis() / 400 % 3) as usize)) } else { e.cast.clone() };
         c.text_fit(x, q.y + 23, right - all - x - 10, &s, l.dim);
         let (a, b) = (clock(t), if long > 0.0 { clock(long) } else { "?".into() });

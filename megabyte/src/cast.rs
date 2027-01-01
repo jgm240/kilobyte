@@ -272,7 +272,7 @@ impl Cast {
             c.chip(b, if on { l.accent } else { mix(l.well, l.text, 26) });
             let ink = if on { l.on_accent } else { l.text };
             icons::draw(c, b.x + 10, b.y + 10, 1, "mb:cast", "", "");
-            c.text_fit(b.x + 38, b.y + 10, b.w - 150, &s.name, ink);
+            crate::words::raw(|| c.text_fit(b.x + 38, b.y + 10, b.w - 150, &s.name, ink));
             let t = if s.wifi { "Wi-Fi" } else { "Network" };
             c.text(b.right() - text_width(t) - 12, b.y + 10, t, if on { ink } else { l.dim });
             self.hits.push((b.shift(-r.x, -r.y), Act::Choose(i)));

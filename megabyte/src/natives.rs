@@ -529,7 +529,7 @@ impl Files {
     }
     fn places() -> Vec<(String, PathBuf, &'static str, Option<crate::drives::Drive>)> {
         let h = home();
-        let mut v = vec![("Home".to_string(), h.clone(), "dir", None)];
+        let mut v = vec![(crate::words::home().to_string(), h.clone(), "dir", None)];
         for (n, k) in [("Desktop", "dir"), ("Documents", "file"), ("Pictures", "image"), ("Music", "audio"), ("Videos", "video"), ("Downloads", "dir")] {
             if h.join(n).is_dir() {
                 v.push((n.into(), h.join(n), k, None));
@@ -729,7 +729,7 @@ impl Files {
 
 impl Native for Files {
     fn title(&self) -> String {
-        if self.dir == home() { "Home".into() } else { self.dir.file_name().map_or("Computer".into(), |n| n.to_string_lossy().into_owned()) }
+        if self.dir == home() { crate::words::home().into() } else { self.dir.file_name().map_or("Computer".into(), |n| n.to_string_lossy().into_owned()) }
     }
     fn size(&self) -> (i32, i32) {
         (SIDE + 5 * BOX.0 + 18, 400)
@@ -755,7 +755,7 @@ impl Native for Files {
         well(c, p, l);
         let mut path = self.dir.display().to_string();
         if let Ok(rest) = self.dir.strip_prefix(home()) {
-            path = if rest.as_os_str().is_empty() { "Home".into() } else { format!("Home / {}", rest.display().to_string().replace('/', " / ")) };
+            path = if rest.as_os_str().is_empty() { crate::words::home().into() } else { format!("{} / {}", crate::words::home(), rest.display().to_string().replace('/', " / ")) };
         }
         c.text_fit(p.x + 8, p.y + 4, p.w - 16, &path, l.text);
         button(c, Rect::new(r.right() - 94, r.y + 5, 88, 24), "New folder", l, false);
@@ -767,7 +767,7 @@ impl Native for Files {
             }
             icons::draw(c, q.x + 4, q.y + 3, 1, if *icon == "locked" { "Lock" } else { icon }, "", "");
             let ink = if *dir == self.dir { l.on_accent } else { l.text };
-            c.text_fit(q.x + 25, q.y + 3, q.w - if drive.is_some() { 46 } else { 28 }, name, ink);
+            crate::words::raw(|| c.text_fit(q.x + 25, q.y + 3, q.w - if drive.is_some() { 46 } else { 28 }, name, ink));
             if drive.is_some() {
                 // take it out: a triangle over a line
                 let (x, y) = (q.right() - 15, q.y + 6);
@@ -1574,7 +1574,7 @@ impl Native for Monitor {
             if ly + 16 > v.bottom() {
                 break;
             }
-            c.text_fit(v.x + 8, ly, v.w - 190, name, l.text);
+            crate::words::raw(|| c.text_fit(v.x + 8, ly, v.w - 190, name, l.text));
             let t = format!("{}%", cpu);
             c.text(v.right() - 120 - text_width(&t), ly, &t, if *cpu > 20 { l.accent } else { l.dim });
             let t = size_text(*kb as u64 * 1024);
@@ -1789,7 +1789,7 @@ impl Native for Looks {
                     let k = c.corners(q, corner(q));
                     c.stretch(&small.px, 180, 112, q.inset(3));
                     c.cut(&k, ring);
-                    c.text_center(Rect::new(q.x - 3, q.bottom() + 3, q.w + 6, 16), &fit(name, q.w + 4), if on { l.accent } else { l.text });
+                    crate::words::raw(|| c.text_center(Rect::new(q.x - 3, q.bottom() + 3, q.w + 6, 16), &fit(name, q.w + 4), if on { l.accent } else { l.text }));
                 }
                 c.set_clip(old);
                 scroll_mark(c, Rect::new(view.right() - 6, view.y + 4, 6, view.h - 8), self.top, view.h, Looks::high(), l);

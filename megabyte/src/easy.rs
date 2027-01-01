@@ -27,7 +27,7 @@ pub const TASKS: [(&str, &str, &str); 14] = [
     ("mb:music", "Listen to music", "Songs in your Music folder"),
     ("Video", "Watch a video", "Films in your Videos folder"),
     ("mb:solitaire", "Play a game", "Solitaire; more under Games"),
-    ("mb:paint", "Draw a picture", "With large, friendly pixels"),
+    ("mb:paint", "Draw a picture", "Pixel Paint"),
     ("mb:calc", "Work something out", "The calculator"),
     ("mb:shop", "Get more programs", "Office, photos, school, games"),
     ("mb:looks", "Make it look nice", "Colours and wallpaper"),
@@ -172,6 +172,7 @@ pub const TOPICS: &[Topic] = &[
     topic("Make games and 3D faster, or fix the picture", "graphics card driver gpu nvidia geforce radeon amd intel slow flicker black screen opengl vulkan", "Graphics in Settings shows your graphics card and its driver.\n\nThe version of Megabyte with graphics drivers has NVIDIA's own driver as well as the free one, and chooses by the card when the computer starts. You can choose, too.\n\nIf the picture stays black after that, start again and take \"free graphics driver\" in the boot menu. If nothing else helps, \"safe graphics\" on the stick works with nearly every card, but slowly.", &[("Graphics", "Settings:Graphics")]),
     topic("Play a CD or DVD", "music film disc dvd cd drive eject audio", "Put it in. Music on a CD plays in the program Music, films play in a window, and everything else opens in Files.\n\nTo get it out, right-click its picture on the desktop and choose \"Take out\". Many bought films are locked; they need a program that Debian does not include.\n\nSticks and discs in Settings: whether discs play by themselves.", &[("Sticks and discs", "Settings:Plugged")]),
     topic("Sounds to relax or fall asleep by", "calm rain sea fire noise sleep relax white noise nature", "The program Calm mixes rain, the sea, a fire, a brook, birds and more. Move the sliders, or take a ready mixture. It can stop by itself after a while.", &[("Calm", "mb:calm")]),
+    topic("Switch between German and English", "language german deutsch english sprache sprachen englisch translate", "Settings, Language: English or Deutsch. The desktop changes at once; programs such as the Browser speak it from the next time they start.\n\nSetup asks on its first page, and a computer installed in German starts in German.", &[("Language", "Settings:Language")]),
     topic("Show the clock with am and pm", "time 12 24 hours format week sunday", "Clock and calendar has 12 or 24 hours, seconds, and on which day your week begins.", &[("Clock and calendar", "Settings:Clock")]),
     topic("Set the date and time", "clock wrong timezone zone summer", "With the Internet the clock sets itself; only the time zone has to be right.", &[("Date and time", "Settings:Date")]),
     topic("Make the screen brighter or darker", "brightness laptop light dim", "On a laptop, use the keys with the little suns, or Brightness in Settings. On a computer with a monitor of its own, use the monitor's buttons.", &[("Settings", "mb:settings")]),
@@ -205,7 +206,7 @@ pub const CHAPTERS: &[(&str, &[&str])] = &[
     ("Writing and paper", &["Write a letter", "Print something", "Scan a letter", "Fill in a PDF or read one", "Open a file from Word or Excel", "Type letters that are not on my keyboard"]),
     ("Every day", &["Make a list of things to do", "Put a note on the desktop", "Keep a diary", "Remember appointments and birthdays", "See what the weather will be", "Read the news", "Know what time it is far away", "Turn cups into litres, or miles into kilometres", "Learn words with cards"]),
     ("Pictures, music and fun", &["Look at my photos", "Listen to music", "Listen to podcasts", "Watch a video", "Draw a picture", "Record my voice", "Play the piano", "Play games", "Make a game of my own", "Take a picture of the screen", "Calm down for a minute", "Sounds to relax or fall asleep by"]),
-    ("Make it yours", &["Change the colours and wallpaper", "Make windows and the dock see-through", "Switch between light and dark, or make the picture sharper", "Put my photo on the desktop", "Change my picture", "Have an animal on the desktop", "Let my pet visit somebody", "Have a wallpaper that follows the weather", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Other sounds, or none", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Feel taps and buzzes on the trackpad", "Change how the page scrolls", "Get more programs"]),
+    ("Make it yours", &["Switch between German and English", "Change the colours and wallpaper", "Make windows and the dock see-through", "Switch between light and dark, or make the picture sharper", "Put my photo on the desktop", "Change my picture", "Have an animal on the desktop", "Let my pet visit somebody", "Have a wallpaper that follows the weather", "Make everything larger", "Make the screen brighter or darker", "Rest my eyes in the evening", "Make it louder or quieter", "Other sounds, or none", "Stop the messages in the corner", "Show the clock with am and pm", "Set the date and time", "Use the mouse with the left hand", "Click twice fast enough", "Feel taps and buzzes on the trackpad", "Change how the page scrolls", "Get more programs"]),
     ("The computer itself", &["Keep Megabyte up to date", "Try new versions early", "Use the desktop without an X server (noX), or with it again", "Use another desktop, such as Xfce or KDE", "Make games and 3D faster, or fix the picture", "Connect headphones, a mouse or a keyboard", "Share the computer with somebody", "Log in with my company or school account", "Change my password", "Save the battery", "Stop a program that hangs", "See what a program is doing", "Start afresh with the settings", "What is the Terminal?"]),
 ];
 
@@ -302,7 +303,10 @@ pub fn topics(q: &str) -> Vec<usize> {
         .enumerate()
         .filter_map(|(i, t)| {
             let has = |s: &str, w: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|p| p.starts_with(w));
-            let rank = words.iter().map(|w| if has(t.title, w) { Some(0) } else if has(t.words, w) { Some(1) } else if has(t.text, w) { Some(3) } else { None }).sum::<Option<usize>>()?;
+            // (in German: its German words count, too)
+            let both = |s: &str| if crate::words::german() { format!("{} {}", s, crate::words::tr(s)) } else { s.to_string() };
+            let (title, text) = (both(t.title), both(t.text));
+            let rank = words.iter().map(|w| if has(&title, w) { Some(0) } else if has(t.words, w) { Some(1) } else if has(&text, w) { Some(3) } else { None }).sum::<Option<usize>>()?;
             Some((rank, i))
         })
         .collect();

@@ -384,8 +384,8 @@ stage_megabyte() {
     echo "==> Compiling Megabyte's desktop for $ARCH"
     tools rustc cargo gcc libc6-dev
     mkdir -p "$d"
-    rm -rf "$d/src" "$d/font"
-    cp -r /src/megabyte/Cargo.toml /src/megabyte/src /src/megabyte/font "$d/"
+    rm -rf "$d/src" "$d/font" "$d/lang"
+    cp -r /src/megabyte/Cargo.toml /src/megabyte/src /src/megabyte/font /src/megabyte/lang "$d/"
     (cd "$d" && cargo build --release --offline --quiet)
     ls -lh "$d/target/release/megabyte"
 }

@@ -256,6 +256,8 @@ impl Canvas {
     }
     /// The same `n` times as large.
     pub fn text_big(&mut self, x: i32, y: i32, s: &str, c: Color, n: i32) -> i32 {
+        // (in the desktop's language: words.rs)
+        let s = crate::words::tr(s);
         let mut x = x;
         for ch in s.chars() {
             let g = font::ui().glyph(ch);
@@ -356,11 +358,15 @@ pub fn step(rad: i32, d: i32) -> i32 {
 }
 
 pub fn text_width(s: &str) -> i32 {
+    let s = crate::words::tr(s);
+    let s = s.as_ref();
     let f = font::ui();
     s.chars().map(|c| f.glyph(c).w + 1).sum::<i32>() - if s.is_empty() { 0 } else { 1 }
 }
 
 pub fn fit(s: &str, w: i32) -> String {
+    let s = crate::words::tr(s);
+    let s = s.as_ref();
     if text_width(s) <= w {
         return s.to_string();
     }
@@ -381,6 +387,8 @@ pub fn fit(s: &str, w: i32) -> String {
 
 /// Break text into lines of at most `w` pixels, at spaces where possible.
 pub fn wrap(s: &str, w: i32) -> Vec<String> {
+    let s = crate::words::tr(s);
+    let s = s.as_ref();
     let mut lines = vec![];
     for part in s.lines() {
         let mut line = String::new();

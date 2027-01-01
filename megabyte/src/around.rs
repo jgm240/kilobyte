@@ -281,7 +281,7 @@ impl Desk {
                 }
             }
         }
-        c.text_big(r.x + 16, r.y + 14, &w.title, 0xffffff, if r.w > 380 { 2 } else { 1 });
+        crate::words::raw(|| c.text_big(r.x + 16, r.y + 14, &w.title, 0xffffff, if r.w > 380 { 2 } else { 1 }));
         for (k, (a, b)) in lines.iter().enumerate() {
             let y = r.y + 58 + 19 * k as i32;
             c.text(r.x + 16, y, a, mix(GREEN, 0x04100a, 90));

@@ -347,7 +347,7 @@ impl Native for Phone {
             let q = Rect::new(x, r.y + 56 + 46 * i as i32, w, 42);
             c.chip(q, mix(l.panel, l.text, 22));
             icons::draw(c, q.x + 6, q.y + 5, 2, icons::file_kind(&k.name, false), "", "");
-            c.text_fit(q.x + 46, q.y + 4, q.w - 56, &k.name, l.text);
+            crate::words::raw(|| c.text_fit(q.x + 46, q.y + 4, q.w - 56, &k.name, l.text));
             if k.path.is_some() || k.failed {
                 let t = if k.failed { "It did not arrive whole".to_string() } else { format!("{}, in {}", size_text(k.size), k.path.as_ref().and_then(|p| p.parent()).and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy()) };
                 c.text_fit(q.x + 46, q.y + 21, q.w - 56, &t, if k.failed { 0xe0455a } else { l.dim });

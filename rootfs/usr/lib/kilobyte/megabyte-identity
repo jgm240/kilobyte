@@ -46,3 +46,17 @@ printf 'Megabyte\n' > "$root/etc/issue.net"
 
 # the last picture (not in a system that is not running)
 [ -n "$root" ] || systemctl enable megabyte-goodbye@poweroff.service megabyte-goodbye@reboot.service >/dev/null 2>&1 || true
+
+# The languages of the desktop (Settings > Language): English and German for
+# the programs too, which follow LANG (the Browser, the file dialogs). Only
+# where the locales are there (not in the light edition).
+gen="$root/etc/locale.gen"
+if [ -f "$gen" ]; then
+    changed=
+    for l in en_US en_GB de_DE de_AT de_CH; do
+        grep -q "^$l\.UTF-8 UTF-8" "$gen" || { sed -i "s/^# *\($l\.UTF-8 UTF-8\)/\1/" "$gen"; changed=1; }
+    done
+    if [ -n "$changed" ] && [ -z "$root" ] && command -v locale-gen >/dev/null; then
+        locale-gen >/dev/null 2>&1 || true
+    fi
+fi

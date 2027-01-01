@@ -1495,8 +1495,12 @@ impl Desk {
     fn change(&mut self, k: &str, v: &str) {
         self.settings.set(k, v);
         match k {
-            "motion" | "drag_full" | "extend" | "extend_hud" | "extend_focus" | "extend_privacy" | "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "recent" | "dock_tips" | "plug" | "disc" => {}
+            "motion" | "drag_full" | "extend" | "extend_hud" | "extend_focus" | "extend_privacy" | "screen_off" | "screen_off_lock" | "saver" | "saver_minutes" | "saver_lock" | "left_hand" | "natural" | "wheel" | "double" | "one_click" | "note_time" | "hints" | "tips" | "week" | "snap" | "first" | "start_here" | "recent" | "dock_tips" | "plug" | "disc" => {}
             "speak_lang" => {}
+            "language" => {
+                crate::words::set_german(v == "de");
+                self.hurt_all();
+            }
             "quiet" => crate::haptic::listen(&self.settings),
             "sounds" | "sound_set" | "sound_loud" | "chime" | "snd_start" | "snd_windows" | "snd_devices" | "snd_acts" | "snd_games" => {
                 tones::listen(&self.settings);
